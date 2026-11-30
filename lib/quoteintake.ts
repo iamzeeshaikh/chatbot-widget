@@ -210,6 +210,7 @@ export const QUOTE_SITE_CODES: Record<string, string> = {
   BCBU: 'buycardboardboxesuk',
   TDBU: 'thedisplayboxesuk',
   SCBU: 'shopcustomboxesuk',
+  TPZUK: 'thepizzaboxesuk',
 
   // 2026-08-29: the SPORTS workspace joins the quote intake. Nothing about the
   // routing changes — a lead's dashboard is decided by its site_id

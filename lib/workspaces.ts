@@ -96,6 +96,9 @@ export const PACKAGING_SITES = [
   'thedisplayboxesuk',
   // 2026-11-02: custom printed boxes catalogue (UK).
   'shopcustomboxesuk',
+  // 2026-11-30: thepizzaboxes.co.uk went live around 9 Nov without ever being
+  // registered, so its chat drew nothing for three weeks (found by chat-watch).
+  'thepizzaboxesuk',
 ]
 // zeesportswear (2026-09-08) is the parent brand rather than a sixth sport: one
 // site for ZEE Sports Wear itself, linking down to the five specialist sites.

@@ -73,6 +73,7 @@ export const SITE_DOMAINS: Record<string, string> = {
   buycardboardboxesuk: 'buycardboardboxes.co.uk',
   thedisplayboxesuk: 'thedisplayboxes.co.uk',
   shopcustomboxesuk: 'shopcustomboxes.co.uk',
+  thepizzaboxesuk: 'thepizzaboxes.co.uk',
   // ZeeDesk workspace (2026-11-19)
   thelashboxes: 'thelashboxes.com',
   lashboxesuk: 'lashboxes.co.uk',
