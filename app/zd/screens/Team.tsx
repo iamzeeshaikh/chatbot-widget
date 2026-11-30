@@ -16,7 +16,7 @@
 
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import {
-  Building2, Check, Copy, Globe, KeyRound, Loader2, Mail, PenLine, Pencil, Play, RefreshCw, Trash2, UserPlus, Volume2, VolumeX,
+  Bot, Building2, Check, Copy, Download, Globe, KeyRound, Loader2, Mail, PenLine, Pencil, Play, RefreshCw, Trash2, UserPlus, Volume2, VolumeX,
 } from 'lucide-react'
 import { formatDate, formatDateTime, timeAgo } from '@/lib/datetime'
 import { hasFeature, isWorkspace } from '@/lib/workspaces'
@@ -141,7 +141,10 @@ export default function Team({ me }: ZdScreenProps) {
 
   useEffect(() => {
     const first = setTimeout(() => {
-      if (isAdmin) { void loadMembers(); void loadSites(); void loadPresence(); void loadLeads() }
+      if (isAdmin) { void loadMembers(); void loadPresence(); void loadLeads() }
+      // Everyone gets the names of the sites they cover: the signature preview
+      // and the business details on the profile are labelled with them.
+      void loadSites()
       if (emailOn) void loadSig()
     }, 0)
     return () => clearTimeout(first)
@@ -167,7 +170,7 @@ export default function Team({ me }: ZdScreenProps) {
     <main className="flex-1 min-w-0 overflow-y-auto">
       <PageHead
         title={isAdmin ? 'Team' : 'Your profile'}
-        sub={isAdmin ? 'The people on this team, your own settings and the sites you answer for.' : 'Your email signature, Gmail connection and alert sound.'}
+        sub={isAdmin ? 'The people on this team, your own settings and the sites you answer for.' : 'Your email signature, Gmail connection, alert sound and the app.'}
       />
       {tabs.length > 1 && (
         <div className="px-6 border-b border-[#d8dcde] flex gap-5" role="tablist" aria-label="Team sections">
@@ -188,7 +191,7 @@ export default function Team({ me }: ZdScreenProps) {
         )}
         {shown === 'profile' && (
           <Profile me={me} isAdmin={isAdmin} emailOn={emailOn} sig={sig} sigError={sigError} reloadSig={loadSig}
-            siteNames={siteNameMap(sites)} gmailReturn={gmailReturn}
+            sites={sites ?? []} siteNames={siteNameMap(sites)} gmailReturn={gmailReturn}
             onAgentSaved={(agent) => setSig((cur) => (cur ? { ...cur, agent } : cur))} />
         )}
         {shown === 'sites' && (
@@ -443,8 +446,12 @@ function People({ me, members, setMembers, error, sites, presence, leads, setLea
                 <div className="flex items-center gap-2.5 min-w-0">
                   <Avatar label={m.display_name || short(m.email)} tone="agent" size={28} />
                   <div className="min-w-0">
-                    <p className="font-medium text-[#2f3941] truncate max-w-[240px]">{m.display_name || short(m.email)}{self && <span className="font-normal text-[#68737d]"> (you)</span>}</p>
+                    <p className="font-medium text-[#2f3941] truncate max-w-[240px]">
+                      {m.display_name || short(m.email)}{self && <span className="font-normal text-[#68737d]"> (you)</span>}
+                      {m.display_name_source === 'derived' && <span className="ml-1.5 align-middle" title="This name was taken from the email address. Edit the member to set the name customers see."><Chip>Auto name</Chip></span>}
+                    </p>
                     <p className="text-[12px] text-[#68737d] truncate max-w-[240px]">{m.email}</p>
+                    {callsOn && m.call_phone && <p className="text-[12px] text-[#68737d] tabular-nums truncate max-w-[240px]" title="Rung first when this member places a call without the in-browser phone">Calls ring {m.call_phone}</p>}
                   </div>
                 </div>
               </td>
@@ -454,7 +461,7 @@ function People({ me, members, setMembers, error, sites, presence, leads, setLea
                   {m.role !== 'admin' && isLead(m.email) && <Chip tone="amber">Team lead</Chip>}
                   {m.role !== 'admin' && m.own_leads_only && <Chip>Own leads only</Chip>}
                   {m.role !== 'admin' && m.hide_contacts && <Chip>Contacts hidden</Chip>}
-                  {callsOn && !m.call_phone && <Chip tone="amber">No call phone</Chip>}
+                  {callsOn && !m.call_phone && <span title="Without a number, this member can only call from the in-browser phone"><Chip tone="amber">No call phone</Chip></span>}
                 </div>
               </td>
               <td className={cell}>
@@ -675,10 +682,10 @@ function EditMember({ member, self, sites, callsOn, teamLead, accessError, busyF
 }
 
 // ── Your profile ─────────────────────────────────────────────────────────────
-function Profile({ me, isAdmin, emailOn, sig, sigError, reloadSig, siteNames, gmailReturn, onAgentSaved }: {
+function Profile({ me, isAdmin, emailOn, sig, sigError, reloadSig, sites, siteNames, gmailReturn, onAgentSaved }: {
   me: Me; isAdmin: boolean; emailOn: boolean
   sig: SignatureData | null; sigError: string; reloadSig: () => Promise<void>
-  siteNames: Record<string, string>
+  sites: Site[]; siteNames: Record<string, string>
   gmailReturn: { ok: boolean; text: string } | null
   onAgentSaved: (agent: AgentSig) => void
 }) {
@@ -702,6 +709,7 @@ function Profile({ me, isAdmin, emailOn, sig, sigError, reloadSig, siteNames, gm
                 {sigError ? <LoadFailed text={sigError} retry={() => void reloadSig()} /> : <Spinner text="Loading your signature…" />}
               </section>}
           <GmailCard me={me} isAdmin={isAdmin} returned={gmailReturn} />
+          {!isAdmin && sig && sig.sites.length > 0 && <BusinessDetailsList contacts={sig.sites} siteNames={siteNames} />}
         </>
       ) : (
         <section className={`${CARD} p-5`}>
@@ -710,7 +718,15 @@ function Profile({ me, isAdmin, emailOn, sig, sigError, reloadSig, siteNames, gm
         </section>
       )}
 
+      <AssistantCard sites={sites} />
       <SoundCard />
+      <section className={`${CARD} p-5`} aria-label="Install the app">
+        <CardHead icon={<Download size={16} />} title="Install the app" sub="Put this desk on your phone’s home screen or your computer’s dock, in its own window." />
+        <div className="flex flex-wrap items-center gap-3">
+          <a href="/install" target="_blank" rel="noopener noreferrer" className={BTN_PLAIN}><Download size={14} aria-hidden />Open the install steps</a>
+          <p className="text-[12px] text-[#68737d]">After installing, sign in and turn Alerts on in the left rail to be told about new chats on that device.</p>
+        </div>
+      </section>
     </div>
   )
 }
@@ -820,6 +836,29 @@ function SignatureCard({ me, initial, contacts, siteNames, onSaved }: {
           )}
         </div>
       </div>
+    </section>
+  )
+}
+
+/** What an admin has set for each site this member writes for. A standard
+ *  member reads them here; only an admin can change them (on the Sites tab). */
+function BusinessDetailsList({ contacts, siteNames }: { contacts: SiteContact[]; siteNames: Record<string, string> }) {
+  return (
+    <section className={`${CARD} p-5`} aria-label="Business details on your email">
+      <CardHead icon={<Building2 size={16} />} title="Business details on your email" sub="The company lines under your name, one set per site. An admin sets them; ask one if something is wrong." />
+      <ul className="divide-y divide-[#e9ebed] rounded-md border border-[#d8dcde]">
+        {contacts.map((c) => {
+          const lines = [c.company, c.phone, c.website, c.address].filter(Boolean)
+          return (
+            <li key={c.siteId} className="px-3 py-2.5 flex flex-wrap items-baseline gap-x-4 gap-y-0.5">
+              <span className="text-[13px] font-medium text-[#2f3941] min-w-[160px]">{siteNames[c.siteId] ?? (c.company || c.siteId)}</span>
+              {lines.length > 0
+                ? <span className="text-[12px] text-[#68737d] break-words min-w-0">{lines.join(' · ')}</span>
+                : <span className="text-[12px] text-[#ad5918]">Nothing set yet. Mail for this site is signed with your own lines only.</span>}
+            </li>
+          )
+        })}
+      </ul>
     </section>
   )
 }
@@ -980,17 +1019,11 @@ function SoundCard() {
   )
 }
 
-// ── Sites ────────────────────────────────────────────────────────────────────
-function Sites({ sites, error, reload, emailOn, contacts, onContactSaved }: {
-  sites: Site[] | null; error: string; reload: () => Promise<void>; emailOn: boolean
-  contacts: SiteContact[]; onContactSaved: (c: SiteContact) => void
-}) {
+/** What the chat window itself is told for each site: whether the assistant
+ *  greets visitors there right now. Read-only, from the endpoint the widget
+ *  calls. A site whose answer could not be read is left out. */
+function useAssistantState(ids: string): Record<string, boolean> {
   const [assistant, setAssistant] = useState<Record<string, boolean>>({})
-  const [editId, setEditId] = useState<string | null>(null)
-  const ids = (sites ?? []).map((s) => s.site_id).join(',')
-
-  // What the widget itself is told for each site: whether the assistant
-  // greets visitors there. Read-only, from the same endpoint the widget calls.
   useEffect(() => {
     if (!ids) return
     let alive = true
@@ -1005,6 +1038,40 @@ function Sites({ sites, error, reload, emailOn, contacts, onContactSaved }: {
     })
     return () => { alive = false }
   }, [ids])
+  return assistant
+}
+
+/** Whether the assistant is answering visitors right now, for every member:
+ *  when it is off, every chat waits for a person. */
+function AssistantCard({ sites }: { sites: Site[] }) {
+  const state = useAssistantState(sites.map((s) => s.site_id).join(','))
+  const known = sites.filter((s) => state[s.site_id] !== undefined)
+  if (known.length === 0) return null
+  const on = known.filter((s) => state[s.site_id])
+  const all = on.length === known.length
+  return (
+    <section className={`${CARD} p-5`} aria-label="Chat assistant">
+      <CardHead icon={<Bot size={16} />} title="Chat assistant" sub="Whether the assistant is answering visitors on your sites right now." />
+      <div className="flex flex-wrap items-center gap-2">
+        <Chip tone={on.length === 0 ? 'grey' : all ? 'green' : 'amber'}>{on.length === 0 ? 'Assistant is off' : all ? 'Assistant is on' : `On for ${on.length} of ${known.length} sites`}</Chip>
+        <span className="text-[13px] text-[#49545c]">
+          {on.length === 0
+            ? 'Every chat goes straight to a person. Nothing is answered automatically.'
+            : all ? 'It greets visitors and answers until an agent takes the chat over.'
+            : `Off for ${known.filter((s) => !state[s.site_id]).map((s) => s.name).join(', ')}: chats there wait for a person.`}
+        </span>
+      </div>
+    </section>
+  )
+}
+
+// ── Sites ────────────────────────────────────────────────────────────────────
+function Sites({ sites, error, reload, emailOn, contacts, onContactSaved }: {
+  sites: Site[] | null; error: string; reload: () => Promise<void>; emailOn: boolean
+  contacts: SiteContact[]; onContactSaved: (c: SiteContact) => void
+}) {
+  const [editId, setEditId] = useState<string | null>(null)
+  const assistant = useAssistantState((sites ?? []).map((s) => s.site_id).join(','))
 
   if (!sites) return error ? <LoadFailed text={error} retry={() => void reload()} /> : <Spinner text="Loading your sites…" />
 
