@@ -37,6 +37,8 @@ interface Member {
   display_name_source: 'set' | 'derived'
   own_leads_only?: boolean
   hide_contacts?: boolean
+  /** The member's own phone, rung when they place a call without the in-browser phone. */
+  call_phone?: string
 }
 interface Site { site_id: string; name: string; bot_name: string | null; primary_color: string | null }
 interface Presence { email: string; online: boolean; lastSeen: string | null }
@@ -55,6 +57,7 @@ type Tab = 'people' | 'profile' | 'sites'
 const WIDGET_SRC = 'https://chat.zeedesk.dev/w.js'
 const snippetFor = (siteId: string) => `<script src="${WIDGET_SRC}?siteId=${encodeURIComponent(siteId)}" async></script>`
 const MAX_DISPLAY_NAME = 40
+const MAX_CALL_PHONE = 24
 const MIN_PASSWORD = 6
 
 /** Server messages are written for the other dashboard. Nothing on a ZeeDesk
@@ -345,6 +348,8 @@ function People({ me, members, setMembers, error, sites, presence, leads, setLea
   if (!members) return error ? <LoadFailed text={error} retry={() => void reload()} /> : <Spinner text="Loading the team…" />
 
   const builtIns = builtInAccounts(members, presence, me)
+  // The call phone only matters where calls exist for this team.
+  const callsOn = isWorkspace(me.workspace) && hasFeature(me.workspace, 'calls')
   const seen = (email: string) => presence.find((p) => same(p.email, email))
   const online = presence.filter((p) => p.online).length
   const total = members.length + builtIns.length
@@ -449,6 +454,7 @@ function People({ me, members, setMembers, error, sites, presence, leads, setLea
                   {m.role !== 'admin' && isLead(m.email) && <Chip tone="amber">Team lead</Chip>}
                   {m.role !== 'admin' && m.own_leads_only && <Chip>Own leads only</Chip>}
                   {m.role !== 'admin' && m.hide_contacts && <Chip>Contacts hidden</Chip>}
+                  {callsOn && !m.call_phone && <Chip tone="amber">No call phone</Chip>}
                 </div>
               </td>
               <td className={cell}>
@@ -499,6 +505,7 @@ function People({ me, members, setMembers, error, sites, presence, leads, setLea
       )}
       {editing && (
         <EditMember key={editing.id} member={editing} self={same(editing.email, me.email)} sites={sites}
+          callsOn={callsOn}
           teamLead={isLead(editing.email)} accessError={accessError} busyFlag={busyFlag}
           onFlag={(key, on) => void setFlag(editing, key, on)} onTeamLead={(on) => void setTeamLead(editing, on)}
           onClose={() => setEditId(null)}
@@ -554,8 +561,8 @@ function AddMember({ sites, onClose, onAdded }: { sites: Site[]; onClose: () => 
   )
 }
 
-function EditMember({ member, self, sites, teamLead, accessError, busyFlag, onFlag, onTeamLead, onClose, onSaved }: {
-  member: Member; self: boolean; sites: Site[]; teamLead: boolean; accessError: string; busyFlag: string
+function EditMember({ member, self, sites, callsOn, teamLead, accessError, busyFlag, onFlag, onTeamLead, onClose, onSaved }: {
+  member: Member; self: boolean; sites: Site[]; callsOn: boolean; teamLead: boolean; accessError: string; busyFlag: string
   onFlag: (key: 'own_leads_only' | 'hide_contacts', on: boolean) => void
   onTeamLead: (on: boolean) => void
   onClose: () => void; onSaved: () => void
@@ -565,6 +572,9 @@ function EditMember({ member, self, sites, teamLead, accessError, busyFlag, onFl
   const [name, setName] = useState(member.display_name_source === 'set' ? member.display_name : '')
   const [role, setRole] = useState<Role>(member.role)
   const [picked, setPicked] = useState<string[]>(member.assigned_sites ?? [])
+  // The member's OWN phone. A call placed from a lead's record rings it first
+  // whenever the in-browser phone is not connected, then joins the customer.
+  const [callPhone, setCallPhone] = useState(member.call_phone ?? '')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [password, setPassword] = useState('')
@@ -574,6 +584,13 @@ function EditMember({ member, self, sites, teamLead, accessError, busyFlag, onFl
 
   async function save(e: React.FormEvent) {
     e.preventDefault()
+    const phone = callPhone.trim()
+    // The line is dialled exactly as typed, so a number without its country
+    // code would save and then fail at the moment somebody presses Call.
+    if (callsOn && phone && !/^\+[1-9][\d\s().-]{6,}$/.test(phone)) {
+      setError('Write the phone number with its country code, starting with +, for example +1 412 555 0100.')
+      return
+    }
     setSaving(true); setError('')
     const r = await api('/api/admin/members', postJson({
       id: member.id, role,
@@ -581,6 +598,8 @@ function EditMember({ member, self, sites, teamLead, accessError, busyFlag, onFl
       // Always sent, empty included: an empty box clears the chosen name and
       // the one read off the address is used again.
       display_name: name.trim(),
+      // Sent only where calls exist; an empty box clears the number.
+      ...(callsOn ? { call_phone: phone } : {}),
     }, 'PATCH'), 'The changes could not be saved.')
     setSaving(false)
     if (!r.ok) { setError(r.error); return }
@@ -610,6 +629,11 @@ function EditMember({ member, self, sites, teamLead, accessError, busyFlag, onFl
         <Field label="Name shown to customers" hint="Appears on this member’s replies in the chat window. Leave it empty to use the name taken from the email address.">
           {(id) => <input id={id} className={INPUT} value={name} maxLength={MAX_DISPLAY_NAME} autoFocus placeholder={member.display_name_source === 'derived' ? member.display_name : short(member.email)} onChange={(e) => setName(e.target.value)} />}
         </Field>
+        {callsOn && (
+          <Field label="Own phone for calls" hint="Rung first when this member presses Call on a lead and the in-browser phone is not connected; the customer is joined once they answer. Never shown to a customer. Leave it empty to remove it.">
+            {(id) => <input id={id} type="tel" inputMode="tel" autoComplete="off" className={INPUT} value={callPhone} maxLength={MAX_CALL_PHONE} placeholder="+1 412 555 0100" onChange={(e) => { setCallPhone(e.target.value); setError('') }} />}
+          </Field>
+        )}
         <Field label="Role" hint={self ? 'This is your own account. If you make it Standard you lose this screen as soon as you save.' : undefined}>
           {(id) => <RoleSelect id={id} value={role} onChange={setRole} />}
         </Field>

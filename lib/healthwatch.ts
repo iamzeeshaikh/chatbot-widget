@@ -23,6 +23,7 @@ import { CRM_EMAIL_IN_ROLE, CRM_EMAIL_SWEEP_ROLE } from './emailreply'
 import { GMAIL_COOLDOWN_ROLE, GMAIL_COOLDOWN_SESSION, connectionFor, googleConfig, sendEmail } from './gmail'
 import { sendPushToMember } from './push'
 import { formatDateTime } from './datetime'
+import { HARDCODED_ACCOUNTS } from './auth'
 
 export const CRM_HEALTH_ALERT_ROLE = 'crm_health_alert'
 export const HEALTH_ALERT_SESSION = 'zeeops-crm-health'
@@ -38,8 +39,32 @@ const ALERT_FROM = 'dev@zeecustomboxes.com'
 const ALERT_TO = ['dev@zeecustomboxes.com', 'shanimazhar82@gmail.com']
 const PUSH_TO = ['dev@zeecustomboxes.com', 'shanimazhar82@gmail.com', 'uzairzia19@gmail.com']
 const PUBLIC_BASE = 'https://chat.zeeops.dev'
+const ZEEDESK_BASE = 'https://app.zeedesk.dev'
 
-export interface Problem { key: string; title: string; body: string }
+export interface Problem {
+  key: string; title: string; body: string
+  /** Set when the problem is also the ZeeDesk team's to know about: the same
+   *  news in that team's own words, for its admins (see tell). */
+  zeedesk?: { title: string; body: string }
+}
+
+/** The ZeeDesk team, read only once something that may concern it has been
+ *  found: every member's address (to tell whose mailbox it is) and its admins. */
+async function zeedeskTeam(): Promise<{ members: Set<string>; admins: string[] }> {
+  const builtIn = HARDCODED_ACCOUNTS.filter((a) => a.workspace === 'zeedesk').map((a) => a.email.toLowerCase())
+  const members = new Set<string>(builtIn)
+  const admins = new Set<string>(builtIn)
+  try {
+    const { data } = await supabase.from('members').select('email, role').eq('workspace', 'zeedesk')
+    for (const m of data ?? []) {
+      const e = String(m.email ?? '').trim().toLowerCase()
+      if (!e) continue
+      members.add(e)
+      if (m.role === 'admin') admins.add(e)
+    }
+  } catch { /* the built-in admin is still told */ }
+  return { members, admins: [...admins] }
+}
 export interface EmailRow { role: string; session_id: string; message: string; created_at: string }
 export interface PauseRow { message: string; created_at: string }
 
@@ -133,13 +158,24 @@ async function inspect(now: number): Promise<Problem[]> {
     .gte('created_at', new Date(now - 12 * HOUR).toISOString())
     .order('created_at', { ascending: false })
     .limit(900)
-  for (const p of longPauses(pauses ?? [], now)) {
+  const paused = longPauses(pauses ?? [], now)
+  // A paused mailbox may be a ZeeDesk agent's; that team's admins hear of
+  // theirs (and only theirs) too.
+  const zd = paused.length ? await zeedeskTeam() : null
+  for (const p of paused) {
     const mins = Math.round((now - p.since) / 60_000)
     const length = mins >= 120 ? `${Math.round(mins / 60)} hours` : `${mins} minutes`
+    const since = formatDateTime(new Date(p.since).toISOString())
     problems.push({
       key: `mailbox:${p.email}`,
       title: `Gmail is refusing ${p.email}`,
-      body: `Gmail has kept ${p.email} paused for ${length} (since ${formatDateTime(new Date(p.since).toISOString())}). That agent cannot send from ZeeOps and their customers' replies are not arriving on the record. They should work from another connected mailbox until it clears.`,
+      body: `Gmail has kept ${p.email} paused for ${length} (since ${since}). That agent cannot send from ZeeOps and their customers' replies are not arriving on the record. They should work from another connected mailbox until it clears.`,
+      ...(zd?.members.has(p.email.trim().toLowerCase()) ? {
+        zeedesk: {
+          title: `Gmail is refusing ${p.email}`,
+          body: `Gmail has kept ${p.email} paused for ${length} (since ${since}). That agent cannot send email from a lead's record and their customers' replies are not arriving on it. They should read and answer in Gmail itself until it clears.`,
+        },
+      } : {}),
     })
   }
 
@@ -155,6 +191,11 @@ async function inspect(now: number): Promise<Problem[]> {
       key: 'sweep',
       title: 'The reply check has stopped',
       body: `ZeeOps last finished checking Gmail for customer replies ${Math.round((now - last) / 60_000)} minutes ago; it should run every 5. Replies are not reaching the records.`,
+      // One reply check serves every team's mailboxes, ZeeDesk's included.
+      zeedesk: {
+        title: 'Customer replies are not arriving',
+        body: `Gmail was last checked for customer replies ${Math.round((now - last) / 60_000)} minutes ago, and it should be every few minutes. New replies are not reaching the lead records. Read them in Gmail itself until this clears; it has been reported.`,
+      },
     })
   }
   return problems
@@ -197,6 +238,38 @@ async function tell(p: Problem): Promise<string[]> {
     }
   } catch (e) {
     how.push(`email failed: ${e instanceof Error ? e.message : String(e)}`)
+  }
+  if (p.zeedesk) how.push(...await tellZeedesk(p.key, p.zeedesk))
+  return how
+}
+
+/** The ZeeDesk admins' copy: a push on their own devices, in their own words.
+ *  An admin with no device gets it as a note to self from their own connected
+ *  Gmail (the only mailbox that can be sent from on their behalf), unless that
+ *  is the very mailbox Gmail is refusing. Nothing here names the other desk. */
+async function tellZeedesk(key: string, msg: { title: string; body: string }): Promise<string[]> {
+  const how: string[] = []
+  const { admins } = await zeedeskTeam()
+  for (const to of admins) {
+    let devices = 0
+    try {
+      devices = await sendPushToMember(to, 'zeedesk', { title: `ZeeDesk problem: ${msg.title}`, body: msg.body, url: '/', tag: `health-${key}`, sticky: true })
+    } catch { /* the note to self below is still tried */ }
+    if (devices > 0) { how.push(`zeedesk push:${to}`); continue }
+    if (key === `mailbox:${to}`) { how.push(`zeedesk unreachable:${to} (no device, own mailbox paused)`); continue }
+    try {
+      const cfg = googleConfig(ZEEDESK_BASE)
+      const conn = cfg ? await connectionFor(to) : null
+      if (!cfg || !conn || conn.revoked) { how.push(`zeedesk unreachable:${to} (no device, no connected Gmail)`); continue }
+      await sendEmail(to, cfg, {
+        from: to, to,
+        subject: `ZeeDesk problem: ${msg.title}`,
+        body: `${msg.body}\n\nThis is an automatic check. The same problem is not reported again for 6 hours. Turn on Alerts in ZeeDesk to get these on your device.`,
+      })
+      how.push(`zeedesk email:${to}`)
+    } catch (e) {
+      how.push(`zeedesk email failed:${to}: ${e instanceof Error ? e.message : String(e)}`)
+    }
   }
   return how
 }
