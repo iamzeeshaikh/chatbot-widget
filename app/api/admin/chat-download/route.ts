@@ -8,7 +8,7 @@ import { REPLY_AUTHOR_ROLE, parseReplyAuthor } from '@/lib/replyauthor'
 import { LEAD_CAPTURE_ROLE, parseLeadCapture } from '@/lib/leadtracking'
 import { parseAttachment, isImageMime } from '@/lib/attachment'
 import { formatTime, dateDividerLabel, pktDayKey, formatDateTime } from '@/lib/datetime'
-import { hasFeature } from '@/lib/workspaces'
+import { hasFeature, productName } from '@/lib/workspaces'
 import { buildChatPdf, type ChatItem } from '@/lib/chatpdf'
 
 export const dynamic = 'force-dynamic'
@@ -215,7 +215,7 @@ export async function GET(req: NextRequest) {
   <p>Exported ${esc(exportedAt)} · times in Pakistan time</p>
 </header>
 ${parts.join('\n')}
-<footer>Downloaded from the ZeeOps dashboard</footer>
+<footer>Downloaded from the ${esc(productName(member.workspace))} dashboard</footer>
 </div>
 </body>
 </html>`
