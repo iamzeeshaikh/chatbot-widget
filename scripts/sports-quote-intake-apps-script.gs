@@ -69,7 +69,7 @@
 // of this file is actually running inside Apps Script — the editor's contents
 // are invisible from here, a paste can silently not land, and several rounds
 // of debugging were spent guessing at that.
-var SCRIPT_VERSION = 'sports-2026-11-30 (engine 2026-11-17)';
+var SCRIPT_VERSION = 'sports-2026-11-30b (engine 2026-11-17)';
 
 var WEBHOOK_URL = 'https://chat.zeeops.dev/api/quote-intake';
 
@@ -107,6 +107,11 @@ var NEEDS_SITE_LABEL = 'ZeeOps/Needs a site label';
 // treats it as dealt with and never reads, ingests or flags it again. The
 // escape hatch for anything the rules below get wrong.
 var IGNORE_LABEL = 'ZeeOps/Ignore';
+
+// Hand-written mail to info@<site> is filed by the server's mirror of this
+// mailbox, not by this script — see the note above the direct-mail pass in
+// processQuoteLeads. false = that pass never runs and costs no Gmail calls.
+var DIRECT_MAIL_PASS = false;
 
 
 // The Gmail label leaf names that mean "this is a real lead for this site" —
@@ -735,7 +740,7 @@ function processQuoteLeadsCore_() {
       // OUR site
       // addresses + written by a person = a lead; the sender's address comes
       // from From/Reply-To. Pitches are still dropped by the server's filter.
-      if (!fbAny) {
+      if (DIRECT_MAIL_PASS && !fbAny) {
         for (var dm = 0; dm < umsgs.length; dm++) {
           var dmsg = umsgs[dm];
           var dcode = codeFromOwnRecipient_(recipientsOf_(dmsg));

@@ -42,7 +42,7 @@ const SPORTS = [
 
 // Bump when the sports file is regenerated with a change worth telling apart
 // in a run log.
-const SPORTS_REV = 'sports-2026-11-30';
+const SPORTS_REV = 'sports-2026-11-30b';
 
 const subs = [];
 const sub = (from, to) => subs.push([from, to]);
@@ -585,6 +585,31 @@ sub(`var OWN_EMAILS = []; // add any other address you forward from, e.g. 'you@w
 // SITE'S OWN address as the lead's. previewLeads prints "from=" on every thread
 // it reads — put each site's sending address here.
 var OWN_EMAILS = []; // e.g. 'tvu.forms@gmail.com', plus any address you forward from`);
+
+// ── The direct-mail pass is OFF in this mailbox ──────────────────────────
+// A person's own email to info@<sports site> is ALREADY filed, by the server:
+// lib/emailsweep.ts mirrors this very mailbox (MIRRORED_MAILBOXES) and turns
+// every stranger's thread into a lead ("Emailed <address> directly — …"), with
+// its own pitch filter and a look-up of the lead that customer is already on.
+// Running the engine's direct-mail pass as well filed the same email twice:
+// on its first run (30 Nov 2026) it made a second lead for an enquiry the
+// mirror had filed the day before, and attached a customer's reply to a lead
+// the mirror was already tracking. One reader per mailbox. The pass stays in
+// the file, switched off, so the engine remains the one it is generated from;
+// if the mirror is ever removed, flip this and nothing else.
+sub(`      if (!fbAny) {
+        for (var dm = 0; dm < umsgs.length; dm++) {`,
+`      if (DIRECT_MAIL_PASS && !fbAny) {
+        for (var dm = 0; dm < umsgs.length; dm++) {`);
+sub(`var IGNORE_LABEL = 'ZeeOps/Ignore';
+`,
+`var IGNORE_LABEL = 'ZeeOps/Ignore';
+
+// Hand-written mail to info@<site> is filed by the server's mirror of this
+// mailbox, not by this script — see the note above the direct-mail pass in
+// processQuoteLeads. false = that pass never runs and costs no Gmail calls.
+var DIRECT_MAIL_PASS = false;
+`);
 
 // A form notice must never be taken for a person's own email. The packaging
 // engine does not need this guard (its form notices are addressed to the site

@@ -647,13 +647,16 @@ On 2026-07-24 it pinned CPU at 95% because the conversations endpoint scanned th
   September engine until 30 Nov, without the direct-mail pass. The generator now slices
   the roster blocks by their ends and writes every sports table from ONE `SPORTS` list
   at its top: add a sports site there, never in the output.) The sports engine differs
-  from packaging's on purpose in three places, each explained in the generator: the
-  recipient address places only a person's hand-written email (the direct-mail pass),
-  never a form; a form's contact is read from its body only, headers are believed only
-  for hand-written mail (`leadFromMessage_(msg, byHand)`), because sports form notices
-  come from unlisted Gmail accounts and a quarter of sports leads are phone-only; and a
-  form-shaped message is never taken by the direct-mail pass. A Bcc-only email (no To
-  or Cc naming a site address) is still not placed. Sports mail needs a resolver packaging does not:
+  from packaging's on purpose, each difference explained in the generator: **its
+  direct-mail pass is OFF** (`DIRECT_MAIL_PASS = false`), because a person's own email
+  to info@<sports site> is already filed by the server's mirror of that mailbox
+  (`MIRRORED_MAILBOXES` in `lib/emailsweep.ts`, leads that read "Emailed <address>
+  directly — …") and running both filed one enquiry twice on 30 Nov; the recipient
+  address never places a form; and a form's contact is read from its body only
+  (`leadFromMessage_(msg, byHand)`), because sports form notices come from unlisted
+  Gmail accounts and a quarter of sports leads are phone-only, so a header would hand
+  them the site's own sending address. To look for sports direct-mail leads, search for
+  "Emailed", not "Direct email to" (that phrase is packaging's pull). Sports mail needs a resolver packaging does not:
   all five sites send **through Gmail accounts**, so the sending domain identifies
   nothing — hence `SENDER_NAME_CODES`, the only rule here that also demands the body be
   a filled-in form, because a display name is the one piece of evidence a stranger can
