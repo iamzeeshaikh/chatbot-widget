@@ -28,7 +28,7 @@ import {
   parsePrefs, prefsFor, quietHoldUntil,
 } from './reminders'
 import { sendPushToMember } from './push'
-import { siteWorkspace, hasFeature, SPORTS_SITES, type Workspace } from './workspaces'
+import { siteWorkspace, workspaceKind, hasFeature, SPORTS_SITES, type Workspace } from './workspaces'
 import { SITE_DOMAINS } from './sitedomains'
 import { QUOTE_TAG, isLikelySpamQuote } from './quoteintake'
 import { recordIntakeDrop, INTAKE_DROP_ROLE, INTAKE_DROP_SESSION } from './intakedrop'
@@ -633,8 +633,14 @@ export async function runEmailSweep(
           // per-site aliases (samirkhan@theburgerboxes.com from the
           // shopcardboardboxes mailbox), so a reply from Gmail carries the alias.
           if (m.labelIds.includes('SENT') || from.email === agent.toLowerCase()) {
-            // Packaging only: the sports dashboard was not asked for this.
-            if (!m.labelIds.includes('SENT') || siteWorkspace(ref.siteId) !== 'packaging') continue
+            // Both packaging teams (Model Town and ZeeDesk): the sports
+            // dashboard was not asked for this. Nothing below is tied to one
+            // team's mailbox: the thread is read with the agent's own token,
+            // which refreshes through the Google app that issued it
+            // (accessTokenFor, `client` on the token row), and the row is
+            // written on the lead the thread already belongs to.
+            const sentWs = siteWorkspace(ref.siteId)
+            if (!m.labelIds.includes('SENT') || !sentWs || workspaceKind(sentWs) !== 'packaging') continue
             // The agent's words plus a short tail of the quoted chain — the
             // whole chain is already on the record as the customer's own
             // messages, and storing it again made every mail poll heavier.
