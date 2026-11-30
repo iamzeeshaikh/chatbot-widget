@@ -103,6 +103,9 @@ export const SITE_DOMAINS: Record<string, string> = {
   californiahockey: 'californiahockeyjerseys.com',
   thebasketballuniforms: 'thebasketballuniforms.com',
   therugbyuniforms: 'therugbyuniforms.com',
+  // The parent brand. Without it, mail to info@zeesportswear.com was filed
+  // under the mirror's fallback site (baseballjerseys), 29 Nov 2026.
+  zeesportswear: 'zeesportswear.com',
 }
 
 export function siteDomain(siteId: string): string | null {
