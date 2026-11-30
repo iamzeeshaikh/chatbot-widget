@@ -13,13 +13,13 @@
 // workspace or widens a list: what the server returns is what is shown.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Loader2, RefreshCw, Undo2 } from 'lucide-react'
+import { ExternalLink, Loader2, RefreshCw, Undo2, X } from 'lucide-react'
 import { CRM_STAGE_LABEL } from '@/lib/crm'
 import { LOST_REASONS, MAX_LOST_NOTE, RECOVER_STAGES, lostReasonLabel, type LostReason } from '@/lib/lostreasons'
 import { formatDateTime, timeAgo } from '@/lib/datetime'
 import type { LostResult, LostRow } from '@/lib/lost'
 import {
-  Drawer, Empty, Notice, PageHead, Table, postJson, short,
+  Drawer, Empty, LeadLink, Notice, PageHead, Table, postJson, short,
   BTN_PLAIN, BTN_PRIMARY, INPUT, LABEL,
   type ZdScreenProps,
 } from '../ui'
@@ -158,7 +158,7 @@ export default function Lost({ openLead }: ZdScreenProps) {
           return (
             <tr key={r.id} className="border-t border-[#e9ebed] hover:bg-[#f8f9f9]">
               <td className={`${cell} min-w-[170px]`}>
-                <button type="button" className={LINK} onClick={() => openLead(r.id)}>{r.name || 'Unnamed lead'}</button>
+                <LeadLink id={r.id} openLead={openLead} className={LINK} title="Open the full record">{r.name || 'Unnamed lead'}</LeadLink>
                 <p className="text-[12px] text-[#68737d]">{r.siteName}{r.kind !== 'quote' ? ` · ${r.kind}` : ''}{r.mergedIds.length > 1 ? ` · ${r.mergedIds.length} records` : ''}</p>
               </td>
               <td className={`${cell} min-w-[160px]`}>
@@ -186,7 +186,7 @@ export default function Lost({ openLead }: ZdScreenProps) {
               </td>
               <td className={`${cell} whitespace-nowrap`}>
                 <div className="flex items-center gap-2">
-                  <button type="button" className={BTN_PLAIN} aria-label={`Open ${r.name || 'this lead'}`} onClick={() => openLead(r.id)}>Open</button>
+                  <LeadLink id={r.id} openLead={openLead} className={BTN_PLAIN} label={`Open ${r.name || 'this lead'}`}><ExternalLink size={14} aria-hidden />Open</LeadLink>
                   <button type="button" className={BTN_PLAIN} aria-label={`Recover ${r.name || 'this lead'}`} onClick={() => { setRecover(r); setNote('') }}><Undo2 size={14} aria-hidden />Recover</button>
                 </div>
               </td>
@@ -237,7 +237,12 @@ export default function Lost({ openLead }: ZdScreenProps) {
           </>
         )}
 
-        {note && <div className="mb-3"><Notice text={note} /></div>}
+        {note && (
+          <div className="mb-3 flex items-center gap-2 rounded-md border border-[#b7e0d0] bg-[#edf8f4] px-3 py-2" role="status">
+            <span className="min-w-0 flex-1 text-[13px] text-[#038153]">{note}</span>
+            <button type="button" onClick={() => setNote('')} aria-label="Dismiss this message" className="shrink-0 w-6 h-6 rounded flex items-center justify-center text-[#038153] hover:bg-[#d7efe5]"><X size={14} aria-hidden /></button>
+          </div>
+        )}
         {status === 'ok' && data?.truncated && (
           <div className="mb-3"><Notice text="This window holds more leads than are read in one go, so some older ones may be missing. Choose a shorter window." /></div>
         )}

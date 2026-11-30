@@ -187,3 +187,30 @@ export function PageLink({ url, children, className = '' }: { url: string | null
   return <a href={url!} target="_blank" rel="noopener noreferrer" title={url!} onClick={(e) => e.stopPropagation()}
     className={`text-[#1f73b7] hover:underline outline-none focus-visible:underline ${className}`}>{children}</a>
 }
+
+/** The address of a lead's record inside ZeeDesk. Relative, so it works on any host. */
+export const leadHref = (recordId: string) => `#lead/${encodeURIComponent(recordId)}`
+
+/** True when a click should be left to the browser: a new tab, a new window, a
+ *  download, or anything but the plain left button. */
+export const isModifiedClick = (e: React.MouseEvent) => e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey
+
+// A lead's name as a real link: a plain click opens the record in this window
+// through the shell, and Ctrl/Cmd-click, Shift-click, middle-click and the
+// browser's own menu open it in a new tab or window.
+export function LeadLink({ id, openLead, children, className = '', title, label }: {
+  id: string
+  openLead: (recordId: string) => void
+  children: React.ReactNode
+  className?: string
+  title?: string
+  /** Read out instead of the text, when the text alone does not say what opens. */
+  label?: string
+}) {
+  return (
+    <a href={leadHref(id)} title={title} aria-label={label} className={className}
+      onClick={(e) => { if (isModifiedClick(e)) return; e.preventDefault(); openLead(id) }}>
+      {children}
+    </a>
+  )
+}
