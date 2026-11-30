@@ -215,7 +215,12 @@ export function workspaceSites(ws: Workspace): string[] {
 // to the estimator/designer, with statuses and messages (lib/jobs.ts).
 // Packaging only: it is the packaging team's estimator and designer.
 // 'lost' (2026-11-10) — the Lost page (/lost, /api/lost): Lost leads listed
-// newest-lost first so somebody can win them back (lib/lost.ts). Packaging only.
+// newest-lost first so somebody can win them back (lib/lost.ts), and the
+// reason every move to Lost must carry (lib/lostwrite.ts). Both packaging teams
+// (ZeeDesk since 2026-11-30): the loader and the three /api/lost routes scope
+// themselves to the member's own sites. The Monday digest
+// (lib/lostweeklysweep.ts) is NOT part of the flag: it reads as the Model Town
+// admin and stays that team's alone.
 // 'opportunities' (2026-10-21) — which deals can close, read off what the
 // customer and the agent wrote (lib/opportunities.ts). Packaging only: the
 // owner asked for it for the Model Town sales team.
@@ -261,17 +266,21 @@ const WORKSPACE_FEATURES: Record<Workspace, ReadonlySet<WorkspaceFeature>> = {
   //      Connect button is inert.
   sports: new Set<WorkspaceFeature>(['chatpdf', 'records', 'pipeline', 'tasks', 'reports', 'reminders', 'email', 'contactprivacy', 'telephony', 'calls', 'whatsapp', 'sales']),
   // ZeeDesk (2026-11-17) starts with the features an agent drives by hand. The
-  // automated ones ('quotebot', 'wabot', 'watemplates', 'jobs',
-  // 'opportunities', 'lost') are still wired to the Model Town team's own
-  // mailbox, bot agents and WhatsApp line; each joins this set only once it
-  // reads those from the workspace instead.
+  // ones still not carried ('quotebot', 'wabot', 'jobs', 'opportunities') are
+  // wired to the Model Town team's own mailbox, bot agents, estimator and
+  // admin routes; each joins this set only once it reads those from the
+  // workspace instead. (ZeeDesk's email and WhatsApp assistants do run, by team
+  // and by site roster, not by these flags: see lib/quotebot.ts, lib/wabotsweep.ts.)
+  // 'watemplates' is carried: template messages on ZeeDesk's own Meta line.
+  // 'lost' (2026-11-30): a reason is required on every move to Lost, and the
+  // Lost screen (app/zd/screens/Lost.tsx) lists them for winning back.
   // 'sales' (2026-11-20): ZeeDesk keeps its OWN ledger (stream zd_direct in
   // lib/salescore.ts, never part of the owners' master view) and sends PayPal
   // invoices from the same PayPal account as packaging; lib/paypalsync.ts
   // files a paid invoice in the ledger of the workspace its lead belongs to.
   // 'calls' (2026-11-25): its own line, +1 412 504 7473 (TWILIO_ZEEDESK_PHONE_NUMBER),
   // the same number its WhatsApp runs on at Meta.
-  zeedesk: new Set<WorkspaceFeature>(['records', 'pipeline', 'tasks', 'reports', 'email', 'reminders', 'trafficdetail', 'whatsapp', 'calls', 'sales', 'watemplates']),
+  zeedesk: new Set<WorkspaceFeature>(['records', 'pipeline', 'tasks', 'reports', 'email', 'reminders', 'trafficdetail', 'whatsapp', 'calls', 'sales', 'watemplates', 'lost']),
 }
 
 export function hasFeature(ws: Workspace, feature: WorkspaceFeature): boolean {
