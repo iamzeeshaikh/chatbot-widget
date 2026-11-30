@@ -28,7 +28,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   const agentPhone = await memberCallPhone(access.member.email)
   if (!agentPhone) {
     return NextResponse.json({
-      error: 'Your own phone number is not set, so there is nothing to ring. An admin can add it on the Members page.',
+      // ZeeDesk's screen for this is called Team (app/zd/screens/Team.tsx).
+      error: `Your own phone number is not set, so there is nothing to ring. An admin can add it on the ${access.member.workspace === 'zeedesk' ? 'Team screen' : 'Members page'}.`,
     }, { status: 400 })
   }
 
