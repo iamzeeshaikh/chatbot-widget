@@ -121,6 +121,8 @@ function RecordView({ me, openLead, openChat, id, onBack }: ZdScreenProps & { id
   const [valueErr, setValueErr] = useState('')
   const [markErr, setMarkErr] = useState('')
   const [markBusy, setMarkBusy] = useState(false)
+  // Deleting a lead (admins): null = closed, otherwise the confirm dialog's state.
+  const [delAsk, setDelAsk] = useState<{ busy: boolean; err: string } | null>(null)
   const [readErr, setReadErr] = useState('')
   const [readBusy, setReadBusy] = useState(false)
   const [taskErr, setTaskErr] = useState('')
@@ -309,6 +311,21 @@ function RecordView({ me, openLead, openChat, id, onBack }: ZdScreenProps & { id
       setRecord((r) => (r ? { ...r, notALead: before } : r))
       setMarkErr(errText(e, 'Could not save that.'))
     } finally { setMarkBusy(false) }
+  }
+
+  // Removes the lead and everything on its record. The server refuses anyone
+  // but an admin, and a lead that carries an invoice.
+  async function deleteLead() {
+    if (!record || delAsk?.busy) return
+    setDelAsk({ busy: true, err: '' })
+    try {
+      const res = await fetch(`/api/leads/${encodeURIComponent(id)}`, { method: 'DELETE' })
+      const body = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(typeof body?.error === 'string' ? body.error : 'Could not delete this lead.')
+      onBack()
+    } catch (e) {
+      setDelAsk({ busy: false, err: errText(e, 'Could not delete this lead.') })
+    }
   }
 
   async function markRepliesRead() {
@@ -545,6 +562,18 @@ function RecordView({ me, openLead, openChat, id, onBack }: ZdScreenProps & { id
             </button>
             <div className="mt-1"><Notice text={markErr} bad /></div>
           </section>
+
+          {isAdmin && (
+            <section aria-label="Delete this lead">
+              <h2 className={SECTION}>Delete</h2>
+              <p className="mt-2 text-[12px] text-[#68737d]">
+                Removes this lead for good, with its chat, emails, notes and tasks. Only an admin sees this.
+              </p>
+              <button type="button" onClick={() => setDelAsk({ busy: false, err: '' })} className={`${BTN_DANGER} mt-2`}>
+                <Trash2 size={14} aria-hidden />Delete this lead
+              </button>
+            </section>
+          )}
         </aside>
 
         {/* ── Center: history and reply ── */}
@@ -691,6 +720,28 @@ function RecordView({ me, openLead, openChat, id, onBack }: ZdScreenProps & { id
         </aside>
       </div>
 
+      {delAsk && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="zd-del-title"
+          onKeyDown={(e) => { if (e.key === 'Escape' && !delAsk.busy) setDelAsk(null) }}>
+          <button type="button" aria-label="Close" className="absolute inset-0 bg-[#2f3941]/30 cursor-default" onClick={() => { if (!delAsk.busy) setDelAsk(null) }} />
+          <div className="relative w-full max-w-md rounded-lg bg-white border border-[#d8dcde] shadow-xl">
+            <div className="px-5 py-4 border-b border-[#d8dcde]">
+              <h2 id="zd-del-title" className="text-[15px] font-semibold">Delete {name}?</h2>
+              <p className="mt-1 text-[13px] text-[#49545c]">
+                The lead, its chat, emails, WhatsApp messages, notes and tasks are removed and cannot be brought back.
+                If it is only a sales pitch or a duplicate, use Mark as not a lead instead: it keeps the record and stops it counting.
+              </p>
+              <div className="mt-2"><Notice text={delAsk.err} bad /></div>
+            </div>
+            <div className="px-5 py-3 bg-[#f8f9f9] rounded-b-lg flex justify-end gap-2">
+              <button type="button" autoFocus onClick={() => setDelAsk(null)} disabled={delAsk.busy} className={BTN_PLAIN}>Keep it</button>
+              <button type="button" onClick={() => void deleteLead()} disabled={delAsk.busy} className={BTN_DANGER}>
+                <Trash2 size={14} aria-hidden />{delAsk.busy ? 'Deleting…' : 'Delete for good'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {lostAsk && (
         <LostDialog busy={lostAsk.busy} error={lostAsk.err} onCancel={() => setLostAsk(null)}
           onConfirm={(reason, note) => changeStage('lost', { reason, note })} />

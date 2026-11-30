@@ -12,7 +12,10 @@ export async function PATCH(req: NextRequest) {
     const { id, name, email, phone, message } = await req.json()
     if (!id) return NextResponse.json({ error: 'id required' }, { status: 400 })
 
-    if (member.role !== 'admin') {
+    // Admins too (2026-11-30): an admin of one business must not edit another
+    // business's lead by its id. canAccessSite already lets an admin through
+    // for every site of their own workspace.
+    {
       const { data: lead } = await supabase.from('leads').select('site_id').eq('id', id).maybeSingle()
       if (!lead || !canAccessSite(member, lead.site_id)) {
         return NextResponse.json({ error: 'Forbidden' }, { status: 403 })

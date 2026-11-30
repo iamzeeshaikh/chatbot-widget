@@ -22,6 +22,9 @@ export async function DELETE(req: NextRequest) {
     }
     const { data: lead } = await supabase.from('leads').select('site_id, message').eq('id', id).maybeSingle()
     if (!lead) return NextResponse.json({ error: 'Not found' }, { status: 404 })
+    // An admin of one business must not be able to delete another business's
+    // lead by its id (the check was imported but never applied until 2026-11-30).
+    if (!canAccessSite(member, lead.site_id)) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
 
     await supabase.from('leads').delete().eq('id', id)
     return NextResponse.json({ ok: true })
