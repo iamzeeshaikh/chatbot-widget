@@ -41,7 +41,7 @@ import RichEditor from '../RichEditor'
 import WaTemplates from '../WaTemplates'
 import WaAssistant from '../WaAssistant'
 import { VOICE_NOTE_NAME, VoiceBar, VoiceButton, useVoiceNote } from '../WaVoice'
-import { requestBrowserCall } from '@/lib/softphonebus'
+import { requestBrowserCall, watchSoftphoneReady } from '@/lib/softphonebus'
 import { plainToHtml } from '@/lib/richtext'
 
 type Field = 'name' | 'email' | 'phone'
@@ -49,7 +49,7 @@ type Status = 'loading' | 'ok' | 'forbidden' | 'missing' | 'error'
 type Method = 'POST' | 'PATCH' | 'DELETE'
 type Call = (path: string, body: unknown, method?: Method) => Promise<Record<string, unknown>>
 type ComposerTab = 'email' | 'whatsapp' | 'note'
-type FilterKey = 'all' | 'messages' | 'notes' | 'tasks' | 'updates'
+type FilterKey = 'all' | 'messages' | 'whatsapp' | 'notes' | 'tasks' | 'stage' | 'updates'
 interface ReplyTo { replyToGmailId: string; to: string; subject: string }
 interface Alias { email: string; displayName: string; isPrimary: boolean; isDefault: boolean }
 interface GmailStatus {
@@ -83,6 +83,17 @@ function hostOf(url: string): string {
   try { return new URL(url).hostname.replace(/^www\./, '') } catch { return url.replace(/^https?:\/\/(www\.)?/, '').split('/')[0] || url }
 }
 
+// Whether the number is on WhatsApp, as far as the lead's own history shows.
+// WhatsApp offers no way to test a number without messaging it, so the wording
+// never claims more than that; the reason is on hover.
+const WA_STATE_LABEL: Record<string, string> = {
+  yes: 'On WhatsApp',
+  no: 'Not reachable on WhatsApp',
+  maybe: 'Mobile number, WhatsApp likely',
+  unlikely: 'Unlikely to have WhatsApp',
+  unknown: 'WhatsApp not confirmed yet',
+}
+
 function stageTone(stage: CrmStage): 'grey' | 'blue' | 'green' | 'red' | 'amber' {
   if (stage === 'won') return 'green'
   if (isDeadStage(stage)) return 'red'
@@ -104,6 +115,10 @@ function RecordView({ me, openLead, openChat, id, onBack }: ZdScreenProps & { id
   const canCall = hasFeature(ws, 'calls')
   const [calling, setCalling] = useState(false)
   const [callNote, setCallNote] = useState<{ text: string; bad: boolean } | null>(null)
+  // Whether this tab can carry the call itself. Watched, because the phone
+  // registers a moment after the screen paints.
+  const [canCallHere, setCanCallHere] = useState(false)
+  useEffect(() => watchSoftphoneReady(setCanCallHere), [])
   // A reason is asked for only where the server demands one for a move to Lost.
   const lostNeedsReason = hasFeature(ws, 'lost')
 
@@ -412,9 +427,18 @@ function RecordView({ me, openLead, openChat, id, onBack }: ZdScreenProps & { id
   // survives a look at the Note tab.
   function pickTab(next: ComposerTab) { if (tab === 'email' || next === 'email') setEmailOpened(true); setPickedTab(next) }
   function showEmailTab() { pickTab('email') }
+  // Straight to the WhatsApp box, with the cursor in it.
+  function goToWhatsApp() {
+    pickTab('whatsapp')
+    setTimeout(() => {
+      const box = document.querySelector<HTMLTextAreaElement>('#zd-panel-wa textarea')
+      box?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      box?.focus({ preventScroll: true })
+    }, 80)
+  }
   function waSent() {
     stick.current = true
-    setFilter((f) => (f === 'all' || f === 'messages' ? f : 'all'))
+    setFilter((f) => (f === 'all' || f === 'messages' || f === 'whatsapp' ? f : 'all'))
     void load()
   }
   function startReply(ctx: ReplyTo) { setReplyTo(ctx); showEmailTab() }
@@ -467,7 +491,12 @@ function RecordView({ me, openLead, openChat, id, onBack }: ZdScreenProps & { id
             <h1 className="text-[16px] font-semibold break-words">{name}</h1>
             <Chip tone={stageTone(record.stage)}>{CRM_STAGE_LABEL[record.stage]}</Chip>
             {record.notALead && <span title={`Marked by ${short(record.notALead.by)}`}><Chip tone="amber">Not a lead</Chip></span>}
-            {canWa && record.waAwaitingReply && <span title="The customer wrote last on WhatsApp and nobody has answered yet"><Chip tone="green">WhatsApp waiting</Chip></span>}
+            {canWa && record.waAwaitingReply && (
+              <button type="button" onClick={goToWhatsApp} disabled={!waReady} title="The customer wrote last on WhatsApp and nobody has answered yet. Press to reply."
+                className="rounded outline-none focus-visible:ring-2 focus-visible:ring-[#038153]/40 enabled:hover:opacity-80">
+                <Chip tone="green">WhatsApp waiting</Chip>
+              </button>
+            )}
             {overdue > 0 && canTasks && <Chip tone="red">{plural(overdue, 'task overdue', 'tasks overdue')}</Chip>}
           </div>
           <p className="text-[12px] text-[#68737d] truncate">
@@ -512,11 +541,20 @@ function RecordView({ me, openLead, openChat, id, onBack }: ZdScreenProps & { id
             {canCall && (
               <div className="mt-2">
                 <button type="button" onClick={() => void placeCall()} disabled={!record.contact.phone || calling} className={`${BTN_PLAIN} w-full justify-center`}
-                  title={record.contact.phone ? 'Call this lead from your browser. They see the desk number, never yours.' : 'Add a phone number first'}>
+                  title={!record.contact.phone ? 'Add a phone number first'
+                    : canCallHere ? 'Call this lead from your browser. They see the desk number, never yours.'
+                    : 'Rings your own phone first, then connects you to this lead. They see the desk number, never yours.'}>
                   <Phone size={14} aria-hidden />{calling ? 'Ringing your phone…' : 'Call'}
                 </button>
                 {callNote && <p role={callNote.bad ? 'alert' : 'status'} className={`mt-1 text-[12px] ${callNote.bad ? 'text-[#cc3340]' : 'text-[#68737d]'}`}>{callNote.text}</p>}
               </div>
+            )}
+            {canWa && record.contact.phone && record.whatsapp && (
+              <p className="mt-2 flex items-center gap-1.5 text-[12px] text-[#49545c]" title={record.whatsapp.reason}>
+                <span aria-hidden className="inline-block w-1.5 h-1.5 rounded-full shrink-0"
+                  style={{ backgroundColor: record.whatsapp.state === 'yes' ? '#038153' : record.whatsapp.state === 'no' ? '#cc3340' : record.whatsapp.state === 'unlikely' ? '#ad5918' : '#87929d' }} />
+                {WA_STATE_LABEL[record.whatsapp.state] ?? WA_STATE_LABEL.unknown}
+              </p>
             )}
           </section>
 
@@ -528,6 +566,13 @@ function RecordView({ me, openLead, openChat, id, onBack }: ZdScreenProps & { id
                 {!stages.includes(record.stage) && <option value={record.stage}>{CRM_STAGE_LABEL[record.stage]}</option>}
                 {stages.map((s) => <option key={s} value={s}>{CRM_STAGE_LABEL[s]}</option>)}
               </select>
+              <StageRail stage={record.stage} stages={stages} />
+              {(record.stage === 'new' || record.stage === 'contacted' || record.stage === 'follow_up') && stages.includes('quote_sent') && (
+                <button type="button" onClick={() => changeStage('quote_sent')} className={`${BTN_PLAIN} mt-2 w-full justify-center`}
+                  title="Already gave the customer the price another way? This moves the stage to Quote Sent in one press.">
+                  <Check size={14} aria-hidden />Price sent
+                </button>
+              )}
               <p className="mt-1 text-[11px] text-[#87929d]">
                 {record.stageAt ? `Changed ${timeAgo(record.stageAt)}` : 'Not changed yet'}
                 {record.stageAt && record.stageBy ? ` by ${record.stageBy.includes('@') ? short(record.stageBy) : 'the assistant'}` : ''}
@@ -630,7 +675,7 @@ function RecordView({ me, openLead, openChat, id, onBack }: ZdScreenProps & { id
           )}
           <HistoryPane
             paneRef={pane} events={record.timeline} filter={filter} onFilter={setFilter} leadId={record.id} customer={name}
-            currency={record.value.currency} myLabel={myLabel} isAdmin={isAdmin} canEmail={canEmail}
+            currency={record.value.currency} myLabel={myLabel} isAdmin={isAdmin} canEmail={canEmail} canWa={canWa} quoteText={record.quoteMessage}
             onReply={startReply} onRetryFile={retryFile} onEditNote={editNote} onDeleteNote={deleteNote}
             banner={canEmail && hasSentEmail && gmail?.connected && gmail.canReadReplies === false ? (
               <div className="mx-5 mt-3 rounded-md border border-[#f1dfb4] bg-[#fff8e6] px-3 py-2 text-[12px] text-[#703815]">
@@ -672,7 +717,7 @@ function RecordView({ me, openLead, openChat, id, onBack }: ZdScreenProps & { id
             {emailMounted && (
               <div id="zd-panel-email" role="tabpanel" aria-labelledby="zd-tab-email" hidden={tab !== 'email'} className="px-5 pb-3 pt-2">
                 <EmailBox leadId={record.id} leadEmail={record.contact.email} siteId={record.siteId} siteName={record.siteName}
-                  contactsHidden={!!record.contactsHidden} recipientLocked={!!record.recipientLocked}
+                  contactsHidden={!!record.contactsHidden} recipientLocked={!!record.recipientLocked} replyWarned={hasSentEmail}
                   gmail={gmail} connectHref={connectHref} replyTo={replyTo} onCancelReply={() => setReplyTo(null)} onSent={emailSent} />
               </div>
             )}
@@ -693,7 +738,12 @@ function RecordView({ me, openLead, openChat, id, onBack }: ZdScreenProps & { id
             <ul className="mt-2 space-y-1.5">
               <IconFact icon={<MapPin size={14} />} text={[visit?.technical?.city, visit?.technical?.country || record.country].filter(Boolean).join(', ') || 'Location not known'} />
               {visit?.technical && <IconFact icon={<Monitor size={14} />} text={[visit.technical.browser, visit.technical.os, visit.technical.device_type].filter(Boolean).join(' · ') || 'Device not known'} />}
-              <IconFact icon={<Globe size={14} />} text={record.referrer ? `Came from ${hostOf(record.referrer)}` : 'No referring site recorded'} title={record.referrer ?? undefined} />
+              <li className="flex items-start gap-2 text-[12px]">
+                <span className="mt-0.5 text-[#68737d]" aria-hidden><Globe size={14} /></span>
+                <span className="min-w-0 break-words">
+                  {record.referrer ? <>Came from <PageLink url={record.referrer}>{hostOf(record.referrer)}</PageLink></> : 'No referring site recorded'}
+                </span>
+              </li>
               {visit?.stats && <IconFact icon={<History size={14} />} text={`${plural(visit.stats.visits, 'visit', 'visits')} · ${plural(visit.stats.chats, 'chat', 'chats')}`} />}
               <IconFact icon={<MessageSquare size={14} />} text={record.hasConversation ? plural(record.messageCount, 'chat message', 'chat messages') : 'Arrived by email or form, so there is no chat'} />
             </ul>
@@ -753,7 +803,9 @@ function RecordView({ me, openLead, openChat, id, onBack }: ZdScreenProps & { id
               <ul className={`${CARD} mt-2 divide-y divide-[#e9ebed]`}>
                 {record.related.map((r) => (
                   <li key={r.id}>
-                    <button type="button" onClick={() => openLead(r.id)} className="w-full text-left flex items-center gap-2 px-3 py-2 hover:bg-[#f8f9f9] outline-none focus-visible:ring-2 focus-visible:ring-[#1f73b7]/40">
+                    <a href={`#lead/${encodeURIComponent(r.id)}`}
+                      onClick={(ev) => { if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button !== 0) return; ev.preventDefault(); openLead(r.id) }}
+                      className="w-full text-left flex items-center gap-2 px-3 py-2 hover:bg-[#f8f9f9] outline-none focus-visible:ring-2 focus-visible:ring-[#1f73b7]/40">
                       <span className="min-w-0 flex-1">
                         <span className="flex items-center gap-1.5">
                           <span className="truncate font-medium">{r.name || r.email || r.phone || 'Lead'}</span>
@@ -762,7 +814,7 @@ function RecordView({ me, openLead, openChat, id, onBack }: ZdScreenProps & { id
                         <span className="block truncate text-[11px] text-[#87929d]" title={formatDateTime(r.at)}>{r.siteName} · {formatShortDateTime(r.at)}</span>
                       </span>
                       <ChevronRight size={14} className="shrink-0 text-[#87929d]" aria-hidden />
-                    </button>
+                    </a>
                   </li>
                 ))}
               </ul>
@@ -972,6 +1024,25 @@ function EditableField({ label, value, placeholder, href, locked, edited, captur
   )
 }
 
+// Where the lead stands on the way to Won: one segment per stage, filled up to
+// the current one. Lost, Not Interested and On Hold sit outside that path, so
+// the rail empties and names the stage instead.
+function StageRail({ stage, stages }: { stage: CrmStage; stages: readonly CrmStage[] }) {
+  const path = stages.filter((s) => !isDeadStage(s) && s !== 'on_hold')
+  const at = path.indexOf(stage)
+  const off = at < 0
+  return (
+    <div className="mt-2 flex items-center gap-1" role="img"
+      aria-label={off ? `Stage: ${CRM_STAGE_LABEL[stage]}` : `Stage ${at + 1} of ${path.length}: ${CRM_STAGE_LABEL[stage]}`}>
+      {path.map((s, i) => (
+        <span key={s} title={CRM_STAGE_LABEL[s]} className={`flex-1 rounded-full ${!off && i === at ? 'h-2' : 'h-1.5'}`}
+          style={{ backgroundColor: !off && i <= at ? (stage === 'won' ? '#038153' : '#1f73b7') : '#d8dcde', opacity: !off && i < at ? 0.55 : 1 }} />
+      ))}
+      {off && <span className={`ml-1 shrink-0 text-[11px] font-semibold ${stage === 'on_hold' ? 'text-[#ad5918]' : 'text-[#cc3340]'}`}>{CRM_STAGE_LABEL[stage]}</span>}
+    </div>
+  )
+}
+
 // What the deal is worth. Saved when a box is left, and only if it changed.
 function DealValue({ value, won, onSave }: {
   value: { estimated: number | null; won: number | null; currency: CrmCurrency }; won: boolean
@@ -1060,30 +1131,37 @@ function LostDialog({ busy, error, onCancel, onConfirm }: { busy: boolean; error
 const FILTERS: { key: FilterKey; label: string }[] = [
   { key: 'all', label: 'Everything' },
   { key: 'messages', label: 'Conversation' },
+  { key: 'whatsapp', label: 'WhatsApp' },
   { key: 'notes', label: 'Notes' },
   { key: 'tasks', label: 'Tasks' },
+  { key: 'stage', label: 'Stage' },
   { key: 'updates', label: 'Updates' },
 ]
-const filterOf = (e: TimelineEvent): FilterKey => (e.group === 'messages' ? 'messages' : e.group === 'notes' ? 'notes' : e.group === 'tasks' ? 'tasks' : 'updates')
+const filterOf = (e: TimelineEvent): FilterKey => (e.group === 'messages' ? 'messages' : e.group === 'notes' ? 'notes' : e.group === 'tasks' ? 'tasks' : e.group === 'stage' ? 'stage' : 'updates')
+const isWa = (e: TimelineEvent) => e.kind === 'wa_in' || e.kind === 'wa_out'
+// WhatsApp is a second view of rows that are also part of the conversation.
+const inFilter = (e: TimelineEvent, f: FilterKey) => f === 'all' || (f === 'whatsapp' ? isWa(e) : filterOf(e) === f)
 
-function HistoryPane({ paneRef, events, filter, onFilter, leadId, customer, currency, myLabel, isAdmin, canEmail, banner, onReply, onRetryFile, onEditNote, onDeleteNote }: {
+function HistoryPane({ paneRef, events, filter, onFilter, leadId, customer, currency, myLabel, isAdmin, canEmail, canWa, quoteText, banner, onReply, onRetryFile, onEditNote, onDeleteNote }: {
   paneRef: React.RefObject<HTMLDivElement | null>
   events: TimelineEvent[]; filter: FilterKey; onFilter: (f: FilterKey) => void; leadId: string; customer: string; currency: CrmCurrency
-  myLabel: string; isAdmin: boolean; canEmail: boolean; banner: React.ReactNode
+  myLabel: string; isAdmin: boolean; canEmail: boolean; canWa: boolean; banner: React.ReactNode
+  /** What the customer first asked for, shown under the line that says the lead arrived. */
+  quoteText: string | null
   onReply: (ctx: ReplyTo) => void
   onRetryFile: (gmailId: string, name: string) => Promise<void>
   onEditNote: (noteId: string, body: string) => Promise<void>
   onDeleteNote: (noteId: string) => Promise<void>
 }) {
   const counts = useMemo(() => {
-    const c: Record<FilterKey, number> = { all: events.length, messages: 0, notes: 0, tasks: 0, updates: 0 }
-    for (const e of events) c[filterOf(e)]++
+    const c: Record<FilterKey, number> = { all: events.length, messages: 0, whatsapp: 0, notes: 0, tasks: 0, stage: 0, updates: 0 }
+    for (const e of events) { c[filterOf(e)]++; if (isWa(e)) c.whatsapp++ }
     return c
   }, [events])
 
   // The server sends newest first; a ticket reads top to bottom.
   const rows = useMemo(() => {
-    const shown = (filter === 'all' ? events : events.filter((e) => filterOf(e) === filter)).slice().reverse()
+    const shown = events.filter((e) => inFilter(e, filter)).slice().reverse()
     const labels = shown.map((event) => dateDividerLabel(event.at))
     return shown.map((event, i) => ({ event, day: i > 0 && labels[i] === labels[i - 1] ? null : labels[i] }))
   }, [events, filter])
@@ -1091,7 +1169,7 @@ function HistoryPane({ paneRef, events, filter, onFilter, leadId, customer, curr
   return (
     <>
       <div className="shrink-0 px-5 py-2 flex flex-wrap items-center gap-1 border-b border-[#e9ebed]" role="tablist" aria-label="Show in the history">
-        {FILTERS.map((f) => (
+        {FILTERS.filter((f) => f.key !== 'whatsapp' || canWa || counts.whatsapp > 0).map((f) => (
           <button key={f.key} type="button" role="tab" aria-selected={filter === f.key} onClick={() => onFilter(f.key)}
             className={`h-7 px-2.5 rounded-md text-[12px] font-medium outline-none focus-visible:ring-2 focus-visible:ring-[#1f73b7]/40 ${filter === f.key ? 'bg-[#edf7ff] text-[#1f73b7]' : 'text-[#68737d] hover:bg-[#f8f9f9]'}`}>
             {f.label} <span className="tabular-nums opacity-80">{counts[f.key]}</span>
@@ -1101,7 +1179,7 @@ function HistoryPane({ paneRef, events, filter, onFilter, leadId, customer, curr
       {banner}
       <div ref={paneRef} className="px-5 py-3 max-h-[70vh] overflow-y-auto min-[1100px]:max-h-none min-[1100px]:flex-1 min-[1100px]:min-h-0 [scrollbar-width:thin]">
         {rows.length === 0 ? (
-          <Empty text={filter === 'all' ? 'Nothing has happened on this lead yet. Messages, emails, notes and changes appear here.' : `No ${FILTERS.find((f) => f.key === filter)?.label.toLowerCase()} on this lead yet.`} />
+          <Empty text={filter === 'all' ? 'Nothing has happened on this lead yet. Messages, emails, notes and changes appear here.' : filter === 'whatsapp' ? 'No WhatsApp messages yet. Anything you send from the WhatsApp tab below appears in the customer’s WhatsApp.' : filter === 'stage' ? 'The stage has not changed on this lead yet.' : `No ${FILTERS.find((f) => f.key === filter)?.label.toLowerCase()} on this lead yet.`} />
         ) : (
           <ol>
             {rows.map(({ event: e, day }) => (
@@ -1113,7 +1191,7 @@ function HistoryPane({ paneRef, events, filter, onFilter, leadId, customer, curr
                     <span className="flex-1 h-px bg-[#e9ebed]" />
                   </div>
                 )}
-                <EventRow e={e} leadId={leadId} customer={customer} currency={currency} canEmail={canEmail}
+                <EventRow e={e} leadId={leadId} customer={customer} currency={currency} canEmail={canEmail} quoteText={e.kind === 'created' ? quoteText : null}
                   canEditNote={!!e.noteId && e.actor === myLabel} canDeleteNote={!!e.noteId && isAdmin}
                   onReply={onReply} onRetryFile={onRetryFile} onEditNote={onEditNote} onDeleteNote={onDeleteNote} />
               </li>
@@ -1141,8 +1219,8 @@ function describeValue(body: string, fallback: CrmCurrency): string {
   } catch { return body }
 }
 
-function EventRow({ e, leadId, customer, currency, canEmail, canEditNote, canDeleteNote, onReply, onRetryFile, onEditNote, onDeleteNote }: {
-  e: TimelineEvent; leadId: string; customer: string; currency: CrmCurrency; canEmail: boolean; canEditNote: boolean; canDeleteNote: boolean
+function EventRow({ e, leadId, customer, currency, canEmail, quoteText, canEditNote, canDeleteNote, onReply, onRetryFile, onEditNote, onDeleteNote }: {
+  e: TimelineEvent; leadId: string; customer: string; currency: CrmCurrency; canEmail: boolean; quoteText: string | null; canEditNote: boolean; canDeleteNote: boolean
   onReply: (ctx: ReplyTo) => void
   onRetryFile: (gmailId: string, name: string) => Promise<void>
   onEditNote: (noteId: string, body: string) => Promise<void>
@@ -1156,8 +1234,9 @@ function EventRow({ e, leadId, customer, currency, canEmail, canEditNote, canDel
   if (quiet) {
     const prev = e.kind === 'stage' && e.body ? (CRM_STAGE_LABEL[e.body as CrmStage] ?? e.body) : ''
     return (
-      <div className="flex items-start gap-2 py-1.5 text-[12px] text-[#68737d]">
+      <div id={`zd-ev-${e.id}`} className="flex items-start gap-2 py-1.5 text-[12px] text-[#68737d]">
         <span className="mt-0.5 shrink-0" aria-hidden>{QUIET_ICON[e.kind]}</span>
+        <div className="min-w-0 flex-1">
         <p className="min-w-0 break-words">
           <span className="font-medium text-[#49545c]">{e.title}</span>
           {e.kind === 'stage' && e.stage && <> to <Chip tone={stageTone(e.stage)}>{CRM_STAGE_LABEL[e.stage]}</Chip>{prev ? ` from ${prev}` : ''}</>}
@@ -1166,6 +1245,8 @@ function EventRow({ e, leadId, customer, currency, canEmail, canEditNote, canDel
           {(e.kind === 'field' || e.kind === 'created') && e.body && <>: {e.body}</>}
           {e.kind !== 'created' && <> · {actor}</>}
         </p>
+        {quoteText && <div className="text-[13px] text-[#2f3941]"><LongText text={quoteText} /></div>}
+        </div>
         {time}
       </div>
     )
@@ -1655,8 +1736,10 @@ function readDraft(leadId: string): Partial<EmailDraft> {
   } catch { return {} }
 }
 
-function EmailBox({ leadId, leadEmail, siteId, siteName, contactsHidden, recipientLocked, gmail, connectHref, replyTo, onCancelReply, onSent }: {
+function EmailBox({ leadId, leadEmail, siteId, siteName, contactsHidden, recipientLocked, replyWarned, gmail, connectHref, replyTo, onCancelReply, onSent }: {
   leadId: string; leadEmail: string; siteId: string; siteName: string; contactsHidden: boolean; recipientLocked: boolean
+  /** The history above already says replies cannot be read, so the box does not repeat it. */
+  replyWarned: boolean
   gmail: GmailStatus | null; connectHref: string; replyTo: ReplyTo | null; onCancelReply: () => void; onSent: () => void
 }) {
   const [draft, setDraft] = useState<EmailDraft>(() => {
@@ -1679,6 +1762,7 @@ function EmailBox({ leadId, leadEmail, siteId, siteName, contactsHidden, recipie
   const [sentNote, setSentNote] = useState('')
   const [sig, setSig] = useState<{ who: string; html: string } | null>(null)
   const [showSig, setShowSig] = useState(false)
+  const [dragging, setDragging] = useState(false)
   const fileInput = useRef<HTMLInputElement | null>(null)
 
   // A new Reply press re-addresses the message; leaving reply mode points it
@@ -1808,7 +1892,14 @@ function EmailBox({ leadId, leadEmail, siteId, siteName, contactsHidden, recipie
     <div onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); void send() } }}>
       {gmail.rateLimited && (
         <p role="alert" className="mb-2 rounded-md border border-[#f1dfb4] bg-[#fff8e6] px-3 py-2 text-[12px] text-[#703815]">
-          <b>Gmail is busy right now.</b> {gmail.reason || 'Your connection is fine and this passes in a few seconds.'} Go back and open this lead again to reload your sending addresses.
+          <b>Gmail is busy right now.</b> {gmail.reason || 'Your connection is fine and this passes in a few seconds.'}{' '}
+          <button type="button" onClick={() => window.location.reload()} className="font-semibold underline">Reload</button> to fetch your sending addresses again. What you have typed is kept.
+        </p>
+      )}
+      {gmail.canReadReplies === false && !replyWarned && (
+        <p role="note" className="mb-2 rounded-md border border-[#f1dfb4] bg-[#fff8e6] px-3 py-2 text-[12px] text-[#703815]">
+          <b>Replies will not appear on this lead.</b> {gmail.replyCaptureReason || 'Your Gmail connection cannot read replies yet.'} Sending still works.{' '}
+          <a href={connectHref} className="font-semibold underline">Reconnect Gmail</a> to switch it on.
         </p>
       )}
       {replyTo && (
@@ -1817,7 +1908,7 @@ function EmailBox({ leadId, leadEmail, siteId, siteName, contactsHidden, recipie
           <button type="button" onClick={onCancelReply} className={`${LINK} ml-auto shrink-0`}>Write a new email instead</button>
         </p>
       )}
-      <div className="rounded-md border border-[#d8dcde] bg-white focus-within:border-[#1f73b7]">
+      <div className={`rounded-md border bg-white focus-within:border-[#1f73b7] ${dragging ? 'border-[#1f73b7] ring-2 ring-[#1f73b7]/30' : 'border-[#d8dcde]'}`}>
         <div className={ROW}>
           <label htmlFor="zd-mail-from" className={ROW_LABEL}>From</label>
           <select id="zd-mail-from" value={from} onChange={(e) => set({ from: e.target.value })} className={`${ROW_INPUT} cursor-pointer`}>
@@ -1846,7 +1937,7 @@ function EmailBox({ leadId, leadEmail, siteId, siteName, contactsHidden, recipie
           <input id="zd-mail-subject" value={draft.subject} maxLength={300} required placeholder="What is this about?" onChange={(e) => set({ subject: e.target.value })} className={`${ROW_INPUT} font-medium`} />
         </div>
         <RichEditor html={draft.html} placeholder="Write your message. Your signature is added when it sends."
-          onChange={(html, text) => set({ html, body: text })} onDropFiles={(f) => void addFiles(f)} onDragStateChange={() => {}} />
+          onChange={(html, text) => set({ html, body: text })} onDropFiles={(f) => void addFiles(f)} onDragStateChange={setDragging} />
         {files.length > 0 && (
           <ul className="border-t border-[#e9ebed] px-2.5 py-2 space-y-1" aria-label="Attachments">
             {files.map((f) => (
@@ -1875,8 +1966,10 @@ function EmailBox({ leadId, leadEmail, siteId, siteName, contactsHidden, recipie
         </button>
         <input ref={fileInput} type="file" multiple className="hidden" aria-hidden tabIndex={-1}
           onChange={(e) => { void addFiles([...(e.target.files ?? [])]); e.target.value = '' }} />
-        <button type="button" onClick={() => fileInput.current?.click()} disabled={sending} className={BTN_PLAIN} title={`Up to ${humanSize(MAX_EMAIL_ATTACHMENT_BYTES)} per file`}><Paperclip size={14} aria-hidden />Attach</button>
+        <button type="button" onClick={() => fileInput.current?.click()} disabled={sending} className={BTN_PLAIN} title={`Up to ${humanSize(MAX_EMAIL_ATTACHMENT_BYTES)} per file. You can also drop a file on the message.`}><Paperclip size={14} aria-hidden />Attach</button>
         {sig?.html && <button type="button" onClick={() => setShowSig((v) => !v)} aria-expanded={showSig} className={`${LINK} text-[12px]`}>{showSig ? 'Hide signature' : sig.who ? `Signed ${sig.who}` : 'Show signature'}</button>}
+        {sig && <a href="#team" target="_blank" rel="noopener noreferrer" className={`${LINK} text-[12px]`} title="Your signature is added when this sends. Change your name, title or phone on the Team screen, which opens in a new tab so this message stays here.">{sig.who || sig.html ? 'Edit signature' : 'Add your signature'}</a>}
+        {(draft.body.trim() || draft.subject.trim()) && !sending && <span className="text-[12px] text-[#87929d]" title="What you type is kept in this browser until the email is sent, so a reload does not lose it.">Draft saved</span>}
         {missing.length > 0 && !sending && <span className="text-[12px] text-[#ad5918]">Still needs {missing.join(', ')}</span>}
         {sentNote && !error && <span role="status" className="inline-flex items-center gap-1 text-[12px] text-[#038153]"><Check size={13} aria-hidden />{sentNote}</span>}
       </div>
@@ -1954,7 +2047,7 @@ function TasksPanel({ openTasks, doneTasks, members, me, isAdmin, busyIds, error
               <input id="zd-task-time" type="time" value={draft.dueTime} onChange={(e) => setDraft({ ...draft, dueTime: e.target.value })} className={`${INPUT} tabular-nums`} />
             </div>
           </div>
-          <p className="text-[11px] text-[#87929d]">Due times are in Pakistan time. A reminder goes to the person it is assigned to.</p>
+          <p className="text-[11px] text-[#87929d]">Starts at tomorrow, 10:00 AM. Due times are in Pakistan time. A reminder goes to the person it is assigned to.</p>
           <div className="flex items-center gap-2">
             <button type="button" onClick={submit} disabled={saving || !draft.title.trim()} className={BTN_PRIMARY}>{saving ? 'Adding…' : 'Add task'}</button>
             <button type="button" onClick={() => setAdding(false)} disabled={saving} className={BTN_PLAIN}>Cancel</button>
@@ -2013,7 +2106,8 @@ function TaskRow({ task, people, me, isAdmin, busy, onToggle, onReassign, onDele
           <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px]">
             <Chip>{TASK_TYPE_LABEL[task.type]}</Chip>
             {done
-              ? <span className="text-[#038153]" title={formatDateTime(task.completed_at)}>Done {timeAgo(task.completed_at)}{task.completed_by ? ` by ${short(task.completed_by)}` : ''}</span>
+              ? <><span className="text-[#038153]" title={formatDateTime(task.completed_at)}>Done {timeAgo(task.completed_at)}{task.completed_by ? ` by ${short(task.completed_by)}` : ''}</span>
+                <span className="text-[#68737d]" title={`Was due ${formatDateTime(task.due_at)}`}>· {task.assignee ? `assigned to ${short(task.assignee)}` : 'unassigned'}</span></>
               : <span className={`tabular-nums ${overdue ? 'font-semibold text-[#cc3340]' : today ? 'font-semibold text-[#ad5918]' : 'text-[#68737d]'}`} title={formatDateTime(task.due_at)}>{overdue ? 'Overdue · ' : 'Due '}{formatDueLabel(task.due_at)}</span>}
           </p>
         </div>
@@ -2074,11 +2168,11 @@ function DraftCard({ leadId, draft, onDone }: { leadId: string; draft: NonNullab
       </header>
       <div className="px-3 py-2.5 space-y-2">
         <p className="text-[12px] text-[#703815]">
-          The assistant read the enquiry and wrote this for you. Check it, change anything, then send. Your signature is added when it sends.
+          The assistant read the enquiry and wrote this for you. Check it, change anything, then send. It goes from {short(draft.agent)}&apos;s mailbox as {draft.from}, with the usual signature.
           {draft.complete ? ' The customer gave every detail, so your price quote comes next.' : draft.missing.length ? ` It asks for: ${draft.missing.join(', ')}.` : ''}
         </p>
         <div>
-          <label htmlFor="zd-draft-cc" className={LABEL}>Cc</label>
+          <label htmlFor="zd-draft-cc" className={LABEL}>Cc <span className="normal-case tracking-normal font-normal">(people the customer copied; remove anyone who should not get it)</span></label>
           <input id="zd-draft-cc" value={cc} onChange={(e) => setCc(e.target.value)} placeholder="Nobody" className={INPUT} />
         </div>
         <div>

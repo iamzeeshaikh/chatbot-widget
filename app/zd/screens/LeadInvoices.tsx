@@ -16,7 +16,7 @@ import {
   blankInvoice, dateLabel, lineCents, money, poNumber, prefixOf, rateLabel, shipParty, totals,
   type InvoiceDoc, type InvoiceItem, type InvoiceParty,
 } from '@/lib/invoicedoc'
-import { BTN_DANGER, BTN_PLAIN, BTN_PRIMARY, CARD, Drawer, INPUT, LABEL, Notice, TEXTAREA, postJson, short } from '../ui'
+import { BTN_DANGER, BTN_PLAIN, BTN_PRIMARY, CARD, Drawer, INPUT, LABEL, Notice, TEXTAREA, postJson, saveFromApi, short } from '../ui'
 
 interface Loaded {
   invoices: InvoiceDoc[]
@@ -101,7 +101,18 @@ export default function LeadInvoices({ leadId, stage, contactsHidden }: { leadId
   /** '' is a new invoice, an id opens that one, null is closed. */
   const [open, setOpen] = useState<string | null>(null)
   const [linkTick, setLinkTick] = useState(0)
+  /** The invoice whose PDF is being fetched, and why the last one failed. */
+  const [pdfBusy, setPdfBusy] = useState('')
+  const [pdfErr, setPdfErr] = useState('')
   const api = `/api/leads/${encodeURIComponent(leadId)}/invoices`
+
+  async function downloadPdf(d: InvoiceDoc) {
+    if (pdfBusy) return
+    setPdfBusy(d.id); setPdfErr('')
+    const why = await saveFromApi(`${api}/${encodeURIComponent(d.id)}/pdf`, `Invoice ${d.number}.pdf`)
+    setPdfBusy('')
+    if (why) setPdfErr(`Invoice #${d.number}: ${why === 'Not allowed' ? 'you do not have permission to download it.' : why}`)
+  }
 
   useEffect(() => {
     let alive = true
@@ -139,13 +150,16 @@ export default function LeadInvoices({ leadId, stage, contactsHidden }: { leadId
                   {[dateLabel(d.date), d.paymentTerms, d.updatedBy ? `saved by ${who(d.updatedBy)}` : ''].filter(Boolean).join(' · ')}
                 </span>
               </button>
-              <a href={`${api}/${encodeURIComponent(d.id)}/pdf`} className={ICON_BTN} title="Download PDF" aria-label={`Download invoice ${d.number} as a PDF`}>
-                <Download size={14} aria-hidden />
-              </a>
+              <button type="button" onClick={() => void downloadPdf(d)} disabled={!!pdfBusy} aria-busy={pdfBusy === d.id}
+                className={`${ICON_BTN} disabled:opacity-40`} title="Download PDF" aria-label={`Download invoice ${d.number} as a PDF`}>
+                <Download size={14} className={pdfBusy === d.id ? 'animate-pulse' : ''} aria-hidden />
+              </button>
             </li>
           ))}
         </ul>
       )}
+
+      {pdfErr && <div className="mt-2"><Notice text={pdfErr} bad /></div>}
 
       {isInvoiceable(stage) && <PaymentLink leadId={leadId} tick={linkTick} />}
 
@@ -221,6 +235,9 @@ function PaymentLink({ leadId, tick }: { leadId: string; tick: number }) {
           </div>
           <p className="text-[11px] text-[#68737d]">PayPal, Wise, Stripe: any https payment link.</p>
           <button type="submit" disabled={busy} className={BTN_PLAIN}>{busy && !sending ? 'Saving…' : 'Save link'}</button>
+          {state.present && state.savedBy && (
+            <p className="text-[11px] text-[#68737d]" title={state.savedAt ? formatDateTime(state.savedAt) : undefined}>Saved by {who(state.savedBy)}.</p>
+          )}
         </form>
       ) : state.present ? (
         <p className="rounded-md border border-[#e9ebed] bg-[#f8f9f9] px-2.5 py-2 text-[12px] text-[#49545c]">
@@ -348,12 +365,10 @@ function Builder({ leadId, startId, contactsHidden, onClose, onList, onLinkChang
   async function download() {
     const saved = dirty || !doc.id ? await save() : doc
     if (!saved) return
-    const a = document.createElement('a')
-    a.href = `${api}/${encodeURIComponent(saved.id)}/pdf`
-    a.download = ''
-    document.body.appendChild(a)
-    a.click()
-    a.remove()
+    setBusy(true)
+    const why = await saveFromApi(`${api}/${encodeURIComponent(saved.id)}/pdf`, `Invoice ${saved.number}.pdf`)
+    setBusy(false)
+    if (why) setMsg({ ok: false, text: why === 'Not allowed' ? 'You do not have permission to download this invoice.' : why })
   }
 
   /** Step one: make sure what is on screen is saved, then ask before sending. */

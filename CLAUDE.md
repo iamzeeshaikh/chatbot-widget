@@ -898,8 +898,20 @@ ZeeDesk. Added that day, all under `app/zd/`:
   matcher or a ZeeDesk member who types its address sees it.
 
 Still packaging-only on purpose: jobs, opportunities, follow-ups, costing,
-growth, the sales sheet, bot-lessons screen, billing tab, JSON backups, the
-WhatsApp number check and payment link by WhatsApp (both Twilio).
+growth, the sales sheet, bot-lessons screen, billing tab, JSON backups and the
+WhatsApp number check (Twilio Lookup).
+
+**Detail pass on the record (same day).** The payment link now goes by
+WhatsApp for ZeeDesk too: `/api/leads/[id]/payment-link` and `.../send` offer
+the channel on `'telephony'` OR `'whatsapp'`, and a workspace without
+`'telephony'` sends on its site's Meta line (`metaWaConfigForSite`); packaging
+and sports still send through Twilio, unchanged. In `screens/LeadRecord.tsx`:
+the "WhatsApp waiting" chip opens the WhatsApp box, the stage has a progress
+rail and a one-press "Price sent", the history has its own WhatsApp and Stage
+views and shows the original request under "lead arrived", the reachability
+line (`record.whatsapp`, from the lead's own history) sits under the phone,
+related leads are real `#lead/<id>` links, and the email box carries the
+reply-capture warning, a Reload on a busy Gmail and a link to the signature.
 
 ## Daily follow-ups (`/followups`, packaging admins)
 

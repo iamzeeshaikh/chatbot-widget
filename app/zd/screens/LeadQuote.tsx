@@ -51,6 +51,8 @@ export default function LeadQuote({ leadId, connectHref, onClose, onSent }: {
   const [pdfBusy, setPdfBusy] = useState(false)
   const [done, setDone] = useState(false)
   const [err, setErr] = useState('')
+  /** The send failed because this account's Gmail connection has lapsed. */
+  const [reconnect, setReconnect] = useState(false)
 
   useEffect(() => {
     let alive = true
@@ -98,12 +100,14 @@ export default function LeadQuote({ leadId, connectHref, onClose, onSent }: {
 
   async function send() {
     if (!q || !setup || busy || done) return
-    setBusy(true); setErr('')
+    setBusy(true); setErr(''); setReconnect(false)
     try {
       const res = await fetch(api, postJson({ quote: q, attachPdf, from, cc, subject: subject.trim() || (setup.replyTo ? '' : defaultSubject) }))
-      if (res.status === 401) { window.location.href = '/login'; return }
       const d = await res.json().catch(() => ({}))
+      // A lapsed Gmail connection also answers 401; only a lapsed sign-in goes to the sign-in page.
+      if (res.status === 401 && !d.needsReconnect) { window.location.href = '/login'; return }
       if (!res.ok) {
+        setReconnect(!!d.needsReconnect)
         setErr(d.needsReconnect ? 'Your Gmail connection has expired. Reconnect Gmail, then send the quote again.' : d.error === 'Not allowed' ? 'You do not have permission to send a quote for this lead.' : d.error || 'The quote was not sent.')
         return
       }
@@ -119,7 +123,7 @@ export default function LeadQuote({ leadId, connectHref, onClose, onSent }: {
 
   async function downloadPdf() {
     if (!q || pdfBusy) return
-    setPdfBusy(true); setErr('')
+    setPdfBusy(true); setErr(''); setReconnect(false)
     try {
       const res = await fetch(`${api}/pdf`, postJson({ quote: q }))
       if (!res.ok) { const d = await res.json().catch(() => ({})); setErr(d.error && d.error !== 'Not allowed' ? d.error : 'The PDF could not be made.'); return }
@@ -148,7 +152,12 @@ export default function LeadQuote({ leadId, connectHref, onClose, onSent }: {
   ) : (
     <>
       <div className="mr-auto min-w-0">
-        {err ? <Notice text={err} bad /> : ready && problems.length > 0 ? <Notice text={`Still needed: ${problems.join(' and ')}.`} /> : null}
+        {err ? (
+          <div className="flex flex-wrap items-baseline gap-x-2">
+            <Notice text={err} bad />
+            {reconnect && <a href={connectHref} className="text-[12px] font-semibold text-[#1f73b7] underline">Reconnect Gmail</a>}
+          </div>
+        ) : ready && problems.length > 0 ? <Notice text={`Still needed: ${problems.join(' and ')}.`} /> : null}
       </div>
       <button type="button" onClick={onClose} disabled={busy} className={BTN_PLAIN}>Cancel</button>
       <button type="button" onClick={() => void downloadPdf()} disabled={!ready || pdfBusy || problems.length > 0} className={BTN_PLAIN}>
@@ -299,7 +308,7 @@ export default function LeadQuote({ leadId, connectHref, onClose, onSent }: {
               <input type="checkbox" checked={attachPdf} onChange={(e) => setAttachPdf(e.target.checked)} />Attach the quotation as a PDF
             </label>
             <p className="text-[12px] text-[#68737d]">
-              Sending moves this lead to Quote Sent and records {value ? money(value, q.currency) : 'the first total of each product'} as the deal value. Your email signature is added automatically.
+              Sending moves this lead to Quote Sent and records {value ? money(value, q.currency) : 'the first total of each product'} as the deal value. If the customer does not answer, the assistant sends the first follow-up the next day, when it is switched on. Your email signature is added automatically.
             </p>
           </div>
 

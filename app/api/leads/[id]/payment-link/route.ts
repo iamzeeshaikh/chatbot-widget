@@ -37,7 +37,8 @@ async function stateFor(member: Parameters<typeof payLinkFor>[0] & { workspace: 
   const channels = payChannels({
     email: Boolean(to), phone: Boolean(phone),
     canEmail: hasFeature(member.workspace, 'email'),
-    canWhatsApp: hasFeature(member.workspace, 'telephony'),
+    // 'telephony' is the Twilio line; 'whatsapp' is a desk whose line is Meta's.
+    canWhatsApp: hasFeature(member.workspace, 'telephony') || hasFeature(member.workspace, 'whatsapp'),
   })
   const waOpen = channels.includes('whatsapp') ? await whatsappWindowOpen(id) : null
   return payLinkFor(member, link, sent, channels, waOpen)

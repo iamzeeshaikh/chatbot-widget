@@ -3,6 +3,7 @@ import { getMember } from '@/lib/auth'
 import { guardLeadAccess, leadPhone, leadRecipient, writeControlRow } from '@/lib/leadrecord'
 import { hasFeature } from '@/lib/workspaces'
 import { twilioConfig, twilioProblem, sendWhatsApp } from '@/lib/twilio'
+import { metaWaConfigForSite, sendMetaWhatsApp } from '@/lib/metawa'
 import { CRM_WA_OUT_ROLE } from '@/lib/crm'
 import { canSeeContacts } from '@/lib/pii'
 import { matchSiteAlias } from '@/lib/sitealias'
@@ -57,7 +58,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   const ws = access.member.workspace
   const available = payChannels({
     email: Boolean(to), phone: Boolean(phone),
-    canEmail: hasFeature(ws, 'email'), canWhatsApp: hasFeature(ws, 'telephony'),
+    // 'telephony' is the Twilio line; 'whatsapp' is a desk whose line is Meta's.
+    canEmail: hasFeature(ws, 'email'), canWhatsApp: hasFeature(ws, 'telephony') || hasFeature(ws, 'whatsapp'),
   })
   if (available.length === 0) {
     return NextResponse.json({
@@ -78,23 +80,33 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   // A widget or WhatsApp lead often has a number and nothing else. Refusing to
   // send is a dead end when we are already in a conversation with them.
   if (channel === 'whatsapp' && phone) {
-    const waProblem = twilioProblem(ws)
-    const waCfg = twilioConfig(ws)
-    if (waProblem || !waCfg) return NextResponse.json({ error: waProblem, needsSetup: true }, { status: 503 })
+    // A workspace with the Twilio line sends through it, exactly as before. A
+    // desk whose WhatsApp is Meta's only ('whatsapp' without 'telephony')
+    // sends on its site's Meta line, the one its ordinary messages use.
+    const viaMeta = !hasFeature(ws, 'telephony')
+    const meta = viaMeta ? metaWaConfigForSite(access.siteId) : null
+    const waCfg = viaMeta ? null : twilioConfig(ws)
+    const waProblem = viaMeta
+      ? (meta ? null : 'This WhatsApp line is not configured on the server.')
+      : twilioProblem(ws)
+    if (waProblem || (!waCfg && !meta)) return NextResponse.json({ error: waProblem, needsSetup: true }, { status: 503 })
 
     const text = `${opening}\n\n${url}\n\nIf you have any questions before paying, just reply here.`
     let waSent
     try {
-      waSent = await sendWhatsApp(waCfg, phone, text, `${req.nextUrl.origin}/api/twilio/whatsapp/status?leadId=${encodeURIComponent(id)}`)
+      waSent = meta
+        ? await sendMetaWhatsApp(meta, phone, text)
+        : await sendWhatsApp(waCfg!, phone, text, `${req.nextUrl.origin}/api/twilio/whatsapp/status?leadId=${encodeURIComponent(id)}`)
     } catch (e) {
       // Outside WhatsApp's 24-hour window a freeform message is refused
-      // (Twilio 63016) — reported as it is, rather than as a generic failure.
+      // (Twilio 63016, Meta 131047) — reported as it is, rather than as a
+      // generic failure.
       return NextResponse.json({ error: e instanceof Error ? e.message : 'WhatsApp refused the message.' }, { status: 502 })
     }
     await writeControlRow({
       sessionId: id, siteId: access.siteId, role: CRM_WA_OUT_ROLE,
       message: JSON.stringify({
-        sid: waSent.sid, from: waCfg.whatsappFrom.replace(/^whatsapp:/, ''), to: phone,
+        sid: waSent.sid, from: meta ? meta.number : waCfg!.whatsappFrom.replace(/^whatsapp:/, ''), to: phone,
         // Redacted for the same reason the email copy is: the timeline is
         // served straight back to the agent.
         body: redactedForTimeline(text, url),
