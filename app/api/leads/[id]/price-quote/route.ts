@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getMember } from '@/lib/auth'
+import { siteWorkspace } from '@/lib/workspaces'
 import { guardLeadAccess, leadRecipient, loadLeadRecord, writeControlRow } from '@/lib/leadrecord'
 import { googleConfig, sendEmail, GmailAuthError, GmailRateError, verifiedAliases } from '@/lib/gmail'
 import { threadContextFor } from '@/lib/emailsweep'
@@ -45,7 +46,9 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   if (!access.ok) return NextResponse.json({ error: 'Not allowed' }, { status: access.status })
   const body = await req.json().catch(() => ({}))
   if (!body.quote || typeof body.quote !== 'object') return NextResponse.json({ error: 'Nothing to send' }, { status: 400 })
-  const q = normalizeQuote(body.quote)
+  // A ZeeDesk site's quote never falls back to the free-shipping and
+  // fixed-days defaults (`plain`, lib/pricequote.ts).
+  const q = normalizeQuote(body.quote, { plain: siteWorkspace(access.siteId) === 'zeedesk' })
   const problems = quoteProblems(q)
   if (problems.length) return NextResponse.json({ error: `Add ${problems.join(' and ')}.` }, { status: 400 })
   const from = String(body.from ?? '').trim()

@@ -11,7 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft, Banknote, Check, ChevronDown, ChevronRight, CircleCheck, FileText, Globe, History,
   Image as ImageIcon, Inbox, Link2, Loader2, Lock, Mail, MapPin, MessageCircle, MessageSquare, Monitor, Paperclip, Pencil,
-  Phone, Plus, RefreshCw, Reply, Search, Send, Sparkles, StickyNote, Target, Trash2, TriangleAlert, UserCheck, X,
+  Phone, PlayCircle, Plus, Receipt, RefreshCw, Reply, RotateCcw, Search, Send, Sparkles, StickyNote, Target, Trash2, TriangleAlert, UserCheck, X,
 } from 'lucide-react'
 import { dateDividerLabel, formatDateTime, formatDueLabel, formatShortDateTime, formatTime, timeAgo } from '@/lib/datetime'
 import { hasFeature, type Workspace } from '@/lib/workspaces'
@@ -32,12 +32,15 @@ import { matchSiteAlias } from '@/lib/sitealias'
 import { waErrorHint } from '@/lib/whatsapp'
 import type { LeadRecord as LeadData, TimelineEvent } from '@/lib/leadrecord'
 import {
-  Avatar, BTN_DANGER, BTN_PLAIN, BTN_PRIMARY, CARD, Chip, Empty, INPUT, LABEL, Notice, TEXTAREA, postJson, short,
+  Avatar, BTN_DANGER, BTN_PLAIN, BTN_PRIMARY, CARD, Chip, Drawer, Empty, INPUT, LABEL, Notice, TEXTAREA, postJson, short,
   type ZdScreenProps,
 } from '../ui'
 import LeadInvoices from './LeadInvoices'
+import LeadQuote from './LeadQuote'
 import RichEditor from '../RichEditor'
 import WaTemplates from '../WaTemplates'
+import WaAssistant from '../WaAssistant'
+import { VOICE_NOTE_NAME, VoiceBar, VoiceButton, useVoiceNote } from '../WaVoice'
 import { requestBrowserCall } from '@/lib/softphonebus'
 import { plainToHtml } from '@/lib/richtext'
 
@@ -125,6 +128,8 @@ function RecordView({ me, openLead, openChat, id, onBack }: ZdScreenProps & { id
   const [readBusy, setReadBusy] = useState(false)
   const [taskErr, setTaskErr] = useState('')
   const [taskBusy, setTaskBusy] = useState<Set<string>>(new Set())
+  const [quoteOpen, setQuoteOpen] = useState(false)
+  const [reorderOpen, setReorderOpen] = useState(false)
   const [backPath] = useState(() => (typeof window === 'undefined' ? '/' : window.location.pathname + window.location.search))
 
   const pane = useRef<HTMLDivElement | null>(null)
@@ -414,6 +419,25 @@ function RecordView({ me, openLead, openChat, id, onBack }: ZdScreenProps & { id
   const myLabel = me.email.split('@')[0]
   const unread = record.unreadReplies
   const overdue = record.openTasks.filter((t) => taskBucket(t.due_at) === 'overdue').length
+  const canSales = hasFeature(ws, 'sales')
+
+  // A caller who left a voicemail: the recording sits somewhere down the
+  // history, so the request card offers the way straight to it.
+  const voicemail = record.timeline.find((e) => e.kind === 'call' && e.call?.status === 'voicemail' && !!e.call?.recordingSid)
+  const playVoicemail = () => {
+    if (!voicemail) return
+    // A history filter could be hiding the call; show everything first.
+    setFilter('all')
+    setTimeout(() => {
+      const el = document.getElementById(`zd-ev-${voicemail.id}`)
+      if (!el) return
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      const audio = el.querySelector('audio')
+      audio?.focus({ preventScroll: true })
+      // The browser may refuse to start sound; the player is on screen either way.
+      setTimeout(() => { void audio?.play().catch(() => {}) }, 400)
+    }, 60)
+  }
 
   return (
     <main className="flex-1 min-w-0 min-h-0 h-full flex flex-col bg-white text-[13px] text-[#2f3941]">
@@ -520,6 +544,29 @@ function RecordView({ me, openLead, openChat, id, onBack }: ZdScreenProps & { id
             </div>
             <DealValue key={`${record.value.estimated}|${record.value.won}|${record.value.currency}`} value={record.value} won={record.stage === 'won'} onSave={saveValue} />
             <Notice text={valueErr} bad />
+          </section>
+
+          <section aria-label="Quote and orders">
+            <h2 className={SECTION}>Quote and orders</h2>
+            <div className="mt-2 space-y-2">
+              {canEmail && (
+                <button type="button" onClick={() => setQuoteOpen(true)} className={`${BTN_PLAIN} w-full justify-center`}
+                  title="Write a price table and email it to this customer, with the quotation as a PDF">
+                  <Receipt size={14} aria-hidden />Send price quote
+                </button>
+              )}
+              {/* The sales ledger is for admins, so only they are offered the way into it. */}
+              {record.stage === 'won' && isAdmin && canSales && (
+                <a href={`#sales/lead/${encodeURIComponent(record.id)}`} className={`${BTN_PLAIN} w-full justify-center`}
+                  title="Start a sale in the sales ledger from this lead and its invoice">
+                  <Target size={14} aria-hidden />Add to sales
+                </a>
+              )}
+              <button type="button" onClick={() => setReorderOpen(true)} className={`${BTN_PLAIN} w-full justify-center`}
+                title="Open a separate lead for a repeat order, with the same customer details">
+                <RotateCcw size={14} aria-hidden />New order from this customer
+              </button>
+            </div>
           </section>
 
           <section aria-label="Dates">
@@ -639,6 +686,12 @@ function RecordView({ me, openLead, openChat, id, onBack }: ZdScreenProps & { id
           {record.quoteMessage && (
             <section aria-label="Original request">
               <h2 className={SECTION}>{record.kind === 'checkout' ? 'Order email' : record.kind === 'call' ? 'Phone call' : record.kind === 'whatsapp' ? 'First message' : 'Original request'}</h2>
+              {voicemail && (
+                <button type="button" onClick={playVoicemail} className={`${BTN_PLAIN} mt-2`} title="Go to the recording in the history and play it">
+                  <PlayCircle size={14} aria-hidden />Play the voicemail
+                  {voicemail.call?.duration ? <span className="text-[#68737d] tabular-nums">· {voicemail.call.duration}s</span> : null}
+                </button>
+              )}
               <LongText text={record.quoteMessage} />
             </section>
           )}
@@ -695,7 +748,63 @@ function RecordView({ me, openLead, openChat, id, onBack }: ZdScreenProps & { id
         <LostDialog busy={lostAsk.busy} error={lostAsk.err} onCancel={() => setLostAsk(null)}
           onConfirm={(reason, note) => changeStage('lost', { reason, note })} />
       )}
+      {quoteOpen && (
+        <LeadQuote leadId={record.id} connectHref={connectHref} onClose={() => setQuoteOpen(false)}
+          onSent={() => { stick.current = true; setFilter((f) => (f === 'all' || f === 'messages' ? f : 'all')); void load() }} />
+      )}
+      {reorderOpen && (
+        <ReorderDrawer leadId={record.id} customer={name} onClose={() => setReorderOpen(false)}
+          onCreated={(newId) => { setReorderOpen(false); openLead(newId) }} />
+      )}
     </main>
+  )
+}
+
+// A repeat order from this customer. The server opens a separate lead with the
+// same site and contact, marked as a reorder, with this lead's owner (or the
+// person opening it when there is none),
+// leaves a note on both records, and the assistant does not email it first.
+function ReorderDrawer({ leadId, customer, onClose, onCreated }: { leadId: string; customer: string; onClose: () => void; onCreated: (newId: string) => void }) {
+  const [text, setText] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+
+  async function create() {
+    const details = text.trim()
+    if (!details || busy) return
+    setBusy(true); setErr('')
+    try {
+      const res = await fetch(`/api/leads/${encodeURIComponent(leadId)}/reorder`, postJson({ details }))
+      if (res.status === 401) { window.location.href = '/login'; return }
+      const d = await res.json().catch(() => ({}))
+      if (!res.ok || typeof d.id !== 'string' || !d.id) {
+        setErr(d.error === 'Not allowed' ? 'You do not have permission to open a new order on this lead.' : d.error || 'The new order could not be created.')
+        return
+      }
+      onCreated(d.id)
+    } catch {
+      setErr('The new order could not be created. Check your connection and try again.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Drawer title="New order from this customer" onClose={onClose}
+      footer={<>
+        <button type="button" onClick={onClose} disabled={busy} className={BTN_PLAIN}>Cancel</button>
+        <button type="button" onClick={() => void create()} disabled={busy || !text.trim()} className={BTN_PRIMARY}>
+          {busy ? <Loader2 size={14} className="animate-spin" aria-hidden /> : <Plus size={14} aria-hidden />}{busy ? 'Creating…' : 'Create the new order'}
+        </button>
+      </>}>
+      <p className="text-[13px] leading-5 text-[#49545c]">
+        This opens a separate lead for {customer}, with the same contact details and site. It keeps this lead’s owner, or becomes yours if nobody owns it, and appears on the pipeline as a new deal, so this record keeps its own history. A note linking the two is added to both.
+      </p>
+      <label htmlFor="zd-reorder" className={`${LABEL} mt-4`}>What are they ordering?</label>
+      <textarea id="zd-reorder" autoFocus value={text} rows={5} maxLength={4000} disabled={busy} onChange={(e) => setText(e.target.value)}
+        placeholder="For example: the same 1,000 mailer boxes as last time, with new artwork" className={TEXTAREA} />
+      <div className="mt-2"><Notice text={err} bad /></div>
+    </Drawer>
   )
 }
 
@@ -1030,7 +1139,7 @@ function EventRow({ e, leadId, customer, currency, canEmail, canEditNote, canDel
     : fromCustomer ? 'bg-[#f8f9f9] border-[#e9ebed]' : 'bg-white border-[#d8dcde]'
 
   return (
-    <article className="flex gap-3 py-2.5">
+    <article id={`zd-ev-${e.id}`} className="flex gap-3 py-2.5">
       <Avatar label={who} tone={fromBot ? 'bot' : fromCustomer ? 'visitor' : 'agent'} size={28} />
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline gap-2">
@@ -1319,8 +1428,8 @@ function WhatsAppMessage({ e, leadId }: { e: TimelineEvent; leadId: string }) {
 
 // The WhatsApp reply box. The server picks the customer's number and the line
 // it goes out on; the browser only ever sends the lead id, the words and, for a
-// file, where it was uploaded. Voice notes cannot be recorded here, but an
-// audio file can be attached.
+// file, where it was uploaded. A voice note recorded here (../WaVoice) becomes
+// the attached file and travels the same way.
 function WhatsAppBox({ leadId, events, canEmail, onSent }: { leadId: string; events: TimelineEvent[]; canEmail: boolean; onSent: () => void }) {
   const [text, setText] = useState('')
   const [file, setFile] = useState<File | null>(null)
@@ -1361,8 +1470,12 @@ function WhatsAppBox({ leadId, events, canEmail, onSent }: { leadId: string; eve
     setFile(f)
   }
 
+  const voiceRecorded = useCallback((f: File) => { setError(''); setSentNote(''); setFile(f) }, [])
+  const voice = useVoiceNote(voiceRecorded, setError)
+  const isVoice = !!file && file.name === VOICE_NOTE_NAME
+
   async function send() {
-    if (!canSend) return
+    if (!canSend || voice.recording) return
     const body = text.trim()
     setError(''); setSentNote('')
     try {
@@ -1397,6 +1510,7 @@ function WhatsAppBox({ leadId, events, canEmail, onSent }: { leadId: string; eve
 
   return (
     <div>
+      <WaAssistant leadId={leadId} />
       {open ? (
         <p className="mb-2 flex flex-wrap items-center gap-2 text-[12px] text-[#68737d]">
           <Chip tone="green">Reply window open · {leftLabel}</Chip>
@@ -1421,14 +1535,15 @@ function WhatsAppBox({ leadId, events, canEmail, onSent }: { leadId: string; eve
         {file && (
           <p className="border-t border-[#e9ebed] px-2.5 py-1.5 flex items-center gap-2 text-[12px]">
             {file.type.startsWith('image/') ? <ImageIcon size={13} className="text-[#68737d]" aria-hidden /> : <FileText size={13} className="text-[#68737d]" aria-hidden />}
-            <span className="truncate">{file.name}</span>
+            <span className="truncate">{isVoice ? 'Voice note' : file.name}</span>
             <span className="shrink-0 text-[#87929d] tabular-nums">{humanSize(file.size)}</span>
-            <button type="button" onClick={() => pickFile(null)} disabled={busy} className={`${ICON_BTN} ml-auto !w-6 !h-6`} aria-label={`Remove ${file.name}`}><X size={13} /></button>
+            <button type="button" onClick={() => pickFile(null)} disabled={busy} className={`${ICON_BTN} ml-auto !w-6 !h-6`} aria-label={isVoice ? 'Remove the voice note' : `Remove ${file.name}`}><X size={13} /></button>
           </p>
         )}
       </div>
+      {voice.recording && <div className="mt-2"><VoiceBar voice={voice} /></div>}
       <div className="mt-2 flex flex-wrap items-center gap-2">
-        <button type="button" onClick={send} disabled={!canSend} className={BTN_PRIMARY}>
+        <button type="button" onClick={send} disabled={!canSend || voice.recording} className={BTN_PRIMARY}>
           {busy ? <Loader2 size={14} className="animate-spin" aria-hidden /> : <Send size={14} aria-hidden />}
           {phase === 'uploading' ? 'Uploading…' : phase === 'sending' ? 'Sending…' : 'Send on WhatsApp'}
         </button>
@@ -1437,6 +1552,7 @@ function WhatsAppBox({ leadId, events, canEmail, onSent }: { leadId: string; eve
           <input type="file" className="sr-only" accept={WA_ACCEPT} disabled={busy}
             onChange={(e) => { pickFile(e.target.files?.[0] ?? null); e.target.value = '' }} />
         </label>
+        <VoiceButton voice={voice} disabled={busy} />
         <span className="text-[12px] text-[#87929d]">Photos, PDFs, audio and video up to 16 MB</span>
         {sentNote && !error && <span role="status" className="inline-flex items-center gap-1 text-[12px] text-[#038153]"><Check size={13} aria-hidden />{sentNote}</span>}
       </div>

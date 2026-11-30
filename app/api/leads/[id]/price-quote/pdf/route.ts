@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getMember } from '@/lib/auth'
+import { siteWorkspace } from '@/lib/workspaces'
 import { guardLeadAccess, loadLeadRecord } from '@/lib/leadrecord'
 import { normalizeQuote, quoteProblems } from '@/lib/pricequote'
 import { quotePdfFor } from '@/lib/quotepdfload'
@@ -16,7 +17,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   if (!access.ok) return NextResponse.json({ error: 'Not allowed' }, { status: access.status })
   const body = await req.json().catch(() => ({}))
   if (!body.quote || typeof body.quote !== 'object') return NextResponse.json({ error: 'Nothing to print' }, { status: 400 })
-  const q = normalizeQuote(body.quote)
+  // Same `plain` fallbacks as the send route, so the PDF matches the email.
+  const q = normalizeQuote(body.quote, { plain: siteWorkspace(access.siteId) === 'zeedesk' })
   const problems = quoteProblems(q)
   if (problems.length) return NextResponse.json({ error: `Add ${problems.join(' and ')}.` }, { status: 400 })
   const record = await loadLeadRecord(access.member, id)
