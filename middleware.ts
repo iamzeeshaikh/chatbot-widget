@@ -17,9 +17,23 @@ function uiWorkspace(value: string | undefined): string {
   try { return String(JSON.parse(atob(decodeURIComponent(value)))?.workspace ?? '') } catch { return '' }
 }
 
-const ZD_SCREENS: Record<string, string> = { '/pipeline': 'pipeline', '/tasks': 'tasks', '/inbox': 'inbox', '/reports': 'reports', '/sales': 'sales', '/members': 'team' }
+// The other team's page for a screen ZeeDesk has too, and the ZeeDesk screen it
+// lands on. WhatsApp lives inside ZeeDesk's Inbox.
+const ZD_SCREENS: Record<string, string> = { '/pipeline': 'pipeline', '/tasks': 'tasks', '/inbox': 'inbox', '/whatsapp': 'inbox', '/reports': 'reports', '/sales': 'sales', '/members': 'team', '/lost': 'lost' }
+
+// Pages matched below ONLY so a ZeeDesk member can be turned away from them.
+// For everybody else they are untouched by this file, exactly as they were
+// before they joined the matcher: no sign-in bounce, no jobs-only redirect.
+const ZD_ONLY_GUARD = new Set(['/lost', '/followups', '/costing', '/bot-lessons', '/install'])
 
 export function middleware(req: NextRequest) {
+  const zeedesk = uiWorkspace(req.cookies.get('zee-auth')?.value) === 'zeedesk'
+  if (ZD_ONLY_GUARD.has(req.nextUrl.pathname)) {
+    if (!zeedesk) return NextResponse.next()
+    // The install page is public, so it is answered before the sign-in check:
+    // ZeeDesk has its own (next.config.ts does the same by host name).
+    if (req.nextUrl.pathname === '/install') return NextResponse.rewrite(new URL('/zd-install', req.url))
+  }
   const session = req.cookies.get('zee-session')
   if (!session) {
     return NextResponse.redirect(new URL('/login', req.url))
@@ -32,14 +46,21 @@ export function middleware(req: NextRequest) {
   // readable cookie only picks which UI to serve; every API still decides
   // access from the signed session. Anything unreadable falls through to the
   // normal dashboard, so this can never lock anybody out.
-  if (uiWorkspace(req.cookies.get('zee-auth')?.value) === 'zeedesk') {
+  if (zeedesk) {
     const path = req.nextUrl.pathname
     if (path === '/') return NextResponse.rewrite(new URL('/zd', req.url))
-    // Old links into the other team's screens land on ZeeDesk's own.
-    const lead = path.match(/^\/leads\/([^/]+)\/?$/)
+    // Links into the other team's screens land on ZeeDesk's own. A lead's
+    // sub-pages (/leads/<id>/quote, /leads/<id>/invoice) open that lead's
+    // record, where ZeeDesk keeps its invoices.
+    const lead = path.match(/^\/leads\/([^/]+)(?:\/.*)?$/)
     if (lead) return NextResponse.redirect(new URL(`/#lead/${lead[1]}`, req.url))
     const screen = ZD_SCREENS[path]
     if (screen) return NextResponse.redirect(new URL(`/#${screen}`, req.url))
+    // Every other path in the matcher is a page of the other team's interface
+    // with no ZeeDesk counterpart (jobs, growth, opportunities, follow-ups,
+    // costing, bot lessons). The matcher lists pages only, never an API route
+    // or a file, so nothing ZeeDesk's own screens fetch or open passes here.
+    return NextResponse.redirect(new URL('/', req.url))
   }
   return NextResponse.next()
 }
@@ -49,5 +70,14 @@ export const config = {
   // task queue. This only bounces signed-out browsers to /login — per-site
   // access for a signed-in member is enforced server-side in /api/leads/[id]
   // and /api/tasks.
-  matcher: ['/', '/members', '/leads/:path*', '/tasks', '/pipeline', '/reports', '/jobs', '/jobs/:path*', '/inbox', '/whatsapp', '/sales', '/growth', '/opportunities'],
+  //
+  // The second row is there for the ZeeDesk redirect alone (ZD_ONLY_GUARD):
+  // every page under app/ that belongs to the other team's interface has to be
+  // listed, or a ZeeDesk member who types its address is shown it. A new page
+  // of that interface goes in this list too. /login, /zd and /zd-install stay
+  // out: ZeeDesk uses them.
+  matcher: [
+    '/', '/members', '/leads/:path*', '/tasks', '/pipeline', '/reports', '/jobs', '/jobs/:path*', '/inbox', '/whatsapp', '/sales', '/growth', '/opportunities',
+    '/lost', '/followups', '/costing', '/bot-lessons', '/install',
+  ],
 }
