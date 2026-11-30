@@ -7,12 +7,14 @@
 // returns this desk's own blocked addresses only.
 
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
-import { ChevronDown, ChevronUp, X } from 'lucide-react'
+import { ChevronDown, ChevronUp, Flame, X } from 'lucide-react'
 import { formatDateTime, formatTime, timeAgo } from '@/lib/datetime'
 import { BlockVisitor } from './ChatTools'
-import { BTN_PLAIN, Chip, Empty, INPUT, Notice, PageLink, PageHead, Pager, SELECT, Table, Td, type Me } from './ui'
+import { BTN_PLAIN, Chip, Empty, INPUT, Notice, PageLink, PageHead, Pager, SELECT, Table, Td, short, type Me } from './ui'
 
-export interface LiveRow { session_id: string; site_id: string; site_name: string; page_url: string | null; page_title: string | null; visits: number; last_seen: string; browser: string | null; os: string | null; country: string | null; city: string | null }
+export interface LiveRow { session_id: string; site_id: string; site_name: string; page_url: string | null; page_title: string | null; referrer?: string | null; visits: number; last_seen: string; created_at?: string; device_type?: string | null; browser: string | null; os: string | null; country: string | null; city: string | null }
+/** What the shell knows about the chat behind a live visitor, if there is one. */
+export interface LiveChatState { assignedTo: string | null; waiting: boolean; messages: number }
 interface HistRow {
   session_id: string; site_id: string; site_name: string; page_url: string | null; page_title: string | null; referrer: string | null
   visits: number; pages: number; history: { u?: string | null; t?: string | null; ts?: string | null }[]
@@ -27,9 +29,35 @@ export interface ChatHint { site_id: string; site_name: string; last_at: string 
 const PER_PAGE = 50
 const pathOf = (url: string | null | undefined) => (url ?? '').replace(/^https?:\/\/[^/]+/, '') || '/'
 
-export default function VisitorsScreen({ me, live, blockedIps, onBlockedIps, setIpBlock, openChat }: {
+/** Where a visitor came from, as a short site name: "google.com", or "Direct". */
+export function sourceOf(referrer: string | null | undefined): string {
+  if (!referrer || !referrer.trim()) return 'Direct'
+  try { return new URL(referrer).hostname.replace(/^www\./, '') || 'Direct' } catch { return 'Direct' }
+}
+/** The time between two moments, compactly: "42s", "3m 12s", "1h 4m". */
+export function spanOf(from: string | null | undefined, to: string | null | undefined): string {
+  if (!from || !to) return ''
+  const sec = Math.max(0, Math.floor((new Date(to).getTime() - new Date(from).getTime()) / 1000))
+  if (!Number.isFinite(sec)) return ''
+  if (sec < 60) return `${sec}s`
+  const m = Math.floor(sec / 60)
+  if (m < 60) return `${m}m ${sec % 60}s`
+  return `${Math.floor(m / 60)}h ${m % 60}m`
+}
+// Buying intent, from pages looked at, time on the site and return visits:
+// three points or more is a visitor worth writing to first. The same score
+// the other desk's history uses.
+function hotPoints(v: { pages: number; visits: number; created_at: string; last_seen: string }): number {
+  const ms = new Date(v.last_seen).getTime() - new Date(v.created_at).getTime()
+  return (v.pages >= 6 ? 2 : v.pages >= 3 ? 1 : 0) + (ms >= 8 * 60000 ? 2 : ms >= 3 * 60000 ? 1 : 0) + (v.visits >= 4 ? 2 : v.visits >= 2 ? 1 : 0)
+}
+const isHot = (v: { pages: number; visits: number; created_at: string; last_seen: string }) => hotPoints(v) >= 3
+
+export default function VisitorsScreen({ me, live, chats, blockedIps, onBlockedIps, setIpBlock, openChat }: {
   me: Me
   live: LiveRow[]
+  /** The chat behind each live visitor, by session id: who has it and whether it is waiting. */
+  chats: Record<string, LiveChatState>
   blockedIps: string[]
   /** The history response carries the current blocklist; hand it to the shell. */
   onBlockedIps: (ips: string[]) => void
@@ -45,6 +73,7 @@ export default function VisitorsScreen({ me, live, blockedIps, onBlockedIps, set
   const [country, setCountry] = useState('')
   const [device, setDevice] = useState('')
   const [chatOnly, setChatOnly] = useState(false)
+  const [hotOnly, setHotOnly] = useState(false)
   const [page, setPage] = useState(0)
   const [expanded, setExpanded] = useState<string | null>(null)
 
@@ -75,23 +104,26 @@ export default function VisitorsScreen({ me, live, blockedIps, onBlockedIps, set
   const sites = useMemo(() => [...new Map(all.map((v) => [v.site_id, v.site_name])).entries()].sort((a, b) => a[1].localeCompare(b[1])), [all])
   const countries = useMemo(() => [...new Set(all.map((v) => v.country).filter((c): c is string => !!c))].sort(), [all])
   const devices = useMemo(() => [...new Set(all.map((v) => v.device_type).filter((d): d is string => !!d))].sort(), [all])
-  const shown = useMemo(() => {
+  // Everything but the here-or-left filter, so that filter can show how many each choice gives.
+  const base = useMemo(() => {
     const term = q.trim().toLowerCase()
     return all.filter((v) => {
       if (site && v.site_id !== site) return false
-      if (status === 'live' ? !v.live : status === 'left' && v.live) return false
       if (country && v.country !== country) return false
       if (device && v.device_type !== device) return false
       if (chatOnly && !v.has_chat) return false
-      if (term && !`${v.site_name} ${v.page_title ?? ''} ${v.page_url ?? ''} ${v.city ?? ''} ${v.country ?? ''} ${v.ip ?? ''} ${v.referrer ?? ''}`.toLowerCase().includes(term)) return false
+      if (hotOnly && !isHot(v)) return false
+      if (term && !`${v.site_name} ${v.page_title ?? ''} ${v.page_url ?? ''} ${v.city ?? ''} ${v.country ?? ''} ${v.ip ?? ''} ${v.referrer ?? ''} ${v.browser ?? ''} ${v.os ?? ''}`.toLowerCase().includes(term)) return false
       return true
     })
-  }, [all, q, site, status, country, device, chatOnly])
+  }, [all, q, site, country, device, chatOnly, hotOnly])
+  const liveInBase = useMemo(() => base.filter((v) => v.live).length, [base])
+  const shown = useMemo(() => (status === 'all' ? base : base.filter((v) => (status === 'live' ? v.live : !v.live))), [base, status])
   const pages = Math.max(1, Math.ceil(shown.length / PER_PAGE))
   const at = Math.min(page, pages - 1)
   const pageRows = shown.slice(at * PER_PAGE, (at + 1) * PER_PAGE)
-  const filtered = !!q.trim() || !!site || status !== 'all' || !!country || !!device || chatOnly
-  const clear = () => { setQ(''); setSite(''); setStatus('all'); setCountry(''); setDevice(''); setChatOnly(false); setPage(0) }
+  const filtered = !!q.trim() || !!site || status !== 'all' || !!country || !!device || chatOnly || hotOnly
+  const clear = () => { setQ(''); setSite(''); setStatus('all'); setCountry(''); setDevice(''); setChatOnly(false); setHotOnly(false); setPage(0) }
 
   const tabButton = (key: 'live' | 'history', label: string) => (
     <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => setTab(key)}
@@ -106,17 +138,25 @@ export default function VisitorsScreen({ me, live, blockedIps, onBlockedIps, set
       <div className="px-6 pb-8">
         {tab === 'live' && (
           live.length === 0 ? <Empty text="Nobody is on your sites at the moment. This list refreshes on its own." /> : (
-            <Table head={['Visitor', 'Site', 'Page', 'Location', 'Device', 'Last seen']}>
-              {live.map((v) => (
-                <tr key={v.session_id} className="border-t border-[#e9ebed] hover:bg-[#f8f9f9] cursor-pointer" onClick={() => openChat(v.session_id)}>
-                  <Td strong>Visitor {v.session_id.slice(-4).toUpperCase()}{v.visits > 1 ? ` · visit ${v.visits}` : ''}</Td>
-                  <Td>{v.site_name}</Td>
-                  <Td><PageLink url={v.page_url}>{v.page_title || (v.page_url ?? '').replace(/^https?:\/\/[^/]+/, '') || 'Home'}</PageLink></Td>
-                  <Td>{[v.city, v.country].filter(Boolean).join(', ') || 'Unknown'}</Td>
-                  <Td>{[v.browser, v.os].filter(Boolean).join(' · ') || 'Unknown'}</Td>
-                  <Td>{timeAgo(v.last_seen)}</Td>
-                </tr>
-              ))}
+            <Table head={['Visitor', 'Site', 'Viewing now', 'Location', 'Device', 'Came from', 'On site', 'Chat', 'Last seen']}>
+              {live.map((v) => {
+                const chat = chats[v.session_id]
+                return (
+                  <tr key={v.session_id} tabIndex={0} title={chat?.messages ? 'Open the conversation' : 'Open a chat with this visitor'}
+                    className="border-t border-[#e9ebed] hover:bg-[#f8f9f9] cursor-pointer outline-none focus-visible:bg-[#edf7ff]"
+                    onClick={() => openChat(v.session_id)} onKeyDown={(e) => { if (e.key === 'Enter' && e.target === e.currentTarget) openChat(v.session_id) }}>
+                    <Td strong>Visitor {v.session_id.slice(-4).toUpperCase()}{v.visits > 1 && <span className="ml-2" title={`${v.visits} visits: a returning visitor`}><Chip tone="amber">Visit {v.visits}</Chip></span>}</Td>
+                    <Td>{v.site_name}</Td>
+                    <Td><PageLink url={v.page_url}>{v.page_title || (v.page_url ?? '').replace(/^https?:\/\/[^/]+/, '') || 'Home'}</PageLink></Td>
+                    <Td>{[v.city, v.country].filter(Boolean).join(', ') || 'Unknown'}</Td>
+                    <Td>{[v.device_type, v.browser, v.os].filter(Boolean).join(' · ') || 'Unknown'}</Td>
+                    <Td>{v.referrer ? <PageLink url={v.referrer}>{sourceOf(v.referrer)}</PageLink> : 'Direct'}</Td>
+                    <Td>{spanOf(v.created_at, v.last_seen) || 'Just arrived'}</Td>
+                    <Td>{!chat ? 'Not started' : chat.assignedTo ? <Chip tone="blue">{chat.assignedTo === me.email ? 'With you' : `With ${short(chat.assignedTo)}`}</Chip> : chat.waiting ? <Chip tone="red">Waiting</Chip> : chat.messages > 0 ? <Chip tone="grey">Unassigned</Chip> : 'Not started'}</Td>
+                    <Td>{timeAgo(v.last_seen)}</Td>
+                  </tr>
+                )
+              })}
             </Table>
           )
         )}
@@ -132,9 +172,9 @@ export default function VisitorsScreen({ me, live, blockedIps, onBlockedIps, set
                 {sites.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
               </select>
               <select value={status} onChange={(e) => pick(setStatus)(e.target.value as 'all' | 'live' | 'left')} aria-label="Still on the site or left" className={SELECT}>
-                <option value="all">Here or left</option>
-                <option value="live">On the site now</option>
-                <option value="left">Left</option>
+                <option value="all">Here or left ({base.length})</option>
+                <option value="live">On the site now ({liveInBase})</option>
+                <option value="left">Left ({base.length - liveInBase})</option>
               </select>
               <select value={country} onChange={(e) => pick(setCountry)(e.target.value)} aria-label="Country" className={SELECT}>
                 <option value="">All countries</option>
@@ -146,6 +186,9 @@ export default function VisitorsScreen({ me, live, blockedIps, onBlockedIps, set
               </select>
               <label className="inline-flex items-center gap-1.5 text-[13px] text-[#2f3941] cursor-pointer select-none">
                 <input type="checkbox" checked={chatOnly} onChange={(e) => pick(setChatOnly)(e.target.checked)} className="accent-[#1f73b7]" />Chatted only
+              </label>
+              <label className="inline-flex items-center gap-1.5 text-[13px] text-[#2f3941] cursor-pointer select-none" title="Likely buyers: looked at several pages, stayed a while or keep coming back">
+                <input type="checkbox" checked={hotOnly} onChange={(e) => pick(setHotOnly)(e.target.checked)} className="accent-[#ad5918]" /><Flame size={13} color="#ad5918" aria-hidden />Hot only
               </label>
               {filtered && <button type="button" onClick={clear} className="text-[13px] font-medium text-[#1f73b7] hover:text-[#144a75]">Clear filters</button>}
             </div>
@@ -165,7 +208,7 @@ export default function VisitorsScreen({ me, live, blockedIps, onBlockedIps, set
               <Empty text={filtered ? 'No visitor matches those filters.' : 'No visitors in the last 7 days.'} />
             ) : (
               <>
-                <Table head={['Arrived', 'Site', 'Last page', 'Location', 'Device', 'Status', 'Chat', 'Details']}>
+                <Table head={['Arrived', 'Site', 'Last page', 'Location', 'Device', 'Came from', 'Status', 'On site', 'Chat', 'Details']}>
                   {pageRows.map((v) => {
                     const canOpen = v.has_chat || v.live
                     const openIt = () => { if (canOpen) openChat(v.session_id, { site_id: v.site_id, site_name: v.site_name, last_at: v.last_seen }) }
@@ -176,13 +219,19 @@ export default function VisitorsScreen({ me, live, blockedIps, onBlockedIps, set
                         <tr tabIndex={canOpen ? 0 : undefined} onClick={openIt} onKeyDown={(e) => { if (e.key === 'Enter') openIt() }}
                           title={canOpen ? (v.has_chat ? 'Open the conversation' : 'Open a chat with this visitor') : undefined}
                           className={`border-t border-[#e9ebed] outline-none ${canOpen ? 'cursor-pointer hover:bg-[#f8f9f9] focus-visible:bg-[#edf7ff]' : ''}`}>
-                          <Td strong>{formatDateTime(v.created_at)}{v.visits > 1 ? ` · visit ${v.visits}` : ''}</Td>
+                          <Td strong>
+                            {formatDateTime(v.created_at)}
+                            {v.visits > 1 && <span className="ml-2" title={`${v.visits} visits: a returning visitor`}><Chip tone="amber">Visit {v.visits}</Chip></span>}
+                            {isHot(v) && <span className="ml-2" title={`Likely buyer: ${v.pages} page${v.pages === 1 ? '' : 's'}, ${spanOf(v.created_at, v.last_seen)} on the site, ${v.visits} visit${v.visits === 1 ? '' : 's'}`}><Chip tone="amber"><Flame size={10} className="inline -mt-0.5 mr-0.5" aria-hidden />Hot</Chip></span>}
+                          </Td>
                           <Td>{v.site_name}</Td>
                           <Td><PageLink url={v.page_url}>{v.page_title || pathOf(v.page_url)}</PageLink></Td>
                           <Td>{[v.city, v.country].filter(Boolean).join(', ') || 'Unknown'}</Td>
                           <Td>{[v.device_type, v.browser, v.os].filter(Boolean).join(' · ') || 'Unknown'}</Td>
+                          <Td>{v.referrer ? <PageLink url={v.referrer}>{sourceOf(v.referrer)}</PageLink> : 'Direct'}</Td>
                           <Td>{isBlocked ? <Chip tone="red">Blocked</Chip> : v.live ? <Chip tone="green">On the site</Chip> : `Left ${timeAgo(v.last_seen)}`}</Td>
-                          <Td>{!v.has_chat ? 'No chat' : v.awaiting_reply ? <Chip tone="red">No reply yet</Chip> : <Chip tone="blue">Chatted</Chip>}</Td>
+                          <Td>{spanOf(v.created_at, v.last_seen)}</Td>
+                          <Td>{!v.has_chat ? 'No chat' : v.awaiting_reply ? <span title="The visitor wrote and no agent has replied yet. Open it to answer."><Chip tone="red">No reply yet</Chip></span> : <span title="This visitor chatted and an agent replied"><Chip tone="blue">Chatted</Chip></span>}</Td>
                           <td className="px-4 py-2">
                             <button type="button" aria-expanded={isOpen} onClick={(e) => { e.stopPropagation(); setExpanded(isOpen ? null : v.session_id) }}
                               className="inline-flex items-center gap-1 text-[12px] font-medium text-[#1f73b7] hover:text-[#144a75] whitespace-nowrap">
@@ -192,7 +241,7 @@ export default function VisitorsScreen({ me, live, blockedIps, onBlockedIps, set
                         </tr>
                         {isOpen && (
                           <tr className="border-t border-[#e9ebed] bg-[#f8f9f9]">
-                            <td colSpan={8} className="px-4 py-3">
+                            <td colSpan={10} className="px-4 py-3">
                               <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_260px]">
                                 <div className="min-w-0">
                                   <p className="text-[11px] font-semibold uppercase tracking-wide text-[#68737d]">Pages viewed, in order</p>
@@ -202,6 +251,7 @@ export default function VisitorsScreen({ me, live, blockedIps, onBlockedIps, set
                                     <ol className="mt-1.5 space-y-1 text-[13px]">
                                       {v.history.map((h, i) => (
                                         <li key={i} className="flex gap-3">
+                                          <span className="w-5 shrink-0 text-right tabular-nums text-[#87929d]">{i + 1}.</span>
                                           <span className="w-[70px] shrink-0 tabular-nums text-[#87929d]">{h.ts ? formatTime(h.ts) : ''}</span>
                                           <span className="min-w-0 break-words text-[#2f3941]"><PageLink url={h.u}>{h.t || pathOf(h.u)}</PageLink><span className="ml-2 text-[#87929d]">{h.t ? pathOf(h.u) : ''}</span></span>
                                         </li>
@@ -211,6 +261,7 @@ export default function VisitorsScreen({ me, live, blockedIps, onBlockedIps, set
                                   {v.referrer && <p className="mt-2 text-[12px] text-[#68737d] break-words">Came from <PageLink url={v.referrer}>{v.referrer.replace(/^https?:\/\//, '').slice(0, 80)}</PageLink></p>}
                                 </div>
                                 <div>
+                                  {v.ip && <p className="mb-2 text-[12px] text-[#68737d]">Address <span className="tabular-nums text-[#2f3941]">{v.ip}</span></p>}
                                   <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-[#68737d]">Block</p>
                                   <BlockVisitor ip={v.ip} blocked={isBlocked} onSet={setIpBlock} />
                                 </div>
