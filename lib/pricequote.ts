@@ -40,22 +40,29 @@ export const DEFAULT_INCLUDED = ['Free shipping to your doorstep', 'Free 2D and 
 
 export const blankItem = (product = ''): QuoteItem => ({ product, specs: '', rows: [{ quantity: '', unitPrice: '' }] })
 
-export function blankQuote(name: string, product: string): PriceQuote {
+// A "plain" site (the ZeeDesk team's, 2026-11-30) promises no free shipping,
+// no number of days, no lamination and no discount unless the agent types it:
+// those are confirmed per order. The same rule its invoices and assistants keep.
+export const PLAIN_INCLUDED = ['No extra or hidden charges', 'Free 2D and 3D mockups', 'Free design support'].join('\n')
+
+export function blankQuote(name: string, product: string, opts: { plain?: boolean } = {}): PriceQuote {
   return {
     greetingName: (name || '').trim().split(/\s+/)[0] || '',
     intro: 'Thank you for your patience! Here is the price quote for your order:',
     items: [blankItem(product)],
-    included: DEFAULT_INCLUDED, turnaround: '12-15 business days after artwork approval', validity: '30 days',
+    included: opts.plain ? PLAIN_INCLUDED : DEFAULT_INCLUDED,
+    turnaround: opts.plain ? '' : '12-15 business days after artwork approval', validity: '30 days',
     closing: 'Please let me know which quantity works best for you, or if you would like any changes. I would be happy to help!',
     currency: 'USD',
   }
 }
 
 /** Accepts a quote in the old one-product shape (a draft saved before
- *  2026-10-22, or a stale tab posting it) and returns the items shape. */
-export function normalizeQuote(raw: unknown): PriceQuote {
+ *  2026-10-22, or a stale tab posting it) and returns the items shape.
+ *  `plain` picks which defaults a missing field falls back to. */
+export function normalizeQuote(raw: unknown, opts: { plain?: boolean } = {}): PriceQuote {
   const o = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
-  const base = blankQuote('', '')
+  const base = blankQuote('', '', opts)
   const str = (v: unknown, d: string) => (typeof v === 'string' ? v : d)
   const rowsOf = (v: unknown): QuoteRow[] => (Array.isArray(v) ? v : []).map((r) => ({ quantity: str((r as QuoteRow)?.quantity, ''), unitPrice: str((r as QuoteRow)?.unitPrice, '') }))
   let items: QuoteItem[] = Array.isArray(o.items)

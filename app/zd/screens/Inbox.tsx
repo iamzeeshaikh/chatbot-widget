@@ -26,6 +26,8 @@ import { Avatar, Chip, Notice, BTN_PLAIN, BTN_PRIMARY, LABEL, postJson, short, t
 import { chatDing } from '../sound'
 import RichEditor from '../RichEditor'
 import WaTemplates from '../WaTemplates'
+import WaAssistant from '../WaAssistant'
+import { VOICE_NOTE_NAME, VoiceBar, VoiceButton, useVoiceNote } from '../WaVoice'
 
 // ── Shapes the API hands back ───────────────────────────────────────────────
 
@@ -1567,9 +1569,15 @@ function WaThreadPane({ leadId, thread, openLead, onChanged, onEmail, showInfo, 
   const hasPhone = !!record?.contact.phone
   const name = record?.contact.name || thread?.name || thread?.phone || 'Customer'
 
+  // A voice note recorded here becomes the attached file (../WaVoice).
+  const voiceRecorded = useCallback((f: File) => { setFile(f); setFlash(null) }, [])
+  const voiceFailed = useCallback((message: string) => setFlash(message ? { text: message, bad: true } : null), [])
+  const voice = useVoiceNote(voiceRecorded, voiceFailed)
+  const isVoice = !!file && file.name === VOICE_NOTE_NAME
+
   async function send() {
     const body = text.trim()
-    if (busy || (!body && !file)) return
+    if (busy || voice.recording || (!body && !file)) return
     setBusy(true); setFlash(null)
     try {
       let media: { mediaPath: string; mediaName: string; mediaType: string } | null = null
@@ -1708,25 +1716,28 @@ function WaThreadPane({ leadId, thread, openLead, onChanged, onEmail, showInfo, 
                   </div>
                 )}
                 {rule && <WaTemplates leadId={leadId} onSent={() => { void loadRecord(); void onChanged() }} />}
+                <WaAssistant leadId={leadId} />
                 {flash && <div className="mb-2"><Notice text={flash.text} bad={flash.bad} /></div>}
                 {file && (
                   <p className="mb-2 flex items-center gap-2 text-[12px]">
                     <FileIcon mime={file.type} size={13} />
-                    <span className="truncate font-medium text-[#2f3941]">{file.name}</span>
+                    <span className="truncate font-medium text-[#2f3941]">{isVoice ? 'Voice note' : file.name}</span>
                     <span className="shrink-0 text-[#87929d] tabular-nums">{humanSize(file.size)}</span>
-                    <button type="button" onClick={() => setFile(null)} disabled={busy} aria-label={`Remove ${file.name}`} className="w-6 h-6 rounded flex items-center justify-center text-[#68737d] hover:bg-[#e9ebed] hover:text-[#cc3340] disabled:opacity-40"><X size={13} aria-hidden /></button>
+                    <button type="button" onClick={() => setFile(null)} disabled={busy} aria-label={isVoice ? 'Remove the voice note' : `Remove ${file.name}`} className="w-6 h-6 rounded flex items-center justify-center text-[#68737d] hover:bg-[#e9ebed] hover:text-[#cc3340] disabled:opacity-40"><X size={13} aria-hidden /></button>
                   </p>
                 )}
+                {voice.recording && <div className="mb-2"><VoiceBar voice={voice} /></div>}
                 <div className="flex items-end gap-2 rounded-lg border border-[#d8dcde] bg-white px-2 py-2 focus-within:border-[#1f73b7]">
                   <input ref={fileInput} type="file" className="hidden" aria-hidden tabIndex={-1}
                     onChange={(e) => { const f = e.target.files?.[0]; if (f) { setFile(f); setFlash(null) } e.target.value = '' }} />
                   <button type="button" onClick={() => fileInput.current?.click()} disabled={busy} title="Attach a photo, PDF, audio or video file" aria-label="Attach a file"
                     className="w-9 h-9 rounded-md flex items-center justify-center text-[#68737d] hover:bg-[#f8f9f9] disabled:opacity-40"><Paperclip size={17} aria-hidden /></button>
+                  <VoiceButton voice={voice} disabled={busy} compact />
                   <textarea value={text} onChange={(e) => setText(e.target.value)} rows={2} maxLength={4000} aria-label="WhatsApp reply"
                     onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send() } }}
                     placeholder="Write a WhatsApp reply. Enter sends, Shift+Enter adds a line."
                     className="flex-1 resize-none bg-transparent outline-none text-[14px] leading-5 py-1.5 placeholder:text-[#87929d]" />
-                  <button type="button" onClick={() => void send()} disabled={busy || (!text.trim() && !file)} className={`${BTN_PRIMARY} h-9 px-4`}>
+                  <button type="button" onClick={() => void send()} disabled={busy || voice.recording || (!text.trim() && !file)} className={`${BTN_PRIMARY} h-9 px-4`}>
                     {busy ? <Loader2 size={15} className="animate-spin" aria-hidden /> : <Send size={15} aria-hidden />}{busy ? 'Sending…' : 'Send'}
                   </button>
                 </div>
