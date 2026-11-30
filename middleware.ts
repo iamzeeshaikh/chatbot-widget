@@ -55,7 +55,9 @@ export function middleware(req: NextRequest) {
     const lead = path.match(/^\/leads\/([^/]+)(?:\/.*)?$/)
     if (lead) return NextResponse.redirect(new URL(`/#lead/${lead[1]}`, req.url))
     const screen = ZD_SCREENS[path]
-    if (screen) return NextResponse.redirect(new URL(`/#${screen}`, req.url))
+    // /whatsapp is the other team's WhatsApp-only window; ZeeDesk's inbox opens
+    // on its WhatsApp channel for the same address (app/zd/screens/Inbox.tsx).
+    if (screen) return NextResponse.redirect(new URL(path === '/whatsapp' ? `/?channel=whatsapp#${screen}` : `/#${screen}`, req.url))
     // Every other path in the matcher is a page of the other team's interface
     // with no ZeeDesk counterpart (jobs, growth, opportunities, follow-ups,
     // costing, bot lessons). The matcher lists pages only, never an API route

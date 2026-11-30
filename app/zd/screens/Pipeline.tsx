@@ -23,7 +23,7 @@ import { LOST_REASONS, MAX_LOST_NOTE, type LostReason } from '@/lib/lostreasons'
 import { TASK_TYPES, TASK_TYPE_LABEL, DEFAULT_DUE_TIME, defaultDueDate, type TaskType } from '@/lib/tasks'
 import { formatDateTime, timeAgo } from '@/lib/datetime'
 import {
-  Avatar, Chip, Empty, Notice, PageHead, postJson, short,
+  Avatar, Chip, Empty, LeadLink, Notice, PageHead, postJson, short,
   BTN_PLAIN, BTN_PRIMARY, BTN_DANGER, INPUT, LABEL,
   type ZdScreenProps,
 } from '../ui'
@@ -667,10 +667,11 @@ function BoardCard({ card, stages, moving, locked, onDragStart, onDragEnd, onMov
       className={`group rounded-md border border-[#d8dcde] bg-white px-2.5 py-2 ${moving ? 'opacity-50' : 'hover:border-[#87929d] hover:shadow-sm cursor-grab active:cursor-grabbing'}`}>
       <div className="flex items-start gap-1.5 min-w-0">
         <GripVertical size={13} className="mt-0.5 -ml-1 shrink-0 text-[#c2c8cc] group-hover:text-[#87929d]" aria-hidden />
-        <button type="button" onClick={() => openLead(card.id)} title="Open the full record"
+        {/* A real link, so Ctrl/Cmd-click and middle-click open the record in a new tab. */}
+        <LeadLink id={card.id} openLead={openLead} title="Open the full record"
           className="min-w-0 flex-1 text-left text-[13px] font-semibold leading-snug text-[#1f73b7] hover:text-[#144a75] hover:underline break-words outline-none focus-visible:ring-2 focus-visible:ring-[#1f73b7]/40 rounded">
           {name}
-        </button>
+        </LeadLink>
         {card.value !== null && <span className="shrink-0 text-[13px] font-semibold tabular-nums">{formatMoney(card.value, card.currency)}</span>}
       </div>
 
@@ -850,10 +851,10 @@ function ListView({
                       className="h-3.5 w-3.5 align-middle accent-[#1f73b7] cursor-pointer" />
                   </td>
                   <td className="px-4 py-2 max-w-[280px]">
-                    <button type="button" onClick={() => openLead(card.id)}
+                    <LeadLink id={card.id} openLead={openLead} title="Open the full record"
                       className="text-left font-medium text-[#1f73b7] hover:text-[#144a75] hover:underline break-words outline-none focus-visible:ring-2 focus-visible:ring-[#1f73b7]/40 rounded">
                       {name}
-                    </button>
+                    </LeadLink>
                     <span className="block text-[11px] text-[#68737d]">
                       {KIND_LABEL[card.kind] ?? 'Lead'}
                       {card.mergedCount > 1 && <span title="Changing the stage changes every record of this customer."> · {card.mergedCount} records</span>}

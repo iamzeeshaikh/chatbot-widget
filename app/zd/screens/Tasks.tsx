@@ -11,15 +11,15 @@
 // ends.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { AlertTriangle, Bell, Check, Pencil, RefreshCw, Trash2 } from 'lucide-react'
+import { AlertTriangle, Bell, CalendarClock, Check, Inbox, Pencil, RefreshCw, Trash2, X } from 'lucide-react'
 import {
-  dateDividerLabel, formatDateTime, formatDueLabel, pktDateTimeToUtc, pktDayKey, pktDayKeyOffset, pktPartsOf, timeAgo,
+  dateDividerLabel, formatDateTime, formatDueLabel, formatShortDate, pktDateTimeToUtc, pktDayKey, pktDayKeyOffset, pktPartsOf, timeAgo,
 } from '@/lib/datetime'
 import { MAX_TASK_TITLE, TASK_TYPES, TASK_TYPE_LABEL, DEFAULT_DUE_TIME, type TaskType } from '@/lib/tasks'
 import { LEAD_TIME_CHOICES, hourLabel, leadTimeLabel, type ReminderPrefs } from '@/lib/reminders'
 import type { TaskGroups, TaskWithLead } from '@/lib/taskquery'
 import {
-  Avatar, BTN_DANGER, BTN_PLAIN, BTN_PRIMARY, Chip, Drawer, Empty, INPUT, LABEL, Notice, postJson, short,
+  Avatar, BTN_DANGER, BTN_PLAIN, BTN_PRIMARY, Chip, Drawer, Empty, INPUT, LABEL, LeadLink, Notice, postJson, short,
   type ZdScreenProps,
 } from '../ui'
 
@@ -205,6 +205,17 @@ export default function Tasks({ me, openLead }: ZdScreenProps) {
     markBusy(task.id, false)
   }, [data, load, markBusy])
 
+  // Reassign and move the due date straight from the row. The same PATCH the
+  // editor uses, sending only the one thing that changed.
+  const patch = useCallback(async (task: TaskWithLead, body: Record<string, unknown>) => {
+    setError('')
+    markBusy(task.id, true)
+    const failed = await send(taskUrl(task.leadId), postJson({ taskId: task.id, ...body }, 'PATCH'), 'Could not update the task.')
+    if (failed) setError(`${failed} "${task.title}" was not changed.`)
+    else await load()
+    markBusy(task.id, false)
+  }, [load, markBusy])
+
   const groups = data?.groups ?? EMPTY_GROUPS
   const sites = data?.options.sites ?? []
   const members = data?.options.members ?? []
@@ -225,35 +236,14 @@ export default function Tasks({ me, openLead }: ZdScreenProps) {
     ? 'Leads where the customer wrote back and nobody has opened it yet'
     : status === 'loading' ? 'Loading tasks' : `${scope} · due times are Pakistan time`
 
-  const rowProps = { busy, onToggle: toggle, onEdit: setEditing, openLead }
+  const rowProps = { busy, onToggle: toggle, onEdit: setEditing, onPatch: patch, members, openLead }
   const emptyText = filtersOn ? 'No tasks match these filters.' : null
 
   let body: React.ReactNode
   if (view === 'replies') {
     body = unread.length === 0
       ? <Empty text="No unread customer replies. When a customer answers an email, the lead shows up here." />
-      : (
-        <ul className="rounded-lg border border-[#d8dcde] overflow-hidden divide-y divide-[#e9ebed]">
-          {unread.map((u) => (
-            <li key={u.leadId}>
-              <button type="button" onClick={() => openLead(u.leadId)}
-                className="w-full text-left px-4 py-2.5 hover:bg-[#edf7ff] outline-none focus-visible:bg-[#edf7ff]">
-                <span className="flex items-center gap-2 min-w-0">
-                  <Avatar label={u.from} size={24} />
-                  <span className="font-medium truncate">{u.from}</span>
-                  {u.siteName && <Chip>{u.siteName}</Chip>}
-                  {u.count > 1 && <Chip tone="blue">{u.count} replies</Chip>}
-                  <span className="ml-auto shrink-0 text-[12px] text-[#87929d] tabular-nums" title={formatDateTime(u.at)}>{timeAgo(u.at)}</span>
-                </span>
-                <span className="mt-0.5 flex items-baseline gap-2 min-w-0 pl-8">
-                  {u.subject && <span className="shrink-0 max-w-[45%] truncate text-[#2f3941]">{u.subject}</span>}
-                  <span className="truncate text-[#68737d] min-w-0">{u.snippet}</span>
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )
+      : <ReplyRows rows={unread} openLead={openLead} />
   } else if (status === 'loading') {
     body = <LoadingRows />
   } else if (status === 'unavailable') {
@@ -272,9 +262,9 @@ export default function Tasks({ me, openLead }: ZdScreenProps) {
       ? <Empty text={emptyText ?? 'Nothing open. Tasks added on a lead show up here.'} />
       : (
         <div className="space-y-5">
-          <Section title="Overdue" tone="red" tasks={groups.overdue} {...rowProps} />
-          <Section title="Due today" tone="amber" tasks={groups.today} {...rowProps} />
-          <Section title="Upcoming" tone="grey" tasks={groups.upcoming} byDay {...rowProps} />
+          <Section title="Overdue" tone="red" tasks={groups.overdue} empty="Nothing is late." {...rowProps} />
+          <Section title="Due today" tone="amber" tasks={groups.today} empty="Nothing else is due today." {...rowProps} />
+          <Section title="Upcoming" tone="grey" tasks={groups.upcoming} empty="Nothing is scheduled ahead." byDay {...rowProps} />
         </div>
       )
   } else if (view === 'overdue') {
@@ -378,7 +368,26 @@ export default function Tasks({ me, openLead }: ZdScreenProps) {
           </div>
         )}
 
-        <div className="flex-1 min-h-0 overflow-y-auto px-6 py-4 [scrollbar-width:thin]">{body}</div>
+        <div className="flex-1 min-h-0 overflow-y-auto px-6 py-4 [scrollbar-width:thin]">
+          {/* Above the queue on purpose: a customer waiting on an answer comes before a task you set yourself. */}
+          {view !== 'replies' && unread.length > 0 && (
+            <section className="mb-5" aria-label={`Customer replies waiting, ${unreadCount}`}>
+              <div className="flex items-center gap-2 mb-1.5">
+                <Inbox size={13} className="text-[#1f73b7]" aria-hidden />
+                <h3 className="text-[11px] font-semibold uppercase tracking-wide text-[#68737d]">Waiting on your reply</h3>
+                <Chip tone="blue">{unreadCount}</Chip>
+                {unread.length > REPLIES_ABOVE && (
+                  <button type="button" onClick={() => setView('replies')}
+                    className="ml-auto text-[12px] font-medium text-[#1f73b7] hover:text-[#144a75] outline-none rounded focus-visible:ring-2 focus-visible:ring-[#1f73b7]/40">
+                    Show all {unread.length}
+                  </button>
+                )}
+              </div>
+              <ReplyRows rows={unread.slice(0, REPLIES_ABOVE)} openLead={openLead} />
+            </section>
+          )}
+          {body}
+        </div>
       </section>
 
       {editing && (
@@ -433,7 +442,39 @@ interface RowHandlers {
   busy: Set<string>
   onToggle: (t: TaskWithLead, done: boolean) => void
   onEdit: (t: TaskWithLead) => void
+  onPatch: (t: TaskWithLead, body: Record<string, unknown>) => void
+  members: string[]
   openLead: (recordId: string) => void
+}
+
+/** How many waiting customers are listed above the queue before "Show all". */
+const REPLIES_ABOVE = 3
+
+/** Leads whose customer wrote back and nobody has opened it: who and where on
+ *  top, the subject and their own words underneath. Each row is a real link. */
+function ReplyRows({ rows, openLead }: { rows: UnreadLead[]; openLead: (recordId: string) => void }) {
+  return (
+    <ul className="rounded-lg border border-[#d8dcde] overflow-hidden divide-y divide-[#e9ebed]">
+      {rows.map((u) => (
+        <li key={u.leadId}>
+          <LeadLink id={u.leadId} openLead={openLead}
+            className="block w-full text-left px-4 py-2.5 hover:bg-[#edf7ff] outline-none focus-visible:bg-[#edf7ff]">
+            <span className="flex items-center gap-2 min-w-0">
+              <Avatar label={u.from} size={24} />
+              <span className="font-medium truncate">{u.from}</span>
+              {u.siteName && <Chip>{u.siteName}</Chip>}
+              {u.count > 1 && <span title={`${u.count} replies nobody has opened yet`}><Chip tone="blue">{u.count} replies</Chip></span>}
+              <span className="ml-auto shrink-0 text-[12px] text-[#87929d] tabular-nums" title={formatDateTime(u.at)}>{timeAgo(u.at)}</span>
+            </span>
+            <span className="mt-0.5 flex items-baseline gap-2 min-w-0 pl-8">
+              {u.subject && <span className="shrink-0 max-w-[45%] truncate text-[#2f3941]">{u.subject}</span>}
+              <span className="truncate text-[#68737d] min-w-0">{u.snippet}</span>
+            </span>
+          </LeadLink>
+        </li>
+      ))}
+    </ul>
+  )
 }
 
 /** Upcoming, split into Karachi days so a week reads as a week. */
@@ -448,10 +489,20 @@ function groupByDay(tasks: TaskWithLead[]): [string, TaskWithLead[]][] {
   return Array.from(map.entries()).sort((a, b) => a[0].localeCompare(b[0])).map(([, v]) => [v.label, v.list])
 }
 
-function Section({ title, tone, tasks, byDay, note, ...handlers }: {
+function Section({ title, tone, tasks, byDay, note, empty, ...handlers }: {
   title: string; tone: 'red' | 'amber' | 'grey' | 'green'; tasks: TaskWithLead[]; byDay?: boolean; note?: string
+  /** Said on one quiet line when the group has nothing, so "none late" is stated, not implied. */
+  empty?: string
 } & RowHandlers) {
-  if (tasks.length === 0) return null
+  if (tasks.length === 0) {
+    if (!empty) return null
+    return (
+      <p className="flex items-center gap-1.5 text-[12px] text-[#87929d]">
+        <span className="text-[11px] font-semibold uppercase tracking-wide">{title}</span>
+        <span aria-hidden>·</span>{empty}
+      </p>
+    )
+  }
   const days = byDay ? groupByDay(tasks) : null
   return (
     <section aria-label={`${title}, ${tasks.length}`}>
@@ -481,11 +532,13 @@ function Section({ title, tone, tasks, byDay, note, ...handlers }: {
   )
 }
 
-function Row({ task, busy, onToggle, onEdit, openLead }: { task: TaskWithLead } & RowHandlers) {
+function Row({ task, busy, onToggle, onEdit, onPatch, members, openLead }: { task: TaskWithLead } & RowHandlers) {
+  const [editingDue, setEditingDue] = useState(false)
   const isBusy = busy.has(task.id)
   const done = task.status === 'done'
   const dueTone = done ? 'grey' : task.bucket === 'overdue' ? 'red' : task.bucket === 'today' ? 'amber' : 'grey'
   const finished = task.completed_at ?? task.updated_at
+  const parts = pktPartsOf(task.due_at)
   return (
     <li className={`group flex items-center gap-3 px-4 py-2 hover:bg-[#f8f9f9] ${isBusy ? 'opacity-50' : ''}`}>
       <button type="button" role="checkbox" aria-checked={done} disabled={isBusy}
@@ -505,12 +558,17 @@ function Row({ task, busy, onToggle, onEdit, openLead }: { task: TaskWithLead } 
           <span className="shrink-0"><Chip>{TASK_TYPE_LABEL[task.type]}</Chip></span>
         </div>
         <div className="flex items-center gap-1.5 min-w-0 text-[12px] text-[#68737d]">
-          <button type="button" onClick={() => openLead(task.leadId)} title={`Open the lead: ${task.leadName}`}
+          {/* A real link, so Ctrl/Cmd-click and middle-click open the lead in a new tab. */}
+          <LeadLink id={task.leadId} openLead={openLead} title={`Open the lead: ${task.leadName} · ${task.siteName}`}
             className="min-w-0 truncate text-[#1f73b7] hover:underline outline-none rounded focus-visible:ring-2 focus-visible:ring-[#1f73b7]/40">
             {task.leadName}
-          </button>
+          </LeadLink>
           <span aria-hidden>·</span>
           <span className="truncate shrink-0 max-w-[160px]">{task.siteName}</span>
+          {/* When it was added is what tells two tasks with the same title apart. */}
+          <span className="hidden sm:inline shrink-0 tabular-nums" title={`Task created ${formatDateTime(task.created_at)}${task.created_by ? ` by ${who(task.created_by)}` : ''}`}>
+            <span aria-hidden>· </span>added {formatShortDate(task.created_at)}
+          </span>
           {done && finished && (
             <span className="hidden sm:inline truncate" title={formatDateTime(finished)}>
               <span aria-hidden>· </span>finished {timeAgo(finished)}{task.completed_by ? ` by ${who(task.completed_by)}` : ''}
@@ -519,19 +577,49 @@ function Row({ task, busy, onToggle, onEdit, openLead }: { task: TaskWithLead } 
         </div>
       </div>
 
-      <span className="shrink-0 tabular-nums" title={`Due ${formatDateTime(task.due_at)} (Pakistan time)`}>
-        <Chip tone={dueTone}>
-          {!done && task.bucket === 'overdue' && <AlertTriangle size={11} className="inline -mt-0.5 mr-1" aria-hidden />}
-          {!done && task.bucket === 'overdue' && <span className="sr-only">Overdue: </span>}
-          {formatDueLabel(task.due_at)}
-        </Chip>
-      </span>
+      {editingDue ? (
+        // Picking a day saves at once and keeps the time the task already had.
+        <span className="shrink-0 flex items-center gap-1">
+          <input type="date" defaultValue={parts?.date} autoFocus aria-label={`New due date for ${task.title}`}
+            onKeyDown={(e) => { if (e.key === 'Escape') setEditingDue(false) }}
+            onChange={(e) => {
+              if (!e.target.value) return
+              setEditingDue(false)
+              onPatch(task, { dueDate: e.target.value, dueTime: parts?.time ?? DEFAULT_DUE_TIME })
+            }}
+            className="h-7 px-1.5 rounded-md border border-[#1f73b7] bg-white text-[12px] text-[#2f3941] tabular-nums outline-none" />
+          <button type="button" onClick={() => setEditingDue(false)} aria-label="Keep the due date as it is" title="Cancel"
+            className="w-7 h-7 rounded flex items-center justify-center text-[#68737d] hover:bg-[#e9ebed] outline-none focus-visible:ring-2 focus-visible:ring-[#1f73b7]/40">
+            <X size={14} aria-hidden />
+          </button>
+        </span>
+      ) : (
+        <span className="shrink-0 tabular-nums" title={`Due ${formatDateTime(task.due_at)} (Pakistan time)`}>
+          <Chip tone={dueTone}>
+            {!done && task.bucket === 'overdue' && <AlertTriangle size={11} className="inline -mt-0.5 mr-1" aria-hidden />}
+            {!done && task.bucket === 'overdue' && <span className="sr-only">Overdue: </span>}
+            {formatDueLabel(task.due_at)}
+          </Chip>
+        </span>
+      )}
 
-      <span className="hidden lg:flex items-center gap-1.5 w-[132px] shrink-0 min-w-0" title={task.assignee || 'Nobody is assigned'}>
+      {/* Who owns it, and the quick way to hand it on: a native list laid over the name. */}
+      <span className="relative hidden lg:flex items-center gap-1.5 w-[132px] shrink-0 min-w-0 rounded-md px-1 py-0.5 hover:bg-[#e9ebed] focus-within:ring-2 focus-within:ring-[#1f73b7]/40">
         {task.assignee ? <Avatar label={who(task.assignee)} tone="agent" size={22} /> : <span className="w-[22px] h-[22px] rounded-full border border-dashed border-[#87929d] shrink-0" aria-hidden />}
         <span className="truncate text-[12px] text-[#49545c]">{who(task.assignee)}</span>
+        <select value={task.assignee} disabled={isBusy} aria-label={`Reassign: ${task.title}`}
+          title={`${task.assignee ? who(task.assignee) : 'Nobody is assigned'}. Choose someone to reassign this task.`}
+          onChange={(e) => { if (e.target.value !== task.assignee) onPatch(task, { assignee: e.target.value }) }}
+          className="absolute inset-0 w-full h-full opacity-0 cursor-pointer disabled:cursor-default">
+          {!members.includes(task.assignee) && <option value={task.assignee}>{who(task.assignee)}</option>}
+          {members.map((m) => <option key={m} value={m}>{who(m)}</option>)}
+        </select>
       </span>
 
+      <button type="button" onClick={() => setEditingDue(true)} disabled={isBusy || editingDue} aria-label={`Change the due date: ${task.title}`} title="Change the due date"
+        className="w-8 h-8 shrink-0 rounded flex items-center justify-center text-[#68737d] hover:bg-[#e9ebed] hover:text-[#2f3941] outline-none focus-visible:ring-2 focus-visible:ring-[#1f73b7]/40 disabled:opacity-40">
+        <CalendarClock size={14} aria-hidden />
+      </button>
       <button type="button" onClick={() => onEdit(task)} disabled={isBusy} aria-label={`Edit: ${task.title}`} title="Edit this task"
         className="w-8 h-8 shrink-0 rounded flex items-center justify-center text-[#68737d] hover:bg-[#e9ebed] hover:text-[#2f3941] outline-none focus-visible:ring-2 focus-visible:ring-[#1f73b7]/40">
         <Pencil size={14} aria-hidden />
@@ -639,7 +727,7 @@ function TaskEditor({ task, members, isAdmin, openLead, onClose, onSaved }: {
             <p className="font-medium truncate">{task.leadName}</p>
             <p className="text-[12px] text-[#68737d] truncate">{task.siteName}</p>
           </div>
-          <button type="button" className={BTN_PLAIN} onClick={() => openLead(task.leadId)}>Open lead</button>
+          <LeadLink id={task.leadId} openLead={openLead} className={BTN_PLAIN}>Open lead</LeadLink>
         </div>
 
         <div>

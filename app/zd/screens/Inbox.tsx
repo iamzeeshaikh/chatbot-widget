@@ -22,7 +22,7 @@ import { matchSiteAlias } from '@/lib/sitealias'
 import { waErrorHint } from '@/lib/whatsapp'
 import { MAX_EMAIL_ATTACHMENT_BYTES, MAX_EMAIL_ATTACHMENTS, MAX_EMAIL_ATTACHMENTS_TOTAL, humanSize, isRetryableSkip } from '@/lib/emailattach'
 import type { LeadRecord, TimelineEvent } from '@/lib/leadrecord'
-import { Avatar, Chip, Notice, BTN_PLAIN, BTN_PRIMARY, LABEL, postJson, short, type ZdScreenProps } from '../ui'
+import { Avatar, Chip, Notice, BTN_PLAIN, BTN_PRIMARY, LABEL, isModifiedClick, leadHref, postJson, short, type ZdScreenProps } from '../ui'
 import { chatDing } from '../sound'
 import RichEditor from '../RichEditor'
 import WaTemplates from '../WaTemplates'
@@ -385,6 +385,9 @@ function MailInbox({ me, openLead, channelSwitch, startWith }: {
                 <>
                   <p className="font-medium text-[#2f3941]">No mail matches “{q}”.</p>
                   <p className="mt-1.5 text-[12px] leading-5">The inbox holds mail sent or received through ZeeDesk. A customer who was answered straight from Gmail has no conversation here, although their lead can still exist.</p>
+                  <p className="mt-1.5 text-[12px] leading-5">
+                    Press <kbd className="rounded border border-[#d8dcde] bg-white px-1 font-sans text-[11px]">Ctrl</kbd> or <kbd className="rounded border border-[#d8dcde] bg-white px-1 font-sans text-[11px]">Cmd</kbd> + <kbd className="rounded border border-[#d8dcde] bg-white px-1 font-sans text-[11px]">K</kbd> to search every lead instead.
+                  </p>
                 </>
               ) : folder === 'sent' ? 'Nothing sent yet.' : folder === 'unread' ? 'Nothing unread. New replies from customers show up here.' : 'No email conversations yet. A conversation starts when you email a lead.'}
             </div>
@@ -395,8 +398,10 @@ function MailInbox({ me, openLead, channelSwitch, startWith }: {
             const when = !q && folder === 'sent' ? t.lastOutAt : t.at
             const who = t.participants.length ? t.participants.join(', ') : (t.from || 'No sender')
             return (
-              <button key={t.leadId} type="button" onClick={() => openThread(t.leadId)} aria-current={isOpen ? 'true' : undefined}
-                className={`w-full text-left px-4 py-3 border-b border-[#e9ebed] transition-colors ${isOpen ? 'bg-[#edf7ff]' : unread ? 'bg-white hover:bg-[#f3f9ff]' : 'hover:bg-white'}`}>
+              /* A real link: a plain click opens the conversation here, and Ctrl/Cmd-click or middle-click opens the lead's record in a new tab. */
+              <a key={t.leadId} href={leadHref(t.leadId)} aria-current={isOpen ? 'true' : undefined}
+                onClick={(e) => { if (isModifiedClick(e)) return; e.preventDefault(); openThread(t.leadId) }}
+                className={`block w-full text-left px-4 py-3 border-b border-[#e9ebed] transition-colors outline-none focus-visible:shadow-[inset_0_0_0_2px_#1f73b7] ${isOpen ? 'bg-[#edf7ff]' : unread ? 'bg-white hover:bg-[#f3f9ff]' : 'hover:bg-white'}`}>
                 <span className="flex items-baseline gap-2">
                   <span className={`w-2 h-2 rounded-full shrink-0 self-center ${unread ? 'bg-[#1f73b7]' : 'bg-transparent'}`} aria-hidden />
                   <span className={`truncate text-[13px] ${unread ? 'font-semibold text-[#2f3941]' : 'text-[#2f3941]'}`} title={who}>{who}</span>
@@ -421,7 +426,7 @@ function MailInbox({ me, openLead, channelSwitch, startWith }: {
                     {t.files.length > 2 && <span className="text-[11px] text-[#68737d]">+{t.files.length - 2} more</span>}
                   </span>
                 )}
-              </button>
+              </a>
             )
           })}
         </div>
@@ -1167,7 +1172,15 @@ function Composer({ record, replyTo, gmail, gmailFailed, ensureGmail, reloadGmai
         <button type="button" onClick={() => fileInput.current?.click()} disabled={sending}
           title={`Attach a file, up to ${humanSize(MAX_EMAIL_ATTACHMENT_BYTES)} each, or drop one on the message`} className={BTN_PLAIN}><Paperclip size={14} aria-hidden />Attach</button>
         {missing.length > 0 && !sending && <span className="text-[12px] text-[#ad5918]">Needs {missing.join(', ')}</span>}
-        <span className="ml-auto text-[11px] text-[#87929d]">{!sigHtml && !sigWho ? 'No signature set up yet · ' : ''}Ctrl or Cmd + Enter sends · Draft saved</span>
+        <span className="ml-auto flex items-center gap-1.5 text-[11px] text-[#87929d]">
+          {/* Opens in a new tab so the email being written stays where it is. */}
+          <a href="#team" target="_blank" rel="noopener noreferrer" title="Your signature is added when this is sent. Change it on your profile."
+            className="text-[#1f73b7] hover:text-[#144a75] hover:underline outline-none focus-visible:underline">
+            {sigWho ? `Signed ${sigWho}` : sigHtml ? 'Edit your signature' : 'Add your signature'}
+          </a>
+          <span aria-hidden>·</span>
+          <span>Ctrl or Cmd + Enter sends · Draft saved</span>
+        </span>
       </div>
     </section>
   )
@@ -1283,6 +1296,26 @@ const DAY_MS = 24 * 60 * 60 * 1000
 const soundOn = () => { try { return localStorage.getItem('zd-sound') !== 'off' } catch { return true } }
 const waName = (t: WaThread) => t.name || t.phone || 'No name'
 
+// The inbox can be opened straight on WhatsApp, which is how the team keeps
+// WhatsApp in a window of its own: /?channel=whatsapp#inbox.
+const CHANNEL_PARAM = 'channel'
+const WA_WINDOW = 'zd-whatsapp'
+function channelFromAddress(): Channel | null {
+  if (typeof window === 'undefined') return null
+  const v = new URLSearchParams(window.location.search).get(CHANNEL_PARAM)
+  return v === 'whatsapp' || v === 'email' ? v : null
+}
+function waWindowAddress(): string {
+  if (typeof window === 'undefined') return `/?${CHANNEL_PARAM}=whatsapp#inbox`
+  return `${window.location.pathname}?${CHANNEL_PARAM}=whatsapp#inbox`
+}
+/** WhatsApp on its own, in a separate window the size of a chat app. Falls back to a new tab when pop-ups are blocked. */
+function openWaWindow() {
+  const w = window.open(waWindowAddress(), WA_WINDOW, 'popup=yes,width=1180,height=820')
+  if (!w) window.open(waWindowAddress(), '_blank', 'noopener')
+  else w.focus()
+}
+
 /** Why WhatsApp did not deliver one of our messages, in words for a team that has no templates. */
 function waFailureHint(code: number | undefined): string {
   if (code === 63016 || code === 63024 || code === 131047) {
@@ -1297,7 +1330,22 @@ export default function InboxScreen({ me, openLead }: ZdScreenProps) {
   const emailOn = hasFeature(ws, 'email')
   const waOn = hasFeature(ws, 'whatsapp')
 
-  const [channel, setChannel] = useState<Channel>(emailOn || !waOn ? 'email' : 'whatsapp')
+  const [channel, setChannelState] = useState<Channel>(() => {
+    const asked = channelFromAddress()
+    if (asked === 'whatsapp' && waOn) return 'whatsapp'
+    if (asked === 'email' && emailOn) return 'email'
+    return emailOn || !waOn ? 'email' : 'whatsapp'
+  })
+  // The address keeps the channel, so a reload of the WhatsApp window stays on WhatsApp.
+  const setChannel = useCallback((next: Channel) => {
+    setChannelState(next)
+    try {
+      const url = new URL(window.location.href)
+      if (next === 'whatsapp') url.searchParams.set(CHANNEL_PARAM, 'whatsapp')
+      else url.searchParams.delete(CHANNEL_PARAM)
+      window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`)
+    } catch { /* the address is a convenience; the channel has already changed */ }
+  }, [])
   /** A lead to open in the mail view with a new email started: "Email instead" from a WhatsApp conversation. */
   const [mailStart, setMailStart] = useState<string | null>(null)
   const [waThreads, setWaThreads] = useState<WaThread[] | null>(null)
@@ -1384,6 +1432,7 @@ function WhatsAppInbox({ me, openLead, channelSwitch, threads, status, stale, re
   const [query, setQuery] = useState('')
   const [openId, setOpenId] = useState<string | null>(null)
   const [showInfo, setShowInfo] = useState(true)
+  const [waHref] = useState(waWindowAddress)
 
   const waiting = threads.filter((t) => t.unanswered > 0)
   const term = query.trim().toLowerCase()
@@ -1396,8 +1445,17 @@ function WhatsAppInbox({ me, openLead, channelSwitch, threads, status, stale, re
       <aside className="w-[340px] shrink-0 border-r border-[#d8dcde] flex flex-col bg-[#f8f9f9]" aria-label="WhatsApp conversations">
         <div className="px-4 pt-4 pb-2">
           {channelSwitch}
-          <h1 className="text-[18px] font-semibold text-[#2f3941]">WhatsApp</h1>
-          <p className="text-[12px] text-[#68737d]">{status === 'ok' ? (waiting.length > 0 ? `${waiting.length} waiting on a reply` : 'Nobody is waiting') : status === 'loading' ? 'Loading…' : ' '}</p>
+          <div className="flex items-center gap-2">
+            <div className="min-w-0">
+            <h1 className="text-[18px] font-semibold text-[#2f3941]">WhatsApp</h1>
+            <p className="text-[12px] text-[#68737d]">{status === 'ok' ? (waiting.length > 0 ? `${waiting.length} waiting on a reply` : 'Nobody is waiting') : status === 'loading' ? 'Loading…' : ' '}</p>
+            </div>
+            {/* A real link, so it can also be opened in a tab or bookmarked. */}
+            <a href={waHref} target={WA_WINDOW} rel="noopener"
+              onClick={(e) => { if (isModifiedClick(e)) return; e.preventDefault(); openWaWindow() }}
+              title="Open WhatsApp in a window of its own, to keep beside your other work"
+              className={`${BTN_PLAIN} ml-auto shrink-0`}><ExternalLink size={14} aria-hidden />Own window</a>
+          </div>
           <div className="mt-3 flex gap-1" role="tablist" aria-label="WhatsApp views">
             {([['all', 'All', threads.length], ['waiting', 'Waiting on us', waiting.length]] as const).map(([key, label, count]) => (
               <button key={key} type="button" role="tab" aria-selected={view === key} onClick={() => setView(key)}
@@ -1447,12 +1505,14 @@ function WhatsAppInbox({ me, openLead, channelSwitch, threads, status, stale, re
             const needs = t.unanswered > 0
             const isOpen = t.leadId === openId
             return (
-              <button key={t.leadId} type="button" onClick={() => setOpenId(t.leadId)} aria-current={isOpen ? 'true' : undefined}
-                className={`w-full text-left px-4 py-3 flex gap-3 border-b border-[#e9ebed] transition-colors ${isOpen ? 'bg-[#edf7ff]' : needs ? 'bg-white hover:bg-[#f3f9ff]' : 'hover:bg-white'}`}>
+              <a key={t.leadId} href={leadHref(t.leadId)} aria-current={isOpen ? 'true' : undefined}
+                onClick={(e) => { if (isModifiedClick(e)) return; e.preventDefault(); setOpenId(t.leadId) }}
+                className={`w-full text-left px-4 py-3 flex gap-3 border-b border-[#e9ebed] transition-colors outline-none focus-visible:shadow-[inset_0_0_0_2px_#1f73b7] ${isOpen ? 'bg-[#edf7ff]' : needs ? 'bg-white hover:bg-[#f3f9ff]' : 'hover:bg-white'}`}>
                 <Avatar label={t.name || 'Customer'} />
                 <span className="min-w-0 flex-1">
                   <span className="flex items-baseline gap-2">
-                    <span className={`truncate text-[13px] ${needs ? 'font-semibold' : ''} text-[#2f3941]`}>{waName(t)}</span>
+                    <span className={`truncate text-[13px] ${needs ? 'font-semibold' : ''} text-[#2f3941]`}
+                      title={`${waName(t)}${t.agents.length ? ` · answered by ${t.agents.join(', ')}` : ''}`}>{waName(t)}</span>
                     {t.messages > 1 && <span className="shrink-0 text-[11px] text-[#87929d] tabular-nums" aria-label={`${t.messages} messages`}>{t.messages}</span>}
                     <span className={`ml-auto shrink-0 text-[11px] tabular-nums ${needs ? 'font-semibold text-[#2f3941]' : 'text-[#87929d]'}`} title={t.at ? formatDateTime(t.at) : undefined}>{listDate(t.at)}</span>
                   </span>
@@ -1466,7 +1526,7 @@ function WhatsAppInbox({ me, openLead, channelSwitch, threads, status, stale, re
                     {t.owner && <span className="shrink-0 px-1.5 rounded bg-[#e9ebed] text-[#49545c]">{t.owner.toLowerCase() === me.email.toLowerCase() ? 'You' : short(t.owner)}</span>}
                   </span>
                 </span>
-              </button>
+              </a>
             )
           })}
         </div>
@@ -1729,8 +1789,9 @@ function WaThreadPane({ leadId, thread, openLead, onChanged, onEmail, showInfo, 
                 {voice.recording && <div className="mb-2"><VoiceBar voice={voice} /></div>}
                 <div className="flex items-end gap-2 rounded-lg border border-[#d8dcde] bg-white px-2 py-2 focus-within:border-[#1f73b7]">
                   <input ref={fileInput} type="file" className="hidden" aria-hidden tabIndex={-1}
+                    accept="image/jpeg,image/png,image/webp,application/pdf,audio/*,video/mp4,video/3gpp"
                     onChange={(e) => { const f = e.target.files?.[0]; if (f) { setFile(f); setFlash(null) } e.target.value = '' }} />
-                  <button type="button" onClick={() => fileInput.current?.click()} disabled={busy} title="Attach a photo, PDF, audio or video file" aria-label="Attach a file"
+                  <button type="button" onClick={() => fileInput.current?.click()} disabled={busy} title="Attach a photo, PDF, voice note or video, up to 16 MB" aria-label="Attach a file"
                     className="w-9 h-9 rounded-md flex items-center justify-center text-[#68737d] hover:bg-[#f8f9f9] disabled:opacity-40"><Paperclip size={17} aria-hidden /></button>
                   <VoiceButton voice={voice} disabled={busy} compact />
                   <textarea value={text} onChange={(e) => setText(e.target.value)} rows={2} maxLength={4000} aria-label="WhatsApp reply"
