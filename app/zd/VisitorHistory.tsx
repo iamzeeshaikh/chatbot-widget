@@ -1,0 +1,253 @@
+'use client'
+
+// The Visitors screen. "On your sites now" is the live list the shell already
+// polls; "Last 7 days" is the history: everyone who came, what they looked at,
+// whether they chatted and whether anybody answered. The history endpoint
+// (/api/admin/visitors-history) scopes itself to the member's sites and
+// returns this desk's own blocked addresses only.
+
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
+import { ChevronDown, ChevronUp, X } from 'lucide-react'
+import { formatDateTime, formatTime, timeAgo } from '@/lib/datetime'
+import { BlockVisitor } from './ChatTools'
+import { BTN_PLAIN, Chip, Empty, INPUT, Notice, PageHead, Pager, SELECT, Table, Td, type Me } from './ui'
+
+export interface LiveRow { session_id: string; site_id: string; site_name: string; page_url: string | null; page_title: string | null; visits: number; last_seen: string; browser: string | null; os: string | null; country: string | null; city: string | null }
+interface HistRow {
+  session_id: string; site_id: string; site_name: string; page_url: string | null; page_title: string | null; referrer: string | null
+  visits: number; pages: number; history: { u?: string | null; t?: string | null; ts?: string | null }[]
+  ip: string | null; status: string; created_at: string; last_seen: string
+  country: string | null; city: string | null; device_type: string | null; browser: string | null; os: string | null
+  has_chat: boolean; awaiting_reply: boolean
+  /** Still on the site when this list was fetched. Worked out once per fetch, not per render. */
+  live: boolean
+}
+export interface ChatHint { site_id: string; site_name: string; last_at: string }
+
+const PER_PAGE = 50
+const pathOf = (url: string | null | undefined) => (url ?? '').replace(/^https?:\/\/[^/]+/, '') || '/'
+
+export default function VisitorsScreen({ me, live, blockedIps, onBlockedIps, setIpBlock, openChat }: {
+  me: Me
+  live: LiveRow[]
+  blockedIps: string[]
+  /** The history response carries the current blocklist; hand it to the shell. */
+  onBlockedIps: (ips: string[]) => void
+  setIpBlock: (ip: string, block: boolean) => Promise<string>
+  openChat: (sessionId: string, hint?: ChatHint) => void
+}) {
+  const [tab, setTab] = useState<'live' | 'history'>('live')
+  const [rows, setRows] = useState<HistRow[] | null>(null)
+  const [state, setState] = useState<'loading' | 'ok' | 'failed' | 'refused'>('loading')
+  const [q, setQ] = useState('')
+  const [site, setSite] = useState('')
+  const [status, setStatus] = useState<'all' | 'live' | 'left'>('all')
+  const [country, setCountry] = useState('')
+  const [device, setDevice] = useState('')
+  const [chatOnly, setChatOnly] = useState(false)
+  const [page, setPage] = useState(0)
+  const [expanded, setExpanded] = useState<string | null>(null)
+
+  const load = useCallback(async () => {
+    const res = await fetch('/api/admin/visitors-history').catch(() => null)
+    if (res && res.status === 403) { setState('refused'); return }
+    const data = res && res.ok ? await res.json().catch(() => null) : null
+    if (!data) { setState((s) => (s === 'ok' ? 'ok' : 'failed')); return }
+    const now = Date.now()
+    const list = ((data.visitors ?? []) as Omit<HistRow, 'live'>[]).map((v) => ({ ...v, live: v.status === 'active' && now - new Date(v.last_seen).getTime() < 90000 }))
+    setRows(list)
+    if (Array.isArray(data.blockedIps)) onBlockedIps(data.blockedIps)
+    setState('ok')
+  }, [onBlockedIps])
+
+  // Fetched when the history is opened and every 30 s while it stays open:
+  // the same beat the other desk's history uses. It is not latency-critical.
+  useEffect(() => {
+    if (tab !== 'history' || me.ownLeadsOnly) return
+    const first = setTimeout(load, 0)
+    const t = setInterval(() => { if (!document.hidden) void load() }, 30000)
+    return () => { clearTimeout(first); clearInterval(t) }
+  }, [tab, me.ownLeadsOnly, load])
+
+  const pick = <T,>(set: (v: T) => void) => (v: T) => { set(v); setPage(0) }
+  const all = useMemo(() => rows ?? [], [rows])
+  const blocked = useMemo(() => new Set(blockedIps), [blockedIps])
+  const sites = useMemo(() => [...new Map(all.map((v) => [v.site_id, v.site_name])).entries()].sort((a, b) => a[1].localeCompare(b[1])), [all])
+  const countries = useMemo(() => [...new Set(all.map((v) => v.country).filter((c): c is string => !!c))].sort(), [all])
+  const devices = useMemo(() => [...new Set(all.map((v) => v.device_type).filter((d): d is string => !!d))].sort(), [all])
+  const shown = useMemo(() => {
+    const term = q.trim().toLowerCase()
+    return all.filter((v) => {
+      if (site && v.site_id !== site) return false
+      if (status === 'live' ? !v.live : status === 'left' && v.live) return false
+      if (country && v.country !== country) return false
+      if (device && v.device_type !== device) return false
+      if (chatOnly && !v.has_chat) return false
+      if (term && !`${v.site_name} ${v.page_title ?? ''} ${v.page_url ?? ''} ${v.city ?? ''} ${v.country ?? ''} ${v.ip ?? ''} ${v.referrer ?? ''}`.toLowerCase().includes(term)) return false
+      return true
+    })
+  }, [all, q, site, status, country, device, chatOnly])
+  const pages = Math.max(1, Math.ceil(shown.length / PER_PAGE))
+  const at = Math.min(page, pages - 1)
+  const pageRows = shown.slice(at * PER_PAGE, (at + 1) * PER_PAGE)
+  const filtered = !!q.trim() || !!site || status !== 'all' || !!country || !!device || chatOnly
+  const clear = () => { setQ(''); setSite(''); setStatus('all'); setCountry(''); setDevice(''); setChatOnly(false); setPage(0) }
+
+  const tabButton = (key: 'live' | 'history', label: string) => (
+    <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => setTab(key)}
+      className={`h-8 px-3 rounded-md text-[13px] font-medium transition-colors ${tab === key ? 'bg-white text-[#1f73b7] shadow-[0_0_0_1px_#d8dcde]' : 'text-[#68737d] hover:bg-[#e9ebed]'}`}>{label}</button>
+  )
+
+  return (
+    <main className="flex-1 min-w-0 overflow-y-auto">
+      <PageHead title="Visitors"
+        sub={tab === 'live' ? `${live.length} on your sites right now` : state === 'ok' ? `${shown.length}${filtered ? ` of ${all.length}` : ''} in the last 7 days` : 'Last 7 days'}
+        actions={<div className="flex gap-1 p-0.5 rounded-lg bg-[#f8f9f9]" role="tablist" aria-label="Visitor views">{tabButton('live', 'On your sites now')}{tabButton('history', 'Last 7 days')}</div>} />
+      <div className="px-6 pb-8">
+        {tab === 'live' && (
+          live.length === 0 ? <Empty text="Nobody is on your sites at the moment. This list refreshes on its own." /> : (
+            <Table head={['Visitor', 'Site', 'Page', 'Location', 'Device', 'Last seen']}>
+              {live.map((v) => (
+                <tr key={v.session_id} className="border-t border-[#e9ebed] hover:bg-[#f8f9f9] cursor-pointer" onClick={() => openChat(v.session_id)}>
+                  <Td strong>Visitor {v.session_id.slice(-4).toUpperCase()}{v.visits > 1 ? ` · visit ${v.visits}` : ''}</Td>
+                  <Td>{v.site_name}</Td>
+                  <Td>{v.page_title || (v.page_url ?? '').replace(/^https?:\/\/[^/]+/, '') || 'Home'}</Td>
+                  <Td>{[v.city, v.country].filter(Boolean).join(', ') || 'Unknown'}</Td>
+                  <Td>{[v.browser, v.os].filter(Boolean).join(' · ') || 'Unknown'}</Td>
+                  <Td>{timeAgo(v.last_seen)}</Td>
+                </tr>
+              ))}
+            </Table>
+          )
+        )}
+
+        {tab === 'history' && (me.ownLeadsOnly || state === 'refused' ? (
+          <Empty text="The visitor history is not available on your account. Ask an admin if you need it." />
+        ) : (
+          <>
+            <div className="mb-3 flex flex-wrap items-center gap-2">
+              <input value={q} onChange={(e) => pick(setQ)(e.target.value)} placeholder="Search site, page, place or address" aria-label="Search the visitor history" className={`${INPUT} !w-[260px]`} />
+              <select value={site} onChange={(e) => pick(setSite)(e.target.value)} aria-label="Site" className={`${SELECT} max-w-[200px]`}>
+                <option value="">All sites</option>
+                {sites.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+              </select>
+              <select value={status} onChange={(e) => pick(setStatus)(e.target.value as 'all' | 'live' | 'left')} aria-label="Still on the site or left" className={SELECT}>
+                <option value="all">Here or left</option>
+                <option value="live">On the site now</option>
+                <option value="left">Left</option>
+              </select>
+              <select value={country} onChange={(e) => pick(setCountry)(e.target.value)} aria-label="Country" className={SELECT}>
+                <option value="">All countries</option>
+                {countries.map((c) => <option key={c} value={c}>{c}</option>)}
+              </select>
+              <select value={device} onChange={(e) => pick(setDevice)(e.target.value)} aria-label="Device" className={SELECT}>
+                <option value="">All devices</option>
+                {devices.map((d) => <option key={d} value={d}>{d}</option>)}
+              </select>
+              <label className="inline-flex items-center gap-1.5 text-[13px] text-[#2f3941] cursor-pointer select-none">
+                <input type="checkbox" checked={chatOnly} onChange={(e) => pick(setChatOnly)(e.target.checked)} className="accent-[#1f73b7]" />Chatted only
+              </label>
+              {filtered && <button type="button" onClick={clear} className="text-[13px] font-medium text-[#1f73b7] hover:text-[#144a75]">Clear filters</button>}
+            </div>
+
+            {blockedIps.length > 0 && (
+              <div className="mb-3 flex flex-wrap items-center gap-1.5">
+                <span className="text-[12px] font-medium text-[#68737d]">Blocked addresses:</span>
+                {blockedIps.map((ip) => <BlockedChip key={ip} ip={ip} setIpBlock={setIpBlock} />)}
+              </div>
+            )}
+
+            {state === 'loading' ? (
+              <p className="py-8 text-center text-[13px] text-[#68737d]">Loading visitors…</p>
+            ) : state === 'failed' ? (
+              <div className="flex items-center gap-3"><Notice text="The visitor history did not load." bad /><button type="button" className={BTN_PLAIN} onClick={() => { setState('loading'); void load() }}>Try again</button></div>
+            ) : shown.length === 0 ? (
+              <Empty text={filtered ? 'No visitor matches those filters.' : 'No visitors in the last 7 days.'} />
+            ) : (
+              <>
+                <Table head={['Arrived', 'Site', 'Last page', 'Location', 'Device', 'Status', 'Chat', 'Details']}>
+                  {pageRows.map((v) => {
+                    const canOpen = v.has_chat || v.live
+                    const openIt = () => { if (canOpen) openChat(v.session_id, { site_id: v.site_id, site_name: v.site_name, last_at: v.last_seen }) }
+                    const isOpen = expanded === v.session_id
+                    const isBlocked = !!v.ip && blocked.has(v.ip)
+                    return (
+                      <Fragment key={v.session_id}>
+                        <tr tabIndex={canOpen ? 0 : undefined} onClick={openIt} onKeyDown={(e) => { if (e.key === 'Enter') openIt() }}
+                          title={canOpen ? (v.has_chat ? 'Open the conversation' : 'Open a chat with this visitor') : undefined}
+                          className={`border-t border-[#e9ebed] outline-none ${canOpen ? 'cursor-pointer hover:bg-[#f8f9f9] focus-visible:bg-[#edf7ff]' : ''}`}>
+                          <Td strong>{formatDateTime(v.created_at)}{v.visits > 1 ? ` · visit ${v.visits}` : ''}</Td>
+                          <Td>{v.site_name}</Td>
+                          <Td><span title={v.page_url ?? ''}>{v.page_title || pathOf(v.page_url)}</span></Td>
+                          <Td>{[v.city, v.country].filter(Boolean).join(', ') || 'Unknown'}</Td>
+                          <Td>{[v.device_type, v.browser, v.os].filter(Boolean).join(' · ') || 'Unknown'}</Td>
+                          <Td>{isBlocked ? <Chip tone="red">Blocked</Chip> : v.live ? <Chip tone="green">On the site</Chip> : `Left ${timeAgo(v.last_seen)}`}</Td>
+                          <Td>{!v.has_chat ? 'No chat' : v.awaiting_reply ? <Chip tone="red">No reply yet</Chip> : <Chip tone="blue">Chatted</Chip>}</Td>
+                          <td className="px-4 py-2">
+                            <button type="button" aria-expanded={isOpen} onClick={(e) => { e.stopPropagation(); setExpanded(isOpen ? null : v.session_id) }}
+                              className="inline-flex items-center gap-1 text-[12px] font-medium text-[#1f73b7] hover:text-[#144a75] whitespace-nowrap">
+                              {v.pages} page{v.pages === 1 ? '' : 's'}{isOpen ? <ChevronUp size={13} aria-hidden /> : <ChevronDown size={13} aria-hidden />}
+                            </button>
+                          </td>
+                        </tr>
+                        {isOpen && (
+                          <tr className="border-t border-[#e9ebed] bg-[#f8f9f9]">
+                            <td colSpan={8} className="px-4 py-3">
+                              <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_260px]">
+                                <div className="min-w-0">
+                                  <p className="text-[11px] font-semibold uppercase tracking-wide text-[#68737d]">Pages viewed, in order</p>
+                                  {v.history.length === 0 ? (
+                                    <p className="mt-1.5 text-[13px] text-[#49545c] break-words">{v.page_title || pathOf(v.page_url)}</p>
+                                  ) : (
+                                    <ol className="mt-1.5 space-y-1 text-[13px]">
+                                      {v.history.map((h, i) => (
+                                        <li key={i} className="flex gap-3">
+                                          <span className="w-[70px] shrink-0 tabular-nums text-[#87929d]">{h.ts ? formatTime(h.ts) : ''}</span>
+                                          <span className="min-w-0 break-words text-[#2f3941]">{h.t || pathOf(h.u)}<span className="ml-2 text-[#87929d]">{h.t ? pathOf(h.u) : ''}</span></span>
+                                        </li>
+                                      ))}
+                                    </ol>
+                                  )}
+                                  {v.referrer && <p className="mt-2 text-[12px] text-[#68737d] break-words">Came from {v.referrer.replace(/^https?:\/\//, '').slice(0, 80)}</p>}
+                                </div>
+                                <div>
+                                  <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-[#68737d]">Block</p>
+                                  <BlockVisitor ip={v.ip} blocked={isBlocked} onSet={setIpBlock} />
+                                </div>
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
+                    )
+                  })}
+                </Table>
+                <Pager page={at} pages={pages} total={shown.length} per={PER_PAGE} onPage={setPage} noun="visitors" />
+              </>
+            )}
+          </>
+        ))}
+      </div>
+    </main>
+  )
+}
+
+/** One blocked address in the list above the history, with its own unblock. */
+function BlockedChip({ ip, setIpBlock }: { ip: string; setIpBlock: (ip: string, block: boolean) => Promise<string> }) {
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  async function unblock() {
+    if (busy) return
+    setBusy(true); setErr('')
+    setErr(await setIpBlock(ip, false))
+    setBusy(false)
+  }
+  return (
+    <span className="inline-flex items-center gap-1 pl-2 pr-1 py-0.5 rounded bg-[#fff0f1] text-[12px] text-[#cc3340] tabular-nums" title={err || undefined}>
+      {ip}
+      <button type="button" disabled={busy} onClick={() => void unblock()} aria-label={`Unblock ${ip}`} title={`Unblock ${ip}`}
+        className="w-4 h-4 rounded flex items-center justify-center hover:bg-[#f5d5d8] disabled:opacity-40"><X size={11} /></button>
+      {err && <span role="alert" className="ml-1">{err}</span>}
+    </span>
+  )
+}

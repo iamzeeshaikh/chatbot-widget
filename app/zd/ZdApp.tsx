@@ -20,7 +20,11 @@ import { hasFeature } from '@/lib/workspaces'
 import { formatDateTime, timeAgo } from '@/lib/datetime'
 import { chatDing, replyDing, visitorDing, unlockSound } from './sound'
 import { readPushState, enablePush, disablePush, mirrorSoundToWorker, type PushState } from './push'
-import { Avatar, Empty, PageHead, Table, Td, INPUT, KALE, short, postJson as json, type Me } from './ui'
+import { Avatar, KALE, short, postJson as json, type Me } from './ui'
+import { BlockVisitor, ChatTags, ContactCard, MarkLead, MessageTranslation, QuickReplies, TranscriptButton, translateReply, useChatTranslation } from './ChatTools'
+import LeadsList from './LeadsList'
+import VisitorsScreen, { type ChatHint } from './VisitorHistory'
+import SearchPalette from './Search'
 import LeadRecord from './screens/LeadRecord'
 import Pipeline from './screens/Pipeline'
 import Tasks from './screens/Tasks'
@@ -42,7 +46,6 @@ interface VisitorDetail {
   path: { url: string | null; title: string | null; at: string | null }[]
   technical: { country: string | null; city: string | null; browser: string | null; os: string | null; device_type: string | null; ip: string | null; referrer: string | null }
 }
-interface LeadRow { id: string; site_id: string; name: string | null; email: string | null; phone: string | null; message: string | null; created_at: string; product?: string | null; quantity?: string | null; session_id?: string | null; owner?: string | null; stage?: string; notALead?: boolean }
 
 type Section = 'home' | 'chats' | 'visitors' | 'leads' | 'inbox' | 'pipeline' | 'tasks' | 'reports' | 'sales' | 'team' | 'lead'
 type View = 'unassigned' | 'mine' | 'all'
@@ -90,13 +93,16 @@ function readHash(): { section: Section; leadId: string } {
   return { section: (SECTIONS as readonly string[]).includes(h) ? (h as Section) : 'home', leadId: '' }
 }
 
-function RailButton({ icon, label, text, active, badge, onClick }: { icon: React.ReactNode; label: string; text: string; active?: boolean; badge?: number; onClick?: () => void }) {
+// `badge` is the count at the top right (orange; amber for 'warn'); `badge2` is
+// a second count at the top left, in green, for a different kind of waiting.
+function RailButton({ icon, label, text, active, badge, badgeTone, badge2, onClick }: { icon: React.ReactNode; label: string; text: string; active?: boolean; badge?: number; badgeTone?: 'alert' | 'warn'; badge2?: number; onClick?: () => void }) {
   return (
     <button type="button" onClick={onClick} title={label} aria-label={label} aria-current={active ? 'page' : undefined}
       className={`relative w-[72px] py-2 flex flex-col items-center gap-1 rounded-md transition-colors outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${active ? 'bg-[#17494d] text-white' : 'text-[#c3d6d7] hover:bg-[#17494d] hover:text-white'}`}>
       {icon}
       <span className="text-[11px] leading-none font-medium">{text}</span>
-      {!!badge && <span className="absolute top-1 right-3 min-w-[16px] h-4 px-1 rounded-full bg-[#e34f32] text-white text-[10px] font-bold leading-4 text-center tabular-nums">{badge > 99 ? '99+' : badge}</span>}
+      {!!badge && <span className={`absolute top-1 right-3 min-w-[16px] h-4 px-1 rounded-full text-white text-[10px] font-bold leading-4 text-center tabular-nums ${badgeTone === 'warn' ? 'bg-[#ad5918]' : 'bg-[#e34f32]'}`}>{badge > 99 ? '99+' : badge}</span>}
+      {!!badge2 && <span className="absolute top-1 left-3 min-w-[16px] h-4 px-1 rounded-full bg-[#038153] text-white text-[10px] font-bold leading-4 text-center tabular-nums">{badge2 > 99 ? '99+' : badge2}</span>}
     </button>
   )
 }
@@ -105,7 +111,6 @@ export default function ZdApp() {
   const [me, setMe] = useState<Me | null>(null)
   const [section, setSectionState] = useState<Section>('home')
   const [leadId, setLeadId] = useState('')
-  const [leadQuery, setLeadQuery] = useState('')
   const backTo = useRef<Section>('leads')
   const [sessions, setSessions] = useState<Session[]>([])
   const [loaded, setLoaded] = useState(false)
@@ -119,7 +124,15 @@ export default function ZdApp() {
   const [notice, setNotice] = useState('')
   const [visitors, setVisitors] = useState<LiveVisitor[]>([])
   const [liveChatCount, setLiveChatCount] = useState(0)
-  const [leads, setLeads] = useState<LeadRow[] | null>(null)
+  // A chat opened from the visitor history or from search may be in neither
+  // the conversation list nor the live visitors; this is what it is drawn from.
+  const [stub, setStub] = useState<Session | null>(null)
+  // Send the reply in the visitor's language (only offered when they wrote in one).
+  const [translateOut, setTranslateOut] = useState(false)
+  const [blockedIps, setBlockedIps] = useState<string[]>([])
+  // Rail counts from the one 60 s poll: tasks due, unread customer emails, WhatsApp waiting.
+  const [counts, setCounts] = useState({ tasks: 0, overdue: 0, unread: 0, wa: 0 })
+  const [searching, setSearching] = useState(false)
   const [sound, setSound] = useState(() => { try { return typeof localStorage === 'undefined' || localStorage.getItem('zd-sound') !== 'off' } catch { return true } })
   const [showInfo, setShowInfo] = useState(true)
   // Notifications on THIS device (app/zd/push.ts). 'unsupported' until read.
@@ -211,9 +224,11 @@ export default function ZdApp() {
     const known = sessions.find((s) => s.session_id === openId)
     if (known) return known
     const v = visitors.find((x) => x.session_id === openId)
-    if (!v) return null
+    if (!v) return stub && stub.session_id === openId ? stub : null
     return { session_id: v.session_id, site_id: v.site_id, site_name: v.site_name, preview: '', last_at: v.last_seen, message_count: 0, mode: 'bot', lead: null, assignedTo: null }
-  }, [sessions, visitors, openId])
+  }, [sessions, visitors, openId, stub])
+
+  const { analysis, visitorLang } = useChatTranslation(openId, messages)
 
   const loadMessages = useCallback(async (id: string) => {
     const data = await fetch(`/api/admin/messages?sessionId=${encodeURIComponent(id)}`).then((r) => (r.ok ? r.json() : null)).catch(() => null)
@@ -266,20 +281,63 @@ export default function ZdApp() {
     return () => { clearTimeout(first); clearInterval(t) }
   }, [me, loadVisitors])
 
+  // ── Rail counts ──
+  // One request a minute, the same endpoint and beat the other desk's
+  // dashboard uses: this member's tasks that are overdue or due today, unread
+  // customer emails and WhatsApp conversations waiting on a reply. The query
+  // behind it is not cheap, so it must not be polled faster (CLAUDE.md §6).
+  const hasTasks = !!me && hasFeature(me.workspace as Parameters<typeof hasFeature>[0], 'tasks')
   useEffect(() => {
-    if (!me || section !== 'leads') return
-    fetch('/api/admin/leads-list').then((r) => (r.ok ? r.json() : null)).then((d) => setLeads(d?.leads ?? [])).catch(() => setLeads([]))
-  }, [me, section])
+    if (!hasTasks) return
+    const pull = () => fetch('/api/tasks/count').then((r) => (r.ok ? r.json() : null)).then((d) => {
+      if (!d) return
+      const n = (v: unknown) => (typeof v === 'number' ? v : 0)
+      setCounts({ tasks: n(d.count), overdue: n(d.overdue), unread: n(d.unreadReplies), wa: n(d.waWaiting) })
+    }).catch(() => {})
+    const first = setTimeout(pull, 0)
+    const t = setInterval(() => { if (!document.hidden) pull() }, 60000)
+    return () => { clearTimeout(first); clearInterval(t) }
+  }, [hasTasks])
+
+  // ── Blocked visitors ──
+  // This desk's own blocked addresses (the server keeps one list per desk),
+  // read once so a chat's customer panel knows whether its visitor is blocked.
+  useEffect(() => {
+    if (!me) return
+    fetch('/api/admin/block').then((r) => (r.ok ? r.json() : null)).then((d) => { if (Array.isArray(d?.ips)) setBlockedIps(d.ips) }).catch(() => {})
+  }, [me])
+  const setIpBlock = useCallback(async (ip: string, block: boolean): Promise<string> => {
+    const res = await fetch('/api/admin/block', json({ ip, block })).catch(() => null)
+    if (!res || !res.ok) return block ? 'That address was not blocked. Try again.' : 'That address was not unblocked. Try again.'
+    setBlockedIps((prev) => (block ? Array.from(new Set([...prev, ip])).sort() : prev.filter((x) => x !== ip)))
+    return ''
+  }, [])
+
+  // ── Search: Cmd/Ctrl-K from anywhere ──
+  useEffect(() => {
+    if (!me) return
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') { e.preventDefault(); setSearching((v) => !v) }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [me])
 
   // ── Actions ──
   // Opening a chat clears the previous one's thread, draft and customer panel
   // here, in the handler, so the old conversation never shows under a new name.
   const openChat = useCallback((id: string) => {
-    if (openRef.current !== id) { setMessages([]); setDetail(null); setNotice(''); setText('') }
+    if (openRef.current !== id) { setMessages([]); setDetail(null); setNotice(''); setText(''); setTranslateOut(false) }
     openRef.current = id
     setOpenId(id)
   }, [])
   const openChatFromScreen = useCallback((id: string) => { setView('all'); openChat(id); setSection('chats') }, [openChat, setSection])
+  // The same, for a chat that may be older than the conversation list reaches:
+  // the caller says which site it is on, so there is a header to draw.
+  const openChatWithHint = useCallback((id: string, hint?: ChatHint) => {
+    if (hint) setStub({ session_id: id, site_id: hint.site_id, site_name: hint.site_name, preview: '', last_at: hint.last_at, message_count: 1, mode: 'bot', lead: null, assignedTo: null })
+    openChatFromScreen(id)
+  }, [openChatFromScreen])
 
   // ── Notifications ──
   // Where this device stands, and the sound switch told to the worker (on
@@ -323,9 +381,17 @@ export default function ZdApp() {
     const body = text.trim()
     if (!body) return
     setBusy(true); setNotice('')
+    // Asked to send it in the visitor's language: nothing goes out until the
+    // translation exists, so the agent never sends English believing it was translated.
+    let outgoing = body
+    if (translateOut && visitorLang) {
+      const translated = await translateReply(open.session_id, body, visitorLang)
+      if (!translated) { setNotice(`The reply could not be translated into ${visitorLang}. Try again, or untick the translation to send it as written.`); setBusy(false); return }
+      outgoing = translated
+    }
     // Replying means a person has joined: the assistant steps back first.
     if (open.mode === 'bot') await setMode('human')
-    const resp = await fetch('/api/admin/reply', json({ sessionId: open.session_id, siteId: open.site_id, message: body })).catch(() => null)
+    const resp = await fetch('/api/admin/reply', json({ sessionId: open.session_id, siteId: open.site_id, message: outgoing })).catch(() => null)
     const res = resp ? await resp.json().catch(() => null) : null
     if (!resp || !resp.ok) {
       setNotice(resp?.status === 409 ? `${short(res?.assignedTo) || 'Another agent'} is handling this chat. Take it over to reply.` : (res?.error || 'That did not send. Try again.'))
@@ -394,7 +460,7 @@ export default function ZdApp() {
   const queue = useMemo(() => {
     const base = view === 'unassigned' ? waiting : view === 'mine' ? mine : sessions
     const q = query.trim().toLowerCase()
-    const rows = q ? base.filter((s) => `${visitorName(s)} ${s.site_name} ${s.preview} ${s.lead?.email ?? ''}`.toLowerCase().includes(q)) : base
+    const rows = q ? base.filter((s) => `${visitorName(s)} ${s.site_name} ${s.preview} ${s.lead?.email ?? ''} ${(s.tags ?? []).join(' ')}`.toLowerCase().includes(q)) : base
     return [...rows].sort((a, b) => b.last_at.localeCompare(a.last_at))
   }, [view, waiting, mine, sessions, query])
 
@@ -402,9 +468,8 @@ export default function ZdApp() {
 
   const ws = me.workspace as Parameters<typeof hasFeature>[0]
   const screen = { me, openLead, openChat: openChatFromScreen }
-  const realLeads = (leads ?? []).filter((l) => !l.notALead)
-  const lq = leadQuery.trim().toLowerCase()
-  const shownLeads = lq ? realLeads.filter((l) => `${l.name ?? ''} ${l.email ?? ''} ${l.phone ?? ''} ${l.product ?? ''} ${l.message ?? ''} ${l.site_id}`.toLowerCase().includes(lq)) : realLeads
+  const openPage = open ? visitors.find((v) => v.session_id === open.session_id)?.page_title : null
+  const openIp = detail?.technical.ip ?? null
   const lockedByOther = !!open?.assignedTo && open.assignedTo !== me.email
   const VIEWS: { key: View; label: string; count: number }[] = [
     { key: 'unassigned', label: 'Waiting', count: waiting.length },
@@ -419,13 +484,18 @@ export default function ZdApp() {
         <div className="w-9 h-9 mb-3 rounded-lg bg-white/95 flex items-center justify-center" title="ZeeDesk">
           <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden><path d="M4 5h16L8 19h12" fill="none" stroke={KALE} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" /></svg>
         </div>
+        <RailButton icon={<Search size={20} />} label="Search leads (Ctrl or Cmd + K)" text="Search" active={searching} onClick={() => setSearching(true)} />
         <RailButton icon={<LayoutDashboard size={20} />} label="Dashboard" text="Home" active={section === 'home'} onClick={() => setSection('home')} />
         <RailButton icon={<MessageSquare size={20} />} label="Chats" text="Chats" active={section === 'chats'} badge={liveChatCount} onClick={() => setSection('chats')} />
         <RailButton icon={<Users size={20} />} label="Visitors on your sites" text="Visitors" active={section === 'visitors'} badge={visitors.length} onClick={() => setSection('visitors')} />
         <RailButton icon={<Contact size={20} />} label="Leads" text="Leads" active={section === 'leads' || section === 'lead'} onClick={() => setSection('leads')} />
-        {hasFeature(ws, 'email') && <RailButton icon={<Inbox size={20} />} label="Inbox" text="Inbox" active={section === 'inbox'} onClick={() => setSection('inbox')} />}
+        {hasFeature(ws, 'email') && <RailButton icon={<Inbox size={20} />} text="Inbox" active={section === 'inbox'} onClick={() => setSection('inbox')}
+          label={counts.unread || counts.wa ? `Inbox: ${counts.unread} unread customer email${counts.unread === 1 ? '' : 's'}, ${counts.wa} WhatsApp conversation${counts.wa === 1 ? '' : 's'} waiting on a reply` : 'Inbox'}
+          badge={counts.unread} badge2={hasFeature(ws, 'whatsapp') ? counts.wa : 0} />}
         {hasFeature(ws, 'pipeline') && <RailButton icon={<KanbanSquare size={20} />} label="Pipeline" text="Pipeline" active={section === 'pipeline'} onClick={() => setSection('pipeline')} />}
-        {hasFeature(ws, 'tasks') && <RailButton icon={<CheckSquare size={20} />} label="Tasks" text="Tasks" active={section === 'tasks'} onClick={() => setSection('tasks')} />}
+        {hasFeature(ws, 'tasks') && <RailButton icon={<CheckSquare size={20} />} text="Tasks" active={section === 'tasks'} onClick={() => setSection('tasks')}
+          label={counts.tasks ? `Tasks: ${counts.overdue} overdue, ${counts.tasks - counts.overdue} due today` : 'Tasks'}
+          badge={counts.tasks} badgeTone={counts.overdue > 0 ? 'alert' : 'warn'} />}
         {hasFeature(ws, 'reports') && <RailButton icon={<BarChart3 size={20} />} label="Reports" text="Reports" active={section === 'reports'} onClick={() => setSection('reports')} />}
         {me.role === 'admin' && <RailButton icon={<CircleDollarSign size={20} />} label="Sales" text="Sales" active={section === 'sales'} onClick={() => setSection('sales')} />}
         <div className="flex-1" />
@@ -490,6 +560,7 @@ export default function ZdApp() {
                         <span className="truncate">{s.site_name}</span>
                         {s.mode === 'bot' && <span className="shrink-0 px-1.5 rounded bg-[#e9ebed] text-[#68737d]">Assistant</span>}
                         {s.assignedTo && <span className="shrink-0 px-1.5 rounded bg-[#dceefb] text-[#144a75]">{s.assignedTo === me.email ? 'You' : short(s.assignedTo)}</span>}
+                        {(s.tags ?? []).slice(0, 2).map((t) => <span key={t} className="shrink-0 max-w-[80px] truncate px-1.5 rounded bg-[#e9ebed] text-[#49545c]">{t}</span>)}
                         {needs && <span className="ml-auto shrink-0 w-2 h-2 rounded-full bg-[#e34f32]" aria-label="Waiting for a reply" />}
                       </span>
                     </span>
@@ -522,6 +593,7 @@ export default function ZdApp() {
                     {open.assignedTo === me.email
                       ? <button onClick={() => assign('release')} className="h-8 px-3 rounded-md border border-[#d8dcde] text-[13px] hover:bg-[#f8f9f9]">Release</button>
                       : <button onClick={() => assign('claim')} className="h-8 px-3 rounded-md border border-[#1f73b7] text-[#1f73b7] text-[13px] font-medium hover:bg-[#edf7ff]">{open.assignedTo ? 'Take over' : 'Assign to me'}</button>}
+                    {me.role === 'admin' && open.message_count > 0 && <TranscriptButton key={open.session_id} sessionId={open.session_id} />}
                     <button onClick={() => setShowInfo((v) => !v)} aria-pressed={showInfo} title="Customer details" aria-label="Customer details"
                       className={`w-8 h-8 rounded-md flex items-center justify-center border border-[#d8dcde] ${showInfo ? 'bg-[#edf7ff] text-[#1f73b7]' : 'hover:bg-[#f8f9f9]'}`}><UserRound size={16} /></button>
                   </div>
@@ -553,6 +625,7 @@ export default function ZdApp() {
                                 : <a href={file.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 underline"><FileText size={16} aria-hidden />{file.name}</a>
                             ) : m.message}
                           </div>
+                          {visitor && !file && <MessageTranslation a={analysis[m.id]} />}
                         </div>
                       </div>
                     )
@@ -565,6 +638,13 @@ export default function ZdApp() {
                 <footer className="shrink-0 border-t border-[#d8dcde] px-5 py-3 bg-[#f8f9f9]">
                   {notice && <p role="alert" className="mb-2 text-[12px] text-[#cc3340]">{notice}</p>}
                   {lockedByOther && !notice && <p className="mb-2 text-[12px] text-[#68737d]">{short(open.assignedTo)} is handling this chat. Take it over to reply.</p>}
+                  {!lockedByOther && !text.trim() && <QuickReplies pageTitle={openPage} onPick={typing} />}
+                  {visitorLang && !lockedByOther && (
+                    <label className="mb-2 flex w-fit items-center gap-1.5 text-[12px] text-[#2f3941] cursor-pointer select-none">
+                      <input type="checkbox" checked={translateOut} onChange={(e) => setTranslateOut(e.target.checked)} className="accent-[#1f73b7]" />
+                      Send my reply in {visitorLang} (write it in English)
+                    </label>
+                  )}
                   <div className="flex items-end gap-2 rounded-lg border border-[#d8dcde] bg-white px-2 py-2 focus-within:border-[#1f73b7]">
                     <input ref={fileInput} type="file" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) upload(f); e.target.value = '' }} />
                     <button onClick={() => fileInput.current?.click()} disabled={busy || lockedByOther} title="Attach a file" aria-label="Attach a file"
@@ -590,18 +670,30 @@ export default function ZdApp() {
               </div>
               <div className="p-4 space-y-5">
                 <section>
-                  <p className="text-[15px] font-semibold">{detail?.contact?.name || visitorName(open)}</p>
-                  <dl className="mt-2 space-y-1.5 text-[13px]">
-                    <Row label="Email" value={detail?.contact?.email || open.lead?.email || 'Not given yet'} />
-                    <Row label="Phone" value={detail?.contact?.phone || 'Not given yet'} />
-                    <Row label="Site" value={open.site_name} />
-                  </dl>
-                  {(open.lead?.email || detail?.contact?.email) && (
+                  <ContactCard key={open.session_id} sessionId={open.session_id} title={visitorName(open)} contact={detail?.contact ?? null}
+                    fallbackEmail={open.lead?.email} site={open.site_name} readOnly={me.hideContacts === true}
+                    onSaved={(c) => setDetail((d) => (d ? { ...d, contact: c } : d))} />
+                  {(open.message_count > 0 || open.lead?.email || detail?.contact?.email) && (
                     <button type="button" onClick={() => openLead(open.session_id)} className="mt-3 inline-flex items-center gap-1 text-[13px] font-medium text-[#1f73b7] hover:text-[#144a75]">Open the full record <ChevronRight size={14} aria-hidden /></button>
+                  )}
+                  {me.role === 'admin' && open.message_count > 0 && (
+                    <div className="mt-3">
+                      <MarkLead key={open.session_id} sessionId={open.session_id} counted={!!open.lead}
+                        onMarked={() => {
+                          const withLead = (list: string[]) => (list.some((t) => t.toLowerCase() === 'lead') ? list : ['lead', ...list])
+                          patch(open.session_id, { lead: open.lead ?? { name: null, email: null }, tags: withLead(open.tags ?? []) })
+                          setDetail((d) => (d ? { ...d, tags: withLead(d.tags ?? []) } : d))
+                        }} />
+                    </div>
                   )}
                 </section>
                 {detail && (
                   <>
+                    <section>
+                      <h2 className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-[#68737d]">Tags</h2>
+                      <ChatTags key={open.session_id} sessionId={open.session_id} tags={detail.tags ?? []}
+                        onChange={(tags) => { setDetail((d) => (d ? { ...d, tags } : d)); patch(open.session_id, { tags }) }} />
+                    </section>
                     <section>
                       <h2 className="text-[11px] font-semibold uppercase tracking-wide text-[#68737d]">Visit</h2>
                       <ul className="mt-2 space-y-1.5 text-[13px]">
@@ -631,6 +723,10 @@ export default function ZdApp() {
                         </ul>
                       </section>
                     )}
+                    <section>
+                      <h2 className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-[#68737d]">Block</h2>
+                      <BlockVisitor key={open.session_id} ip={openIp} blocked={!!openIp && blockedIps.includes(openIp)} onSet={setIpBlock} />
+                    </section>
                   </>
                 )}
               </div>
@@ -639,56 +735,9 @@ export default function ZdApp() {
         </>
       )}
 
-      {section === 'visitors' && (
-        <main className="flex-1 min-w-0 overflow-y-auto">
-          <PageHead title="Visitors" sub={`${visitors.length} on your sites right now`} />
-          <div className="px-6 pb-8">
-            {visitors.length === 0 ? <Empty text="Nobody is on your sites at the moment. This list refreshes on its own." /> : (
-              <Table head={['Visitor', 'Site', 'Page', 'Location', 'Device', 'Last seen']}>
-                {visitors.map((v) => (
-                  <tr key={v.session_id} className="border-t border-[#e9ebed] hover:bg-[#f8f9f9] cursor-pointer" onClick={() => openChatFromScreen(v.session_id)}>
-                    <Td strong>Visitor {v.session_id.slice(-4).toUpperCase()}{v.visits > 1 ? ` · visit ${v.visits}` : ''}</Td>
-                    <Td>{v.site_name}</Td>
-                    <Td>{v.page_title || (v.page_url ?? '').replace(/^https?:\/\/[^/]+/, '') || 'Home'}</Td>
-                    <Td>{[v.city, v.country].filter(Boolean).join(', ') || 'Unknown'}</Td>
-                    <Td>{[v.browser, v.os].filter(Boolean).join(' · ') || 'Unknown'}</Td>
-                    <Td>{timeAgo(v.last_seen)}</Td>
-                  </tr>
-                ))}
-              </Table>
-            )}
-          </div>
-        </main>
-      )}
+      {section === 'visitors' && <VisitorsScreen me={me} live={visitors} blockedIps={blockedIps} onBlockedIps={setBlockedIps} setIpBlock={setIpBlock} openChat={openChatWithHint} />}
 
-      {section === 'leads' && (
-        <main className="flex-1 min-w-0 overflow-y-auto">
-          <PageHead title="Leads" sub={leads ? `${shownLeads.length}${shownLeads.length !== realLeads.length ? ` of ${realLeads.length}` : ' in total'}` : 'Loading…'}
-            actions={<input value={leadQuery} onChange={(e) => setLeadQuery(e.target.value)} placeholder="Search name, email, phone or product" aria-label="Search leads" className={`${INPUT} w-[300px]`} />} />
-          <div className="px-6 pb-8">
-            {leads && shownLeads.length === 0 ? <Empty text={leadQuery ? 'No lead matches that search.' : 'No leads yet. A lead appears here when a visitor leaves their details in a chat or sends a quote form.'} /> : (
-              <Table head={['Name', 'Contact', 'Asked for', 'Site', 'Stage', 'Owner', 'Received']}>
-                {shownLeads.slice(0, 300).map((l) => {
-                  const recordId = l.session_id || `quote-${l.id}`
-                  return (
-                    <tr key={l.id} tabIndex={0} className="border-t border-[#e9ebed] hover:bg-[#f8f9f9] cursor-pointer outline-none focus-visible:bg-[#edf7ff]"
-                      onClick={() => openLead(recordId)} onKeyDown={(e) => { if (e.key === 'Enter') openLead(recordId) }}>
-                      <Td strong>{l.name || 'No name given'}</Td>
-                      <Td>{l.email || l.phone || 'No contact'}</Td>
-                      <Td>{[l.product, l.quantity].filter(Boolean).join(' · ') || (l.message ?? '').replace(/^\[[^\]]+\]\s*/, '').replace(/\s+/g, ' ').slice(0, 60) || 'Not stated'}</Td>
-                      <Td>{l.site_id}</Td>
-                      <Td>{(l.stage ?? 'new').replace(/_/g, ' ')}</Td>
-                      <Td>{short(l.owner) || 'Unassigned'}</Td>
-                      <Td>{formatDateTime(l.created_at)}</Td>
-                    </tr>
-                  )
-                })}
-              </Table>
-            )}
-            {shownLeads.length > 300 && <p className="mt-3 text-[12px] text-[#68737d]">Showing the newest 300. Search to find an older lead.</p>}
-          </div>
-        </main>
-      )}
+      {section === 'leads' && <LeadsList me={me} openLead={openLead} />}
 
       {section === 'lead' && leadId && <LeadRecord key={leadId} me={me} recordId={leadId} openLead={openLead} openChat={openChatFromScreen} onBack={() => setSection(backTo.current)} />}
       {section === 'inbox' && hasFeature(ws, 'email') && <InboxScreen {...screen} />}
@@ -697,13 +746,11 @@ export default function ZdApp() {
       {section === 'reports' && hasFeature(ws, 'reports') && <Reports {...screen} />}
       {section === 'sales' && <Sales {...screen} fromLead={leadId || undefined} />}
       {section === 'team' && <Team {...screen} />}
+      {searching && <SearchPalette onClose={() => setSearching(false)} openLead={openLead} openChat={openChatWithHint} />}
     </div>
   )
 }
 
-function Row({ label, value }: { label: string; value: string }) {
-  return <div className="flex gap-2"><dt className="w-12 shrink-0 text-[#68737d]">{label}</dt><dd className="min-w-0 break-words">{value}</dd></div>
-}
 function Fact({ icon, text }: { icon: React.ReactNode; text: string }) {
   return <li className="flex items-start gap-2"><span className="mt-0.5 text-[#68737d]" aria-hidden>{icon}</span><span className="min-w-0 break-words">{text}</span></li>
 }

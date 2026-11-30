@@ -6,7 +6,13 @@
 
 import { Bot, X } from 'lucide-react'
 
-export interface Me { email: string; role: string; workspace: string; sites: string[] }
+export interface Me {
+  email: string; role: string; workspace: string; sites: string[]
+  /** Sees only the leads assigned to them; the server refuses the wider screens. */
+  ownLeadsOnly?: boolean
+  /** Is served masked customer emails and phones, so must not be offered a form that saves them back. */
+  hideContacts?: boolean
+}
 
 /** What the shell hands every screen. A screen never navigates by URL itself:
  *  it asks the shell, so the rail stays on screen the whole time. */
@@ -123,4 +129,51 @@ export function Drawer({ title, onClose, children, footer, width = 440 }: { titl
 export function Notice({ text, bad }: { text: string; bad?: boolean }) {
   if (!text) return null
   return <p role={bad ? 'alert' : 'status'} className={`text-[12px] ${bad ? 'text-[#cc3340]' : 'text-[#68737d]'}`}>{text}</p>
+}
+
+export const SELECT = 'h-9 px-2 rounded-md bg-white border border-[#d8dcde] text-[13px] text-[#2f3941] outline-none focus:border-[#1f73b7] cursor-pointer'
+
+/** Previous / next under a long table. `page` counts from 0. */
+export function Pager({ page, pages, total, per, onPage, noun }: { page: number; pages: number; total: number; per: number; onPage: (p: number) => void; noun: string }) {
+  if (total === 0) return null
+  const from = page * per + 1
+  const to = Math.min(total, (page + 1) * per)
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-2 text-[12px] text-[#68737d]">
+      <span className="tabular-nums">{from}–{to} of {total} {noun}</span>
+      {pages > 1 && (
+        <span className="ml-auto flex items-center gap-2">
+          <button type="button" className={BTN_PLAIN} disabled={page <= 0} onClick={() => onPage(page - 1)}>Previous</button>
+          <span className="tabular-nums">Page {page + 1} of {pages}</span>
+          <button type="button" className={BTN_PLAIN} disabled={page >= pages - 1} onClick={() => onPage(page + 1)}>Next</button>
+        </span>
+      )}
+    </div>
+  )
+}
+
+/** Fetch a file the server builds and hand it to the browser to save. Returns
+ *  '' when it saved, or the reason it did not, so the caller can show it. A
+ *  plain download link would save the server's error message as the file. */
+export async function saveFromApi(url: string, fallbackName: string): Promise<string> {
+  try {
+    const res = await fetch(url)
+    if (!res.ok) {
+      const body = await res.json().catch(() => null)
+      return (body && typeof body.error === 'string' && body.error) || 'The download failed. Try again.'
+    }
+    const named = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') ?? '')
+    const blob = await res.blob()
+    const href = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = href
+    a.download = named?.[1] || fallbackName
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    setTimeout(() => URL.revokeObjectURL(href), 1000)
+    return ''
+  } catch {
+    return 'The download failed. Check your connection and try again.'
+  }
 }
