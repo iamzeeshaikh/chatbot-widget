@@ -19,16 +19,16 @@ import { pktDayKey } from '@/lib/datetime'
 import { SITE_DOMAINS } from '@/lib/sitedomains'
 import {
   SALE_CURRENCIES, PAYMENT_METHODS, PAYMENT_METHOD_LABEL, PRODUCTION_STATUSES, PRODUCTION_LABEL, profitMonthOf,
-  PAYMENT_STATUS_LABEL, SALE_LEAD_KIND_LABEL, PAYOUT_ROUTES, PAYOUT_ROUTE_LABEL,
+  PAYMENT_STATUS_LABEL, SALE_LEAD_KIND_LABEL, SALE_LEAD_KIND_ORDER, PAYOUT_ROUTES, PAYOUT_ROUTE_LABEL,
   EXPENSE_CATEGORIES, EXPENSE_CATEGORY_LABEL,
-  figures, totals, money, shortDate, newId, parseAmount, streamsForWorkspace,
-  type Sale, type SaleView, type SaleFigures, type StreamInfo, type SalesStream, type RateInfo, type PkrRates,
+  figures, totals, isMade, money, shortDate, newId, parseAmount, streamsForWorkspace,
+  type Sale, type SaleView, type SaleFigures, type SaleLeadKind, type StreamInfo, type StreamTotals, type SalesStream, type RateInfo, type PkrRates,
   type SaleCurrency, type PaymentMethod, type PaymentStatus, type ProductionStatus,
   type Payout, type PayoutRoute, type Expense, type ExpenseCategory,
 } from '@/lib/salescore'
 import {
   BTN_DANGER, BTN_PLAIN, BTN_PRIMARY, CARD, Chip, Drawer, Empty, INPUT, LABEL, Notice, PageHead, Table, TEXTAREA,
-  postJson, short, type ZdScreenProps,
+  postJson, saveFromApi, short, type ZdScreenProps,
 } from '../ui'
 
 interface Payload {
@@ -175,8 +175,23 @@ const PRODUCTION_TONE: Record<ProductionStatus, 'grey' | 'blue' | 'green' | 'red
   not_started: 'grey', in_production: 'blue', sample_sent: 'amber', completed: 'green', shipped: 'green', delivered: 'green', on_hold: 'amber', cancelled: 'red',
 }
 
-interface Filters { month: string; status: string; agent: string }
-const NO_FILTERS: Filters = { month: '', status: '', agent: '' }
+interface Filters { month: string; status: string; agent: string; site: string; via: string }
+const NO_FILTERS: Filters = { month: '', status: '', agent: '', site: '', via: '' }
+const STATUS_ORDER: PaymentStatus[] = ['pending', 'partial', 'paid', 'refunded', 'cancelled']
+const siteLabel = (id: string) => SITE_DOMAINS[id] ?? id
+// The ledger's own word for an automated chat is the other desk's; this one says Assistant.
+const viaLabel = (k: SaleLeadKind) => (k === 'chat_bot' ? 'Chat · assistant only' : SALE_LEAD_KIND_LABEL[k] ?? k)
+
+/** What the Profit tile leaves out, with the money behind each part. */
+function profitHint(t: StreamTotals): string {
+  const pending = [
+    t.awaitingCosting ? `${t.awaitingCosting} sale${t.awaitingCosting === 1 ? '' : 's'} awaiting costing` : '',
+    t.profitAwaitingPayment ? `${money(t.profitAwaitingPaymentPkr, 'PKR')} more when ${t.profitAwaitingPayment} sale${t.profitAwaitingPayment === 1 ? ' is' : 's are'} paid` : '',
+    t.profitAwaitingProduction ? `${money(t.profitAwaitingProductionPkr, 'PKR')} kept for production on ${t.profitAwaitingProduction} unshipped sale${t.profitAwaitingProduction === 1 ? '' : 's'}` : '',
+  ].filter(Boolean).join(' · ')
+  if (!t.profitSales) return pending || 'no open sales'
+  return [pending, t.profitEstimated ? 'estimated' : 'at locked rates'].filter(Boolean).join(' · ')
+}
 
 export default function Sales({ me, openLead, fromLead }: ZdScreenProps & {
   /** A lead record id to start a new sale from (`#sales/lead/<id>`). */
@@ -191,6 +206,8 @@ export default function Sales({ me, openLead, fromLead }: ZdScreenProps & {
   const [filters, setFilters] = useState<Filters>(NO_FILTERS)
   const [editing, setEditing] = useState<{ form: SaleForm; view: SaleView | null; key: string } | null>(null)
   const [paying, setPaying] = useState<SaleView | null>(null)
+  const [exporting, setExporting] = useState(false)
+  const [expVersion, setExpVersion] = useState(0)
   const prefilled = useRef('')
 
   const load = useCallback(async (): Promise<Payload | null> => {
@@ -254,15 +271,31 @@ export default function Sales({ me, openLead, fromLead }: ZdScreenProps & {
   const options = useMemo(() => {
     const months = new Map<string, number>()
     const agents = new Map<string, number>()
+    const sites = new Map<string, number>()
+    const vias = new Map<string, number>()
+    const statuses = new Map<PaymentStatus, number>()
+    let owed = 0, received = 0
     for (const v of all) {
       const m = monthKey(v.sale.orderDate); if (m) months.set(m, (months.get(m) ?? 0) + 1)
+      // The other menus list what the chosen period holds, so none of them
+      // can offer a value that would match nothing.
+      if (filters.month && m !== filters.month) continue
       const a = v.sale.salesPerson.trim().toLowerCase(); if (a) agents.set(a, (agents.get(a) ?? 0) + 1)
+      const site = v.sale.siteId ?? ''; if (site) sites.set(site, (sites.get(site) ?? 0) + 1)
+      const via = v.sale.leadKind ?? ''; if (via) vias.set(via, (vias.get(via) ?? 0) + 1)
+      statuses.set(v.fig.status, (statuses.get(v.fig.status) ?? 0) + 1)
+      if (!v.fig.closed && v.fig.outstanding > 0) owed++
+      if (v.fig.received > 0) received++
     }
     return {
       months: [...months].sort((a, b) => b[0].localeCompare(a[0])),
       agents: [...agents].sort((a, b) => person(a[0]).localeCompare(person(b[0]))),
+      sites: [...sites].sort((a, b) => siteLabel(a[0]).localeCompare(siteLabel(b[0]))),
+      vias: [...vias].sort((a, b) => SALE_LEAD_KIND_ORDER.indexOf(a[0] as SaleLeadKind) - SALE_LEAD_KIND_ORDER.indexOf(b[0] as SaleLeadKind)),
+      statuses: STATUS_ORDER.filter((k) => statuses.has(k)).map((k) => [k, statuses.get(k) ?? 0] as const),
+      owed, received,
     }
-  }, [all])
+  }, [all, filters.month])
 
   const inMonth = useMemo(() => all.filter((v) => !filters.month || monthKey(v.sale.orderDate) === filters.month), [all, filters.month])
   const rows = useMemo(() => {
@@ -270,17 +303,43 @@ export default function Sales({ me, openLead, fromLead }: ZdScreenProps & {
     return inMonth.filter((v) => {
       const s = v.sale
       if (filters.agent && s.salesPerson.trim().toLowerCase() !== filters.agent) return false
+      if (filters.site && (s.siteId ?? '') !== filters.site) return false
+      if (filters.via && (s.leadKind ?? '') !== filters.via) return false
       if (filters.status === '@owed') { if (v.fig.closed || !(v.fig.outstanding > 0)) return false }
+      else if (filters.status === '@received') { if (!(v.fig.received > 0)) return false }
       else if (filters.status && v.fig.status !== filters.status) return false
       return !q || [s.customer, s.company, s.reference, s.product, s.email, s.phone, s.salesPerson, s.tracking ?? ''].some((x) => x.toLowerCase().includes(q))
     })
-  }, [inMonth, filters.agent, filters.status, search])
+  }, [inMonth, filters.agent, filters.site, filters.via, filters.status, search])
 
   // The tiles follow whatever the list is narrowed to: the same arithmetic over fewer rows.
   const t = useMemo(() => totals(rows, rates), [rows, rates])
   // Expenses belong to the office, not to an agent or a search, so their "net
   // after expenses" is set against the whole month.
   const monthProfit = useMemo(() => (filters.month ? totals(all.filter((v) => profitMonthOf(v.sale) === filters.month), rates).profitPkr : null), [filters.month, all, rates])
+  // What the "net profit after expenses" card is worked out from: the whole
+  // period's sales, dated by the month their profit belongs to, never narrowed
+  // by an agent, a website or a search.
+  const net = useMemo(() => {
+    const list = all.filter((v) => !filters.month || profitMonthOf(v.sale) === filters.month)
+    let costedProfit = 0, costedRevenue = 0, awaitingRevenue = 0
+    for (const v of list) {
+      if (v.fig.closed) continue
+      // A costed sale still owing money, or not made yet, counts later (totals() leaves it out too).
+      if (v.fig.profitKnown && (v.fig.status !== 'paid' || !isMade(v.sale))) continue
+      if (v.fig.profitKnown) { costedProfit += v.fig.profitPkr; costedRevenue += v.fig.revenuePkr }
+      // Only money actually received is estimated on: an unpaid order is not profit yet.
+      else awaitingRevenue += v.fig.netPkr
+    }
+    return { t: totals(list, rates), avgMargin: costedRevenue > 0 ? costedProfit / costedRevenue : null, awaitingRevenue }
+  }, [all, filters.month, rates])
+
+  async function exportCsv() {
+    setExporting(true)
+    const problem = await saveFromApi('/api/sales/export', 'sales.csv')
+    setExporting(false)
+    setError(problem ? `The export did not download. ${problem}` : '')
+  }
 
   if (!isAdmin || status === 'forbidden') {
     return (
@@ -292,7 +351,11 @@ export default function Sales({ me, openLead, fromLead }: ZdScreenProps & {
   }
 
   const mine = data ? mineOf(data) : []
-  const narrowed = !!search.trim() || !!(filters.status || filters.agent)
+  const narrowed = !!search.trim() || !!(filters.status || filters.agent || filters.site || filters.via)
+  const pickStatus = (k: string) => {
+    setFilters({ ...filters, status: filters.status === k ? '' : k })
+    setTimeout(() => document.getElementById('zd-sales-table')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 50)
+  }
   const period = filters.month ? monthLabel(filters.month) : 'All time'
   const est = t.estimated || t.incomplete
   const afterSave = () => { setEditing(null); setPaying(null); void load() }
@@ -306,7 +369,7 @@ export default function Sales({ me, openLead, fromLead }: ZdScreenProps & {
               <option value="">All time</option>
               {options.months.map(([m, n]) => <option key={m} value={m}>{monthLabel(m)} ({n})</option>)}
             </select>
-            <a href="/api/sales/export" className={BTN_PLAIN}><Download size={14} aria-hidden />Export CSV</a>
+            <button type="button" className={BTN_PLAIN} disabled={exporting || status !== 'ok'} onClick={() => void exportCsv()}><Download size={14} aria-hidden />{exporting ? 'Preparing…' : 'Export CSV'}</button>
             <button type="button" className={BTN_PRIMARY} disabled={!mine[0]} onClick={() => setEditing({ form: blankForm(mine[0]), view: null, key: `new-${Date.now()}` })}>
               <Plus size={14} aria-hidden />New sale
             </button>
@@ -334,18 +397,19 @@ export default function Sales({ me, openLead, fromLead }: ZdScreenProps & {
         {tab === 'sales' && status === 'ok' && (
           <>
             <div className="rounded-lg border border-[#d8dcde] bg-[#e9ebed] grid grid-cols-2 lg:grid-cols-5 gap-px overflow-hidden">
-              <Tile label="Orders" value={String(t.open)} sub={t.closed ? `plus ${t.closed} refunded or cancelled` : 'open orders'} />
+              <Tile label="Orders" value={String(t.open)} sub={t.closed ? `plus ${t.closed} refunded or cancelled` : 'open orders'}
+                onOpen={filters.status ? () => pickStatus(filters.status) : undefined} openLabel="Show every payment status" />
               <Tile label="Order value" value={money(t.orderValueUsd, 'USD')} sub="open orders, in USD" />
-              <Tile label="Received" value={money(t.receivedUsd, 'USD')} sub={`fees ${money(t.feesUsd, 'USD')}`} />
-              <Tile label="Net received" value={money(t.netUsd, 'USD')} sub="after payment fees" tone="good" />
+              <Tile label="Received" value={money(t.receivedUsd, 'USD')} sub={`fees ${money(t.feesUsd, 'USD')}`} active={filters.status === '@received'} onOpen={() => pickStatus('@received')} />
+              <Tile label="Net received" value={money(t.netUsd, 'USD')} sub="after payment fees" tone="good" active={filters.status === '@received'} onOpen={() => pickStatus('@received')} />
               <Tile label="Outstanding" value={money(t.outstandingUsd, 'USD')} sub={t.awaitingPayment ? `${t.awaitingPayment} awaiting payment` : 'nothing owed'}
                 tone={t.outstandingUsd > 0 ? 'warn' : undefined} active={filters.status === '@owed'}
-                onOpen={() => setFilters({ ...filters, status: filters.status === '@owed' ? '' : '@owed' })} />
-              <Tile label="Payment fees" value={money(t.feesUsd, 'USD')} sub="kept by the payment services" tone={t.feesUsd > 0 ? 'bad' : undefined} />
+                onOpen={() => pickStatus('@owed')} />
+              <Tile label="Payment fees" value={t.feesUsd > 0 ? `−${money(t.feesUsd, 'USD')}` : money(0, 'USD')} sub="kept by the payment services" tone={t.feesUsd > 0 ? 'bad' : undefined} />
               <Tile label="Revenue (PKR)" value={money(t.revenuePkr, 'PKR')} sub={est ? 'includes estimates' : 'at locked rates'} />
               <Tile label="Cost (PKR)" value={money(t.costPkr, 'PKR')} sub="production and other" />
               <Tile label="Profit (PKR)" value={t.profitSales ? money(t.profitPkr, 'PKR') : 'Not known'} tone={t.profitSales ? (t.profitPkr < 0 ? 'bad' : 'good') : undefined}
-                sub={[t.awaitingCosting ? `${t.awaitingCosting} awaiting costing` : '', t.profitAwaitingPayment ? `${t.profitAwaitingPayment} awaiting payment` : '', t.profitAwaitingProduction ? `${t.profitAwaitingProduction} not shipped` : '', t.profitSales ? (t.profitEstimated ? 'estimated' : 'at locked rates') : ''].filter(Boolean).join(' · ') || 'no open sales'} />
+                sub={profitHint(t)} />
               <Tile label="Need a rate" value={String(t.needsRate)} sub={t.needsRate ? 'sales with an estimated PKR figure' : 'every rate is locked'} />
             </div>
 
@@ -355,13 +419,28 @@ export default function Sales({ me, openLead, fromLead }: ZdScreenProps & {
                 : <>Today&apos;s rate could not be fetched, so a payment without a rate of its own cannot be shown in PKR yet.</>}
             </p>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <NetProfit month={filters.month} t={net.t} avgMargin={net.avgMargin} awaitingRevenuePkr={net.awaitingRevenue} version={expVersion} openExpenses={() => setTab('expenses')} />
+
+            <div id="zd-sales-table" className="flex flex-wrap items-center gap-2 scroll-mt-4">
               <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search customer, reference, product or tracking" aria-label="Search sales" className={`${INPUT} !w-[320px] max-w-full`} />
               <select value={filters.status} onChange={(e) => setFilters({ ...filters, status: e.target.value })} aria-label="Payment status" className={`${SELECT} !w-auto`}>
                 <option value="">Any payment status</option>
-                {(Object.keys(PAYMENT_STATUS_LABEL) as PaymentStatus[]).map((k) => <option key={k} value={k}>{PAYMENT_STATUS_LABEL[k]}</option>)}
-                <option value="@owed">Money still owed</option>
+                {options.statuses.map(([k, n]) => <option key={k} value={k}>{PAYMENT_STATUS_LABEL[k]} ({n})</option>)}
+                <option value="@owed">Money still owed ({options.owed})</option>
+                <option value="@received">Money received ({options.received})</option>
               </select>
+              {options.sites.length > 0 && (
+                <select value={filters.site} onChange={(e) => setFilters({ ...filters, site: e.target.value })} aria-label="Website" className={`${SELECT} !w-auto max-w-[220px]`}>
+                  <option value="">Every website</option>
+                  {options.sites.map(([id, n]) => <option key={id} value={id}>{siteLabel(id)} ({n})</option>)}
+                </select>
+              )}
+              {options.vias.length > 0 && (
+                <select value={filters.via} onChange={(e) => setFilters({ ...filters, via: e.target.value })} aria-label="How the lead arrived" className={`${SELECT} !w-auto`}>
+                  <option value="">Any lead type</option>
+                  {options.vias.map(([k, n]) => <option key={k} value={k}>{viaLabel(k as SaleLeadKind)} ({n})</option>)}
+                </select>
+              )}
               {options.agents.length > 0 && (
                 <select value={filters.agent} onChange={(e) => setFilters({ ...filters, agent: e.target.value })} aria-label="Sales person" className={`${SELECT} !w-auto`}>
                   <option value="">Everyone</option>
@@ -369,20 +448,39 @@ export default function Sales({ me, openLead, fromLead }: ZdScreenProps & {
                 </select>
               )}
               {(narrowed || filters.month) && <button type="button" className={BTN_PLAIN} onClick={() => { setFilters(NO_FILTERS); setSearch('') }}>Clear</button>}
+              <span className="ml-auto text-[12px] text-[#68737d] tabular-nums" role="status">{rows.length !== inMonth.length ? `${rows.length} of ${inMonth.length}` : `${inMonth.length} sale${inMonth.length === 1 ? '' : 's'}`}</span>
             </div>
 
             {rows.length === 0 ? (
               <Empty text={narrowed || filters.month ? 'No sale matches. Loosen the search or clear the filters.' : 'No sales yet. Add the first one with New sale.'} />
             ) : (
-              <Table head={['Date', 'Reference', 'Customer', 'Product', 'Qty', 'Order', 'Paid', 'Balance', 'Payment', 'Production', 'Sales person', '']}>
-                {rows.map((v) => <SaleRow key={v.sale.id} v={v} onOpen={() => openSale(v)} onPay={() => setPaying(v)} openLead={openLead} />)}
-              </Table>
+              // Its own scrolling box: the heading row stays in view down a
+              // long ledger, and the date and customer stay put while the
+              // money columns scroll sideways, so a figure far to the right is
+              // never read against the wrong name.
+              <div className="rounded-lg border border-[#d8dcde] overflow-auto max-h-[calc(100vh-6rem)]">
+                <table className="w-full text-[13px]" aria-label="Sales">
+                  <thead>
+                    <tr className="text-left text-[11px] uppercase tracking-wide text-[#68737d]">
+                      {SALE_HEAD.map((h, i) => (
+                        <th key={h.label || 'actions'} scope="col" title={h.hint}
+                          className={`sticky top-0 bg-[#f8f9f9] px-4 py-2.5 font-semibold whitespace-nowrap shadow-[inset_0_-1px_0_#d8dcde] ${h.num ? 'text-right' : ''} ${i === 0 ? `left-0 z-[3] ${COL1}` : i === 1 ? 'left-[6.5rem] z-[3] shadow-[inset_-1px_-1px_0_#d8dcde]' : 'z-[2]'}`}>
+                          {h.label || <span className="sr-only">Actions</span>}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rows.map((v) => <SaleRow key={v.sale.id} v={v} onOpen={() => openSale(v)} onPay={() => setPaying(v)} openLead={openLead} />)}
+                  </tbody>
+                </table>
+              </div>
             )}
           </>
         )}
 
         {tab === 'payouts' && <Payouts onChanged={() => { void load() }} />}
-        {tab === 'expenses' && <Expenses month={filters.month} monthProfitPkr={monthProfit} />}
+        {tab === 'expenses' && <Expenses month={filters.month} monthProfitPkr={monthProfit} onChanged={() => setExpVersion((n) => n + 1)} />}
       </div>
 
       {editing && data && (
@@ -396,14 +494,14 @@ export default function Sales({ me, openLead, fromLead }: ZdScreenProps & {
 
 // ── Pieces ───────────────────────────────────────────────────────────────────
 
-function Tile({ label, value, sub, tone, onOpen, active }: { label: string; value: string; sub?: string; tone?: 'good' | 'warn' | 'bad'; onOpen?: () => void; active?: boolean }) {
+function Tile({ label, value, sub, tone, onOpen, active, openLabel = 'Show these sales' }: { label: string; value: string; sub?: string; tone?: 'good' | 'warn' | 'bad'; onOpen?: () => void; active?: boolean; openLabel?: string }) {
   const color = tone === 'good' ? 'text-[#038153]' : tone === 'warn' ? 'text-[#ad5918]' : tone === 'bad' ? 'text-[#cc3340]' : 'text-[#2f3941]'
   return (
     <div className={`px-4 py-3 min-w-0 ${active ? 'bg-[#edf7ff]' : 'bg-white'}`}>
       <p className="text-[11px] font-semibold uppercase tracking-wide text-[#68737d] truncate">{label}</p>
       <div className="h-8 flex items-end">
         {onOpen
-          ? <button type="button" onClick={onOpen} aria-pressed={!!active} aria-label={`${label}: ${value}. Show these sales`} className={`text-[20px] leading-none font-semibold tabular-nums hover:underline outline-none focus-visible:ring-2 focus-visible:ring-[#1f73b7]/40 rounded ${color}`}>{value}</button>
+          ? <button type="button" onClick={onOpen} aria-pressed={!!active} title={openLabel} aria-label={`${label}: ${value}. ${openLabel}`} className={`text-[20px] leading-none font-semibold tabular-nums hover:underline outline-none focus-visible:ring-2 focus-visible:ring-[#1f73b7]/40 rounded ${color}`}>{value}</button>
           : <p className={`text-[20px] leading-none font-semibold tabular-nums truncate ${color}`}>{value}</p>}
       </div>
       <p className="text-[12px] text-[#68737d] h-4 truncate" title={sub}>{sub}</p>
@@ -415,31 +513,85 @@ function Field({ label, children, className = '' }: { label: string; children: R
   return <label className={`block ${className}`}><span className={LABEL}>{label}</span>{children}</label>
 }
 
+const COL1 = 'w-[6.5rem] min-w-[6.5rem] max-w-[6.5rem]'
+const SALE_HEAD: { label: string; num?: boolean; hint?: string }[] = [
+  { label: 'Date' }, { label: 'Customer' }, { label: 'Product' },
+  { label: 'Website', hint: 'The site the lead came in on' }, { label: 'Via', hint: 'How the lead arrived' },
+  { label: 'Qty', num: true }, { label: 'Order', num: true }, { label: 'Received', num: true },
+  { label: 'Payment fee', num: true, hint: 'What the payment services kept, and which ones were used' },
+  { label: 'Net received', num: true }, { label: 'Balance', num: true },
+  { label: 'Costs', num: true, hint: 'Each cost by its own name' }, { label: 'Payment' }, { label: 'Production' },
+  { label: 'Profit (PKR)', num: true }, { label: 'Sales person' }, { label: '' },
+]
+const VIA_TONE: Record<SaleLeadKind, 'grey' | 'blue' | 'green' | 'amber'> = {
+  chat_human: 'blue', chat_bot: 'grey', chat: 'blue', quote: 'blue', reorder: 'grey', call: 'green', whatsapp: 'green', checkout: 'amber',
+}
+
+/** Costs line by line ("Production Rs 31,000", "Shipping Rs 52,000"), with
+ *  one total per currency underneath once there is more than one line. */
+function CostLines({ costs }: { costs: Sale['costs'] }) {
+  const by = new Map<string, { label: string; amount: number; currency: SaleCurrency }>()
+  const sum = new Map<SaleCurrency, number>()
+  for (const c of costs) {
+    const label = (c.label || 'Cost').trim()
+    const k = `${label.toLowerCase()}|${c.currency}`
+    const prev = by.get(k)
+    by.set(k, prev ? { ...prev, amount: prev.amount + c.amount } : { label, amount: c.amount, currency: c.currency })
+    sum.set(c.currency, (sum.get(c.currency) ?? 0) + c.amount)
+  }
+  const lines = [...by.values()]
+  return (
+    <>
+      {lines.map((l) => <p key={`${l.label}|${l.currency}`} className="leading-tight"><span className="text-[12px] text-[#68737d] mr-1">{l.label}</span>{money(l.amount, l.currency)}</p>)}
+      {lines.length > 1 && <p className="mt-0.5 pt-0.5 border-t border-[#e9ebed] text-[12px] font-semibold text-[#2f3941]">Total {[...sum].map(([cur, amt]) => money(amt, cur)).join(' + ')}</p>}
+    </>
+  )
+}
+
 function SaleRow({ v, onOpen, onPay, openLead }: { v: SaleView; onOpen: () => void; onPay: () => void; openLead: (id: string) => void }) {
   const { sale: s, fig: f } = v
   const stop = (fn: () => void) => (e: React.MouseEvent) => { e.stopPropagation(); fn() }
+  const frozen = 'sticky z-[1] bg-white group-hover:bg-[#f8f9f9] group-focus-visible:bg-[#edf7ff]'
+  const methods = [...new Set(s.payments.map((p) => PAYMENT_METHOD_LABEL[p.method]))].join(' · ')
   return (
     <tr tabIndex={0} onClick={onOpen} onKeyDown={(e) => { if (e.key === 'Enter' && e.target === e.currentTarget) onOpen() }}
-      className={`border-t border-[#e9ebed] hover:bg-[#f8f9f9] cursor-pointer outline-none focus-visible:bg-[#edf7ff] ${f.closed ? 'opacity-60' : ''}`}>
-      <td className={`${CELL} tabular-nums text-[#49545c]`}>{s.orderDate ? shortDate(s.orderDate) : 'No date'}</td>
-      <td className={`${CELL} tabular-nums text-[#49545c] max-w-[160px] truncate`} title={s.reference}>{s.reference || 'None'}</td>
-      <td className="px-4 py-2.5 align-top min-w-[160px] max-w-[240px]">
-        <p className="font-medium text-[#2f3941] truncate">{s.customer}</p>
-        {s.company && <p className="text-[12px] text-[#68737d] truncate">{s.company}</p>}
-        {s.counterparty && <p className="text-[12px] text-[#68737d] truncate">Owed by {s.counterparty}</p>}
+      className={`group border-t border-[#e9ebed] hover:bg-[#f8f9f9] cursor-pointer outline-none focus-visible:bg-[#edf7ff] ${f.closed ? 'opacity-60' : ''}`}>
+      <td className={`${CELL} ${frozen} left-0 ${COL1} tabular-nums text-[#49545c]`}>{s.orderDate ? shortDate(s.orderDate) : 'No date'}</td>
+      <td className={`px-4 py-2.5 align-top min-w-[170px] max-w-[240px] ${frozen} left-[6.5rem] shadow-[inset_-1px_0_0_#e9ebed]`}>
+        <button type="button" className="block max-w-full truncate text-left font-medium text-[#2f3941] hover:underline outline-none focus-visible:underline" onClick={stop(onOpen)}>{s.customer || 'No name'}</button>
+        {(s.reference || s.company) && <p className="text-[12px] text-[#68737d] truncate" title={[s.reference, s.company].filter(Boolean).join(' · ')}>{[s.reference, s.company].filter(Boolean).join(' · ')}</p>}
+        {s.counterparty && <p className="text-[12px] text-[#68737d] truncate">Owed by <b className="font-semibold">{s.counterparty}</b></p>}
       </td>
       <td className="px-4 py-2.5 align-top min-w-[140px] max-w-[240px] text-[#49545c]"><p className="truncate" title={s.product}>{s.product || 'Not stated'}</p></td>
-      <td className={`${CELL} tabular-nums text-[#49545c]`}>{s.quantity || 'Not stated'}</td>
-      <td className={`${CELL} tabular-nums font-medium text-[#2f3941]`}>{money(s.orderAmount, s.currency)}</td>
-      <td className={`${CELL} tabular-nums text-[#49545c]`}>
-        {money(f.received, s.currency)}
-        {f.fees > 0 && <p className="text-[12px] text-[#68737d]">fees {money(f.fees, s.currency)}</p>}
+      <td className={`${CELL} text-[#49545c]`}>{s.siteId ? siteLabel(s.siteId) : <span className="text-[#87929d]">None</span>}</td>
+      <td className={CELL}>{s.leadKind ? <Chip tone={VIA_TONE[s.leadKind]}>{viaLabel(s.leadKind)}</Chip> : <span className="text-[#87929d]">None</span>}</td>
+      <td className={`${CELL} text-right tabular-nums text-[#49545c]`}>{s.quantity || 'Not stated'}</td>
+      <td className={`${CELL} text-right tabular-nums font-medium text-[#2f3941]`}>{money(s.orderAmount, s.currency)}</td>
+      <td className={`${CELL} text-right tabular-nums text-[#49545c]`}>{money(f.received, s.currency)}</td>
+      <td className={`${CELL} text-right tabular-nums ${f.fees > 0 ? 'text-[#cc3340]' : 'text-[#87929d]'}`}>
+        {f.fees > 0 ? `−${money(f.fees, s.currency)}` : money(0, s.currency)}
+        {methods && <p className="text-[12px] text-[#68737d]">{methods}</p>}
       </td>
-      <td className={`${CELL} tabular-nums ${f.outstanding > 0 ? 'font-semibold text-[#ad5918]' : 'text-[#68737d]'}`}>{money(f.outstanding, s.currency)}</td>
+      <td className={`${CELL} text-right tabular-nums font-semibold text-[#038153]`}>{money(f.net, s.currency)}</td>
+      <td className={`${CELL} text-right tabular-nums ${f.outstanding > 0 ? 'font-semibold text-[#ad5918]' : 'text-[#68737d]'}`}>{money(f.outstanding, s.currency)}</td>
+      <td className={`${CELL} text-right tabular-nums text-[#49545c]`}>
+        {s.costs.length ? <CostLines costs={s.costs} /> : <span className="text-[#87929d]">None yet</span>}
+        {s.costs.some((c) => c.currency !== 'PKR') && f.costPkr > 0 && <p className="text-[12px] text-[#68737d]">about {money(f.costPkr, 'PKR')}</p>}
+      </td>
       <td className={CELL}><Chip tone={STATUS_TONE[f.status]}>{PAYMENT_STATUS_LABEL[f.status]}</Chip></td>
       <td className={CELL}>
         {s.production ? <Chip tone={PRODUCTION_TONE[s.production]}>{PRODUCTION_LABEL[s.production]}</Chip> : <span className="text-[#68737d]">Not recorded</span>}
         {s.tracking && <p className="mt-0.5 text-[12px] text-[#68737d] tabular-nums max-w-[150px] truncate" title={s.tracking}>{s.tracking}</p>}
+      </td>
+      <td className={`${CELL} text-right tabular-nums ${f.profitKnown && f.profitPkr < 0 ? 'text-[#cc3340]' : 'text-[#2f3941]'}`}>
+        {!f.profitKnown ? <span className="text-[12px] text-[#68737d]">Costing pending</span> : (
+          <>
+            {money(f.profitPkr, 'PKR')}
+            {f.profit.currency !== 'PKR'
+              ? <p className="text-[12px] text-[#68737d]">{money(f.profit.amount, f.profit.currency)}{f.profitEstimated && <span className="text-[#ad5918]"> · est.</span>}</p>
+              : f.profitEstimated && <p className="text-[12px] text-[#ad5918]" title={f.needsRate.length ? `Needs a rate: ${f.needsRate.join(', ')}` : undefined}>{f.incomplete ? 'rate missing' : 'est.'}</p>}
+          </>
+        )}
       </td>
       <td className={`${CELL} text-[#49545c] max-w-[150px] truncate`}>{person(s.salesPerson) || 'Not set'}</td>
       <td className={`${CELL} text-right`}>
@@ -464,10 +616,14 @@ function LiveFigures({ live, currency, agreed }: { live: SaleFigures; currency: 
   return (
     <div className="rounded-lg border border-[#d8dcde] bg-[#e9ebed] grid grid-cols-2 sm:grid-cols-4 gap-px overflow-hidden">
       {cell('Received', money(live.received, currency), `fees ${money(live.fees, currency)}`)}
-      {cell('Net received', money(live.net, currency), money(live.netPkr, 'PKR'))}
-      {cell('Balance', money(live.outstanding, currency), PAYMENT_STATUS_LABEL[live.status])}
+      {cell('Net received', money(live.net, currency), 'after payment fees')}
+      {cell('Balance', money(live.outstanding, currency), live.outstanding > 0 ? 'still owed' : 'nothing owed')}
+      {cell('Payment status', PAYMENT_STATUS_LABEL[live.status])}
+      {cell('Revenue (PKR)', money(live.revenuePkr, 'PKR'), live.estimated ? 'includes estimates' : undefined)}
+      {cell('Cost (PKR)', money(live.costPkr, 'PKR'))}
       {cell('Profit (PKR)', live.profitKnown ? money(live.profitPkr, 'PKR') : 'Not known',
-        !live.profitKnown ? 'add a cost or the agreed profit' : agreed ? 'as agreed' : live.incomplete ? 'a rate is missing' : live.profitEstimated ? 'estimated' : 'at locked rates')}
+        !live.profitKnown ? 'add a cost or the agreed profit' : `${live.profit.currency !== 'PKR' ? `${money(live.profit.amount, live.profit.currency)} · ` : ''}${agreed ? 'as agreed' : live.incomplete ? 'a rate is missing' : live.profitEstimated ? 'estimated' : 'at locked rates'}`)}
+      {cell('Net received (PKR)', money(live.netPkr, 'PKR'))}
     </div>
   )
 }
@@ -520,7 +676,7 @@ function SaleEditor({ initial, view, workspace, streams, mine, rates, members, o
   )
 
   const site = view?.sale.siteId ? (SITE_DOMAINS[view.sale.siteId] ?? view.sale.siteId) : ''
-  const via = view?.sale.leadKind ? SALE_LEAD_KIND_LABEL[view.sale.leadKind] : ''
+  const via = view?.sale.leadKind ? viaLabel(view.sale.leadKind) : ''
 
   return (
     <Drawer title={form.id ? `Sale: ${form.customer || 'no name'}` : 'New sale'} onClose={onClose} footer={footer} width={680}>
@@ -608,14 +764,19 @@ function SaleEditor({ initial, view, workspace, streams, mine, rates, members, o
                 </select>
               </Field>
               {form.currency !== 'PKR' && (
-                <Field label={`Rate (PKR per ${form.currency})`}>
-                  <input className={`${INPUT} tabular-nums`} inputMode="decimal" value={p.rate} onChange={(e) => setPay(p.id, { rate: e.target.value })} placeholder={todayRate ? `today ${todayRate}` : ''} />
-                </Field>
+                <div>
+                  <span className={LABEL}>{`Rate (PKR per ${form.currency})`}</span>
+                  <div className="flex gap-1.5">
+                    <input className={`${INPUT} tabular-nums`} inputMode="decimal" value={p.rate} onChange={(e) => setPay(p.id, { rate: e.target.value })} placeholder={todayRate ? `today ${todayRate}` : ''} aria-label={`Rate, PKR per ${form.currency}`} />
+                    {todayRate && !p.rate && <button type="button" className={`${BTN_PLAIN} h-9 shrink-0 whitespace-nowrap`} onClick={() => setPay(p.id, { rate: String(todayRate) })} title="Fill in today's mid-market rate">Use {todayRate}</button>}
+                  </div>
+                </div>
               )}
               <Field label="Note" className={form.currency !== 'PKR' ? 'col-span-1 sm:col-span-2' : 'col-span-2 sm:col-span-3'}>
                 <input className={INPUT} value={p.note} onChange={(e) => setPay(p.id, { note: e.target.value })} placeholder="Invoice or transaction number" />
               </Field>
-              <div className="flex items-end justify-end">
+              <div className="flex items-end justify-end gap-2">
+                <span className="pb-2 text-[12px] text-[#68737d] tabular-nums whitespace-nowrap">net {money((parseAmount(p.amount) ?? 0) - (parseAmount(p.fee) ?? 0), form.currency)}</span>
                 <button type="button" className={BTN_PLAIN} aria-label="Remove this payment" onClick={() => set('payments', form.payments.filter((x) => x.id !== p.id))}><Trash2 size={14} aria-hidden />Remove</button>
               </div>
             </div>
@@ -861,11 +1022,13 @@ function Payouts({ onChanged }: { onChanged: () => void }) {
 
 type ExpenseRow = Expense & { pkr: { value: number; estimated: boolean; missing: boolean } }
 
-function Expenses({ month, monthProfitPkr }: {
+function Expenses({ month, monthProfitPkr, onChanged }: {
   /** The month the Sales tab is narrowed to; this list follows it. */
   month: string
   /** Sales profit (PKR) of that month, to show what is left after expenses. */
   monthProfitPkr: number | null
+  /** Called after an expense is added or deleted, so the net profit card reads them again. */
+  onChanged: () => void
 }) {
   const blank = () => ({ date: today(), month: today().slice(0, 7), category: 'salary' as ExpenseCategory, payee: '', amount: '', currency: 'PKR' as SaleCurrency, rate: '', note: '' })
   const [rows, setRows] = useState<ExpenseRow[] | null>(null)
@@ -898,7 +1061,7 @@ function Expenses({ month, monthProfitPkr }: {
     if (!r.ok) { setMsg({ text: r.error, bad: true }); return }
     setForm((f) => ({ ...f, payee: '', amount: '', note: '' }))
     setMsg({ text: 'Saved.' })
-    await load()
+    await load(); onChanged()
   }
 
   async function remove(id: string) {
@@ -906,7 +1069,7 @@ function Expenses({ month, monthProfitPkr }: {
     const r = await send(`/api/sales/expenses?id=${encodeURIComponent(id)}`, { method: 'DELETE' }, 'That did not delete.')
     setBusy(false); setConfirmId('')
     if (!r.ok) { setMsg({ text: r.error, bad: true }); return }
-    await load()
+    await load(); onChanged()
   }
 
   return (
@@ -978,5 +1141,84 @@ function Expenses({ month, monthProfitPkr }: {
           </Table>
         )}
     </>
+  )
+}
+
+// ── Net profit: what the sales made, less what the office cost ──────────────
+// The Profit tile is per sale: revenue minus that order's own costs. Salaries,
+// rent and suppliers are paid out of the same money, so this card sets the
+// period's expenses against it. Refunded and cancelled sales are already left
+// out of the profit, so nothing is taken off twice.
+function NetProfit({ month, t, avgMargin, awaitingRevenuePkr, version, openExpenses }: {
+  /** YYYY-MM, or '' for every month on record. */
+  month: string
+  t: StreamTotals
+  /** Profit ÷ revenue over the costed sales of the period, used to estimate the rest. */
+  avgMargin: number | null
+  /** Net money received (PKR) on the sales still awaiting costing. */
+  awaitingRevenuePkr: number
+  /** Bumped when an expense is added or deleted. */
+  version: number
+  openExpenses: () => void
+}) {
+  const [rows, setRows] = useState<ExpenseRow[] | null>(null)
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    let alive = true
+    fetch('/api/sales/expenses').then((r) => (r.ok ? r.json() : null)).catch(() => null).then((j) => {
+      if (!alive) return
+      if (j) { setRows(j.expenses ?? []); setFailed(false) } else setFailed(true)
+    })
+    return () => { alive = false }
+  }, [version])
+
+  const shown = (rows ?? []).filter((e) => !month || e.month === month)
+  const expenses = Math.round(shown.reduce((a, e) => a + e.pkr.value, 0))
+  const expEstimated = shown.some((e) => e.pkr.estimated || e.pkr.missing)
+  const net = t.profitPkr - expenses
+  const estExtra = avgMargin !== null && t.awaitingCosting > 0 ? Math.round(awaitingRevenuePkr * avgMargin) : null
+  const tone = (n: number) => (n >= 0 ? 'text-[#038153]' : 'text-[#cc3340]')
+  const fig = 'text-[11px] font-semibold uppercase tracking-wide text-[#68737d]'
+
+  return (
+    <section className={`${CARD} px-4 py-3`} aria-label="Net profit after expenses">
+      <div className="flex flex-wrap items-center gap-2 mb-2">
+        <h2 className="text-[14px] font-semibold text-[#2f3941]">Net profit after expenses</h2>
+        <span className="text-[12px] text-[#68737d]">{month ? monthLabel(month) : 'All months'} · follows the period, not the other filters</span>
+        <button type="button" className={`${BTN_PLAIN} ml-auto !h-7 !px-2 !text-[12px]`} onClick={openExpenses}>Expenses</button>
+      </div>
+      {failed && rows === null ? <Notice text="The expenses could not be loaded, so the net profit cannot be shown." bad />
+        : rows === null ? <p className="text-[13px] text-[#68737d]" role="status">Loading…</p>
+        : (
+          <div className="grid grid-cols-1 md:grid-cols-[repeat(3,auto)_1fr] gap-x-8 gap-y-2 items-start">
+            <div>
+              <p className={fig}>Sales profit</p>
+              <p className="text-[15px] font-semibold tabular-nums">{money(t.profitPkr, 'PKR')}{t.profitEstimated && <span className="text-[12px] font-normal text-[#68737d]"> est.</span>}</p>
+              <p className="text-[12px] text-[#68737d]">{t.profitSales} costed sale{t.profitSales === 1 ? '' : 's'}</p>
+            </div>
+            <div>
+              <p className={fig}>Less expenses</p>
+              <p className="text-[15px] font-semibold tabular-nums">{money(expenses, 'PKR')}{expEstimated && <span className="text-[12px] font-normal text-[#68737d]"> est.</span>}</p>
+              <p className="text-[12px] text-[#68737d]">{shown.length} line{shown.length === 1 ? '' : 's'}</p>
+            </div>
+            <div>
+              <p className={fig}>Net profit</p>
+              <p className={`text-[20px] leading-6 font-semibold tabular-nums ${tone(net)}`}>{money(net, 'PKR')}</p>
+            </div>
+            <div className="text-[12px] text-[#49545c] md:text-right space-y-0.5">
+              {t.awaitingCosting > 0 ? (
+                estExtra !== null ? (
+                  <>
+                    <p>{t.awaitingCosting} sale{t.awaitingCosting === 1 ? '' : 's'} still awaiting costing: about <b className="tabular-nums">{money(estExtra, 'PKR')}</b> more profit on the {money(Math.round(awaitingRevenuePkr), 'PKR')} received so far, at the {Math.round((avgMargin ?? 0) * 100)}% average margin of the costed ones.</p>
+                    <p className={`font-semibold tabular-nums ${tone(net + estExtra)}`}>Estimated net once costed: {money(net + estExtra, 'PKR')}</p>
+                  </>
+                ) : <p>{t.awaitingCosting} sale{t.awaitingCosting === 1 ? '' : 's'} awaiting costing, not counted yet: there is no costed sale to take a margin from.</p>
+              ) : <p>Every sale in this period is costed.</p>}
+              {t.profitAwaitingPayment > 0 && <p>{t.profitAwaitingPayment} costed sale{t.profitAwaitingPayment === 1 ? '' : 's'} not fully paid: <b className="tabular-nums">{money(t.profitAwaitingPaymentPkr, 'PKR')}</b> profit is added once the money is in.</p>}
+              {t.profitAwaitingProduction > 0 && <p className="text-[#ad5918]">Keep aside <b className="tabular-nums">{money(t.profitAwaitingProductionPkr, 'PKR')}</b> for production: {t.profitAwaitingProduction} paid sale{t.profitAwaitingProduction === 1 ? ' is' : 's are'} not shipped yet. It counts as profit once shipped.</p>}
+            </div>
+          </div>
+        )}
+    </section>
   )
 }

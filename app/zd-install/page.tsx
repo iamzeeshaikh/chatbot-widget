@@ -69,7 +69,7 @@ export default function ZdInstallPage() {
           <div className="rounded-2xl border border-[#b7e0cf] bg-[#edf8f4] p-5 text-center">
             <CheckCircle2 size={26} className="mx-auto mb-1 text-[#038153]" aria-hidden />
             <p className="text-[14px] font-semibold text-[#038153]">ZeeDesk is installed</p>
-            <p className="mt-1.5 text-[13px] text-[#49545c]">Open it from your home screen or dock and sign in.</p>
+            <p className="mt-1.5 text-[13px] text-[#49545c]">Open it from your home screen or dock and sign in. Then turn <b>Alerts</b> on in the left rail to be told about new chats on this device, even with the app closed.</p>
           </div>
         ) : inApp ? (
           <div className="rounded-2xl border border-[#f1d2a8] bg-[#fff3e4] p-5">
