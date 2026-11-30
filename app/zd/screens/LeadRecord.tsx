@@ -32,7 +32,7 @@ import { matchSiteAlias } from '@/lib/sitealias'
 import { waErrorHint } from '@/lib/whatsapp'
 import type { LeadRecord as LeadData, TimelineEvent } from '@/lib/leadrecord'
 import {
-  Avatar, BTN_DANGER, BTN_PLAIN, BTN_PRIMARY, CARD, Chip, Drawer, Empty, INPUT, LABEL, Notice, TEXTAREA, postJson, short,
+  Avatar, BTN_DANGER, BTN_PLAIN, BTN_PRIMARY, CARD, Chip, Drawer, Empty, INPUT, LABEL, Notice, PageLink, TEXTAREA, postJson, short,
   type ZdScreenProps,
 } from '../ui'
 import LeadInvoices from './LeadInvoices'
@@ -705,7 +705,7 @@ function RecordView({ me, openLead, openChat, id, onBack }: ZdScreenProps & { id
                 <h3 className="mt-3 text-[12px] font-semibold text-[#49545c]">Pages viewed</h3>
                 <ol className="mt-1 space-y-1 text-[12px]">
                   {visit.path.slice(-8).map((p, i) => (
-                    <li key={i} className="truncate" title={p.url ?? ''}>{p.title || (p.url ?? '').replace(/^https?:\/\/[^/]+/, '') || 'Page'}</li>
+                    <li key={i} className="truncate"><PageLink url={p.url}>{p.title || (p.url ?? '').replace(/^https?:\/\/[^/]+/, '') || 'Page'}</PageLink></li>
                   ))}
                 </ol>
               </>

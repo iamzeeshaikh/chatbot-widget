@@ -20,7 +20,7 @@ import { hasFeature } from '@/lib/workspaces'
 import { formatDateTime, timeAgo } from '@/lib/datetime'
 import { chatDing, replyDing, visitorDing, unlockSound } from './sound'
 import { readPushState, enablePush, disablePush, mirrorSoundToWorker, type PushState } from './push'
-import { Avatar, KALE, short, postJson as json, type Me } from './ui'
+import { Avatar, KALE, PageLink, short, postJson as json, type Me } from './ui'
 import { BlockVisitor, ChatTags, ContactCard, MarkLead, MessageTranslation, QuickReplies, TranscriptButton, translateReply, useChatTranslation } from './ChatTools'
 import LeadsList from './LeadsList'
 import VisitorsScreen, { type ChatHint } from './VisitorHistory'
@@ -702,7 +702,10 @@ export default function ZdApp() {
                         <Fact icon={<MapPin size={14} />} text={[detail.technical.city, detail.technical.country].filter(Boolean).join(', ') || 'Location unknown'} />
                         <Fact icon={<Monitor size={14} />} text={[detail.technical.browser, detail.technical.os, detail.technical.device_type].filter(Boolean).join(' · ') || 'Device unknown'} />
                         <Fact icon={<Clock size={14} />} text={`${detail.stats.visits} visit${detail.stats.visits === 1 ? '' : 's'} · ${detail.stats.chats} chat${detail.stats.chats === 1 ? '' : 's'}`} />
-                        {detail.technical.referrer && <Fact icon={<Globe size={14} />} text={`Came from ${detail.technical.referrer.replace(/^https?:\/\//, '').slice(0, 40)}`} />}
+                        {detail.technical.referrer && (
+                          <li className="flex items-start gap-2"><span className="mt-0.5 text-[#68737d]" aria-hidden><Globe size={14} /></span>
+                            <span className="min-w-0 break-words">Came from <PageLink url={detail.technical.referrer}>{detail.technical.referrer.replace(/^https?:\/\//, '').slice(0, 40)}</PageLink></span></li>
+                        )}
                       </ul>
                     </section>
                     {detail.path.length > 0 && (
@@ -710,7 +713,7 @@ export default function ZdApp() {
                         <h2 className="text-[11px] font-semibold uppercase tracking-wide text-[#68737d]">Pages viewed</h2>
                         <ol className="mt-2 space-y-1.5 text-[12px]">
                           {detail.path.slice(-8).map((p, i) => (
-                            <li key={i} className="truncate text-[#2f3941]" title={p.url ?? ''}>{p.title || (p.url ?? '').replace(/^https?:\/\/[^/]+/, '') || 'Page'}</li>
+                            <li key={i} className="truncate text-[#2f3941]"><PageLink url={p.url}>{p.title || (p.url ?? '').replace(/^https?:\/\/[^/]+/, '') || 'Page'}</PageLink></li>
                           ))}
                         </ol>
                       </section>

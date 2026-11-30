@@ -10,7 +10,7 @@ import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import { ChevronDown, ChevronUp, X } from 'lucide-react'
 import { formatDateTime, formatTime, timeAgo } from '@/lib/datetime'
 import { BlockVisitor } from './ChatTools'
-import { BTN_PLAIN, Chip, Empty, INPUT, Notice, PageHead, Pager, SELECT, Table, Td, type Me } from './ui'
+import { BTN_PLAIN, Chip, Empty, INPUT, Notice, PageLink, PageHead, Pager, SELECT, Table, Td, type Me } from './ui'
 
 export interface LiveRow { session_id: string; site_id: string; site_name: string; page_url: string | null; page_title: string | null; visits: number; last_seen: string; browser: string | null; os: string | null; country: string | null; city: string | null }
 interface HistRow {
@@ -111,7 +111,7 @@ export default function VisitorsScreen({ me, live, blockedIps, onBlockedIps, set
                 <tr key={v.session_id} className="border-t border-[#e9ebed] hover:bg-[#f8f9f9] cursor-pointer" onClick={() => openChat(v.session_id)}>
                   <Td strong>Visitor {v.session_id.slice(-4).toUpperCase()}{v.visits > 1 ? ` · visit ${v.visits}` : ''}</Td>
                   <Td>{v.site_name}</Td>
-                  <Td>{v.page_title || (v.page_url ?? '').replace(/^https?:\/\/[^/]+/, '') || 'Home'}</Td>
+                  <Td><PageLink url={v.page_url}>{v.page_title || (v.page_url ?? '').replace(/^https?:\/\/[^/]+/, '') || 'Home'}</PageLink></Td>
                   <Td>{[v.city, v.country].filter(Boolean).join(', ') || 'Unknown'}</Td>
                   <Td>{[v.browser, v.os].filter(Boolean).join(' · ') || 'Unknown'}</Td>
                   <Td>{timeAgo(v.last_seen)}</Td>
@@ -178,7 +178,7 @@ export default function VisitorsScreen({ me, live, blockedIps, onBlockedIps, set
                           className={`border-t border-[#e9ebed] outline-none ${canOpen ? 'cursor-pointer hover:bg-[#f8f9f9] focus-visible:bg-[#edf7ff]' : ''}`}>
                           <Td strong>{formatDateTime(v.created_at)}{v.visits > 1 ? ` · visit ${v.visits}` : ''}</Td>
                           <Td>{v.site_name}</Td>
-                          <Td><span title={v.page_url ?? ''}>{v.page_title || pathOf(v.page_url)}</span></Td>
+                          <Td><PageLink url={v.page_url}>{v.page_title || pathOf(v.page_url)}</PageLink></Td>
                           <Td>{[v.city, v.country].filter(Boolean).join(', ') || 'Unknown'}</Td>
                           <Td>{[v.device_type, v.browser, v.os].filter(Boolean).join(' · ') || 'Unknown'}</Td>
                           <Td>{isBlocked ? <Chip tone="red">Blocked</Chip> : v.live ? <Chip tone="green">On the site</Chip> : `Left ${timeAgo(v.last_seen)}`}</Td>
@@ -197,18 +197,18 @@ export default function VisitorsScreen({ me, live, blockedIps, onBlockedIps, set
                                 <div className="min-w-0">
                                   <p className="text-[11px] font-semibold uppercase tracking-wide text-[#68737d]">Pages viewed, in order</p>
                                   {v.history.length === 0 ? (
-                                    <p className="mt-1.5 text-[13px] text-[#49545c] break-words">{v.page_title || pathOf(v.page_url)}</p>
+                                    <p className="mt-1.5 text-[13px] text-[#49545c] break-words"><PageLink url={v.page_url}>{v.page_title || pathOf(v.page_url)}</PageLink></p>
                                   ) : (
                                     <ol className="mt-1.5 space-y-1 text-[13px]">
                                       {v.history.map((h, i) => (
                                         <li key={i} className="flex gap-3">
                                           <span className="w-[70px] shrink-0 tabular-nums text-[#87929d]">{h.ts ? formatTime(h.ts) : ''}</span>
-                                          <span className="min-w-0 break-words text-[#2f3941]">{h.t || pathOf(h.u)}<span className="ml-2 text-[#87929d]">{h.t ? pathOf(h.u) : ''}</span></span>
+                                          <span className="min-w-0 break-words text-[#2f3941]"><PageLink url={h.u}>{h.t || pathOf(h.u)}</PageLink><span className="ml-2 text-[#87929d]">{h.t ? pathOf(h.u) : ''}</span></span>
                                         </li>
                                       ))}
                                     </ol>
                                   )}
-                                  {v.referrer && <p className="mt-2 text-[12px] text-[#68737d] break-words">Came from {v.referrer.replace(/^https?:\/\//, '').slice(0, 80)}</p>}
+                                  {v.referrer && <p className="mt-2 text-[12px] text-[#68737d] break-words">Came from <PageLink url={v.referrer}>{v.referrer.replace(/^https?:\/\//, '').slice(0, 80)}</PageLink></p>}
                                 </div>
                                 <div>
                                   <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-[#68737d]">Block</p>

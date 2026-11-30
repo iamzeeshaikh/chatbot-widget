@@ -177,3 +177,13 @@ export async function saveFromApi(url: string, fallbackName: string): Promise<st
     return 'The download failed. Check your connection and try again.'
   }
 }
+
+// A page the visitor looked at (or the site they came from) as a link that
+// opens in a new tab. Only an http(s) address becomes a link; anything else is
+// shown as text.
+export function PageLink({ url, children, className = '' }: { url: string | null | undefined; children: React.ReactNode; className?: string }) {
+  const ok = !!url && /^https?:\/\//i.test(url)
+  if (!ok) return <span className={className}>{children}</span>
+  return <a href={url!} target="_blank" rel="noopener noreferrer" title={url!} onClick={(e) => e.stopPropagation()}
+    className={`text-[#1f73b7] hover:underline outline-none focus-visible:underline ${className}`}>{children}</a>
+}
