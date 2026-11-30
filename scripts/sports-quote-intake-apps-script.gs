@@ -4,19 +4,27 @@
  * Runs inside the Gmail account that receives the sports sites' quote-form
  * mail (script.google.com), free, no third-party service.
  *
- * SPORTS ONLY. This script knows five sites and nothing else:
+ * SPORTS ONLY. This script knows these sites and nothing else:
  *   TFU  texasfootballuniforms.com
  *   TVU  thevolleyballuniforms.com
  *   CSJ  californiasoccerjerseys.com
  *   FBJ  floridabasketballjerseys.com
  *   TBJ  thebaseballjerseys.com
+ *   ZSW  zeesportswear.com
+ *   CABJ californiabaseballjerseys.com
+ *   CABK californiabasketballjerseys.com
+ *   TFBU thefootballuniforms.com
+ *   THU  thehockeyuniforms.com
+ *   TBKU thebasketballuniforms.com
+ *   CAHJ californiahockeyjerseys.com
+ *   TRU  therugbyuniforms.com
  * The other ZeeOps dashboard has its own script, its own Gmail account and its
  * own sites; the two never share a mailbox, a label or a line of config. Mail
  * this script cannot place is left alone: no label, no ingest, one line in the
  * run log at most.
  *
  * HOW IT DECIDES WHICH SITE AN EMAIL BELONGS TO, strongest evidence first:
- *   1. a Gmail LABEL on the thread whose leaf name is one of the five codes
+ *   1. a Gmail LABEL on the thread whose leaf name is one of the codes
  *      above (or the site's written-out name — see LABEL_ALIASES). Nesting
  *      does not matter: "Sports/TVU" works.
  *   2. the form's own machine-written footer, if it has one ("Page URL:
@@ -61,7 +69,7 @@
 // of this file is actually running inside Apps Script — the editor's contents
 // are invisible from here, a paste can silently not land, and several rounds
 // of debugging were spent guessing at that.
-var SCRIPT_VERSION = 'sports-2026-11-17b';
+var SCRIPT_VERSION = 'sports-2026-11-30 (engine 2026-11-17)';
 
 var WEBHOOK_URL = 'https://chat.zeeops.dev/api/quote-intake';
 
@@ -103,7 +111,7 @@ var IGNORE_LABEL = 'ZeeOps/Ignore';
 
 // The Gmail label leaf names that mean "this is a real lead for this site" —
 // matched by LEAF name (the part after the last "/"), so the parent folder is
-// free to be anything. These five must also exist in QUOTE_SITE_CODES on the
+// free to be anything. Every one must also exist in QUOTE_SITE_CODES on the
 // server; a code the server does not know comes back as a 400 in the run log.
 // 2026-11-17: the eight sites launched after the first five were never added
 // here, so their form mail was left alone and none of them had a single lead on
@@ -203,6 +211,78 @@ var SITE_DOMAINS = {
   CAHJ: 'californiahockeyjerseys.com',
   TRU: 'therugbyuniforms.com',
 };
+
+// The sender's DISPLAY NAME -> our site code. THE RESOLVER THIS MAILBOX LEANS
+// ON MOST: all of these sites mail through a Gmail account — "The Volleyball
+// Uniforms <something@gmail.com>" — so the sending domain is gmail.com and
+// identifies nothing, and several of their forms write no "Page URL:" footer
+// either. Without this, the ONLY thing that can place their mail is a Gmail
+// label somebody remembered to apply.
+//
+// A display name is WEAKER EVIDENCE than everything else in this file: a label
+// and a form's own footer cannot be faked by a stranger, a From header can. So
+// this is the one resolver that is not trusted on its own — the body must also
+// have the shape of a submitted form (looksLikeFormSubmission_: two or more
+// field lines) before a display name is allowed to name a site. Spam would have
+// to impersonate the site's own mailer AND arrive as a filled-in quote form, at
+// which point the server's own spam rules are what stands in the way, as they
+// do for every other path here.
+var SENDER_NAME_CODES = {
+  'texas football uniforms': 'TFU',
+  'the texas football uniforms': 'TFU',
+  'the volleyball uniforms': 'TVU',
+  'volleyball uniforms': 'TVU',
+  'california soccer jerseys': 'CSJ',
+  'florida basketball jerseys': 'FBJ',
+  'the baseball jerseys': 'TBJ',
+  'baseball jerseys': 'TBJ',
+  'zee sports wear': 'ZSW',
+  'california baseball jerseys': 'CABJ',
+  'california basketball jerseys': 'CABK',
+  'the football uniforms': 'TFBU',
+  'the hockey uniforms': 'THU',
+  'the basketball uniforms': 'TBKU',
+  'california hockey jerseys': 'CAHJ',
+  'the rugby uniforms': 'TRU',
+};
+
+// The display-name half of a From header: `Name <addr@host>` -> `name`.
+function senderDisplayName_(fromHeader) {
+  return String(fromHeader || '').replace(/<[^>]*>/g, '').replace(/["']/g, '').trim().toLowerCase();
+}
+
+function codeFromSenderName_(fromHeader) {
+  var code = SENDER_NAME_CODES[senderDisplayName_(fromHeader)];
+  return code && !isIgnoredLeaf_(code) ? code : null;
+}
+
+/**
+ * A site's own form notice, sent through a shared mailbox with the SITE's name
+ * as the display name and the site's domain in the subject — "Example Jerseys"
+ * / "Quote request — Team Jersey — examplejerseys.com". No footer URL, no
+ * sending domain of its own, no Gmail label the script reads. Both signals
+ * must agree — the display name, squashed, is the domain's stem, AND the
+ * subject names that exact domain — so a pitch whose subject merely mentions
+ * our site ("Quick question about examplejerseys.com") is not enough, and
+ * twins sharing a stem are told apart by the subject.
+ */
+function codeFromSiteNamedSender_(fromHeader, subject) {
+  var m = String(fromHeader || '').match(/^\s*"?([^"<]+?)"?\s*</);
+  var subj = String(subject || '').toLowerCase();
+  if (!m || !subj) return null;
+  var stem = m[1].toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (!stem) return null;
+  var found = null;
+  for (var code in SITE_DOMAINS) {
+    var host = String(SITE_DOMAINS[code]).toLowerCase().replace(/^www\./, '');
+    if (host.split('.')[0] !== stem) continue;
+    var re = new RegExp('(^|[^a-z0-9.-])(www\\.)?' + host.replace(/\./g, '\\.') + '($|[^a-z0-9.-])');
+    if (!re.test(subj)) continue;
+    if (found && found !== code) return null; // ambiguous — do not guess
+    found = code;
+  }
+  return found && !isIgnoredLeaf_(found) ? found : null;
+}
 
 // Stop working with this much headroom before Apps Script's 6-minute limit.
 var TIME_BUDGET_MS = 4.5 * 60 * 1000;
@@ -478,7 +558,32 @@ function processQuoteLeadsBackfill() {
     (stoppedEarly ? ' — stopped early (time budget); run again to continue.' : ' — done, nothing left to process.'));
 }
 
+// ── Self-scheduling daily catch-up (owner, 2026-10-24) ──────────────────────
+// The 30-minute run only looks back MAX_BACKLOG_MS, and the separate
+// dailyCatchUp trigger turned out not to exist in the project — so mail from
+// the 23 Oct outage never got its ZeeOps label or reached ZeeOps, and the owner
+// had to notice. Now the ordinary trigger does the catch-up itself: the first
+// run after CATCHUP_EVERY_MS since the last one re-covers CATCHUP_DAYS, deep.
+// The time is saved BEFORE the pass, so a pass cut short by the time budget is
+// not retried every 30 minutes (that is what exhausted Gmail on 23 Oct).
+var CATCHUP_KEY = 'ZEEOPS_LAST_CATCHUP_MS';
+var CATCHUP_EVERY_MS = 20 * 60 * 60 * 1000;
+
 function processQuoteLeads() {
+  if (!FORCE_DEEP_SCAN && !REWIND_RUN) {
+    var props = PropertiesService.getScriptProperties();
+    var last = parseInt(props.getProperty(CATCHUP_KEY), 10) || 0;
+    if (Date.now() - last > CATCHUP_EVERY_MS) {
+      props.setProperty(CATCHUP_KEY, String(Date.now()));
+      Logger.log('Daily catch-up: re-covering the last ' + CATCHUP_DAYS + ' days (deep).');
+      dailyCatchUp();
+      return;
+    }
+  }
+  processQuoteLeadsCore_();
+}
+
+function processQuoteLeadsCore_() {
   var start = Date.now();
   // Cheap routine run, or the periodic deep one that re-reads the last
   // DEEP_LOOKBACK_MS regardless of the watermark? See "Gmail call budget".
@@ -524,6 +629,12 @@ function processQuoteLeads() {
   // the first one was handled. The message-date watermark below is what stops
   // the same message being sent twice.
   var cutoff = readWatermark_();
+  // Never chase a backlog older than MAX_BACKLOG_MS on an ordinary run (owner,
+  // 2026-10-23: a 7-day rewind stopped on its time budget every run, so the
+  // watermark never moved and every 30 minutes re-read the same ~1,000
+  // threads until Gmail's daily allowance ran out and intake stopped for the
+  // day). The daily catch-up and a rewind are the only runs allowed further.
+  if (!FORCE_DEEP_SCAN && !REWIND_RUN) cutoff = Math.max(cutoff, Date.now() - MAX_BACKLOG_MS);
   // Scope the search to the watermark, not to a fixed RECENT_DAYS window — on a
   // 30-minute trigger that is a handful of threads instead of a week's worth,
   // which both slashes the Gmail quota AND keeps the run clear of
@@ -606,7 +717,7 @@ function processQuoteLeads() {
       var umsgs = lookbackMessages_(thread, cutoff);
       for (var um = 0; um < umsgs.length; um++) {
         var ubody = umsgs[um].getPlainBody();
-        var ucode = codeFromMessageText_(ubody, umsgs[um].getFrom());
+        var ucode = codeFromMessageText_(ubody, umsgs[um].getFrom(), '', umsgs[um].getSubject());
         if (!ucode) continue;
         var uparsed = parseLeadBody_(ubody);
         if (!uparsed.email && !uparsed.phone) continue;
@@ -617,12 +728,33 @@ function processQuoteLeads() {
             String(thread.getFirstMessageSubject() || '').slice(0, 70));
         }
       }
+      // A customer who writes to info@<our site> BY HAND (not through a form)
+      // has no "Email:" line for the parser and the thread has no site label,
+      // so it used to be skipped — real RFQs written by hand never reached
+      // ZeeOps on the other dashboard before this existed. Addressed to one of
+      // OUR site
+      // addresses + written by a person = a lead; the sender's address comes
+      // from From/Reply-To. Pitches are still dropped by the server's filter.
+      if (!fbAny) {
+        for (var dm = 0; dm < umsgs.length; dm++) {
+          var dmsg = umsgs[dm];
+          var dcode = codeFromOwnRecipient_(recipientsOf_(dmsg));
+          if (!dcode || !isPersonalMail_(dmsg) || looksLikeFormSubmission_(dmsg.getPlainBody())) continue;
+          var dparsed = leadFromMessage_(dmsg, true);
+          if (!dparsed || dparsed.unreadable) continue;
+          if (postLead_(dcode, dparsed, dmsg.getDate(), dmsg)) {
+            sent++; noLabel++; fbAny = true;
+            noLabelHits.push(dcode + '  direct mail  ' + Utilities.formatDate(dmsg.getDate(), 'UTC', 'yyyy-MM-dd') + '  ' +
+              String(thread.getFirstMessageSubject() || '').slice(0, 70));
+          }
+        }
+      }
       if (fbAny) { addLabel_(thread, processedLabel); continue; }
 
       // A checkout thread whose store name isn't in STORE_NAME_CODES would
       // otherwise be re-scanned forever. Park it in Unmatched so it shows up as
       // something to fix (add the store name) rather than silently vanishing.
-      if (hasCheckoutLabel_(thread) && !isHandled_(thread)) { addLabel_(thread, skippedLabel); skipped++; }
+      if (hasCheckoutLabel_(thread) && !isHandled_(thread)) { alertUnmatched_(thread, null, 'checkout from a store name the script does not know'); addLabel_(thread, skippedLabel); skipped++; }
       else if (namesAForeignSite_(umsgs, thread.getFirstMessageSubject())) {
         // Somebody else's site, mailing into this inbox. It names its own
         // domain and that domain is not one of ours, so there is nothing to
@@ -652,20 +784,23 @@ function processQuoteLeads() {
     siteLabeled++;
 
     var messages = lookbackMessages_(thread, cutoff);
+    if (machineOnly_(messages)) continue; // DMARC & co.: never posted and NO ZeeOps label (owner, 2026-10-22: only mail that reached ZeeOps gets one)
     var handledAny = false, considered = 0;
     for (var m = 0; m < messages.length; m++) {
       var msg = messages[m];
       considered++;
-      var parsed = parseLeadBody_(msg.getPlainBody());
-      if (!parsed.email && !parsed.phone) continue;
+      var parsed = leadFromMessage_(msg);
+      if (!parsed) continue;
       if (postLead_(code, parsed, msg.getDate(), msg)) { sent++; handledAny = true; }
       // On failure, leave the watermark alone so a later run retries it.
     }
     // Nothing new in this thread — leave its labels exactly as they are, or an
     // old fully-handled thread would get re-flagged Unmatched on every run.
     if (considered === 0) continue;
-    if (handledAny) addLabel_(thread, processedLabel);
-    else { addLabel_(thread, skippedLabel); skipped++; }
+    // A thread that finally went through drops the Unmatched it got earlier,
+    // or the label keeps listing leads that are already on the dashboard.
+    if (handledAny) { try { thread.removeLabel(skippedLabel); } catch (e) {} addLabel_(thread, processedLabel); }
+    else { alertUnmatched_(thread, code, 'the post to ZeeOps failed'); addLabel_(thread, skippedLabel); skipped++; }
   }
 
   // Safety net for the one failure the label model can't see: a genuine form
@@ -714,7 +849,7 @@ function processQuoteLeads() {
 // see, so without this they stay invisible forever. Costs no Gmail quota at
 // all (it only writes a property); everything already ingested comes straight
 // back as `deduped` from the server.
-var REWIND_DAYS = 7;
+var REWIND_DAYS = 2;
 
 // ── Daily catch-up (label-it-later insurance) ────────────────────────────────
 // The watermark asks "is this MESSAGE newer than the last run?". That is the
@@ -736,16 +871,23 @@ var REWIND_DAYS = 7;
 // timer, e.g. 2am–3am. KEEP the 30-minute processQuoteLeads trigger as well —
 // this is a safety net under it, not a replacement.
 var CATCHUP_DAYS = 2;
+// How far back an ordinary 30-minute run may look, whatever the watermark says.
+var MAX_BACKLOG_MS = 6 * 60 * 60 * 1000;
+var REWIND_RUN = false;
 
 function dailyCatchUp() {
   var target = Date.now() - CATCHUP_DAYS * 24 * 60 * 60 * 1000;
   // The whole point of this run is to re-read mail whose own date is old —
   // exactly what the routine date gate drops — so it always runs deep.
   FORCE_DEEP_SCAN = true;
+  try { PropertiesService.getScriptProperties().setProperty(CATCHUP_KEY, String(Date.now())); } catch (e) {}
   saveWatermark_(target + WATERMARK_OVERLAP_MS); // readWatermark_ subtracts the overlap again
   Logger.log('dailyCatchUp: watermark pulled back to ' + new Date(target) +
     ' — re-covering ' + CATCHUP_DAYS + ' day(s), then running the normal pass.');
   processQuoteLeads();
+  // And once a day, give everything parked in Unmatched another go — a post
+  // that failed on a bad hour must not stay parked until somebody remembers.
+  try { retryUnmatched(); } catch (e) { Logger.log('dailyCatchUp retryUnmatched error: ' + e); }
 }
 
 // ONE run, not two. This used to move the watermark and then tell you to go
@@ -768,7 +910,8 @@ function rewindWatermark() {
   saveWatermark_(target + WATERMARK_OVERLAP_MS); // readWatermark_ subtracts the overlap again
   Logger.log('Watermark rewound to ' + new Date(target) +
     ' — re-reading everything since then now.');
-  processQuoteLeads();
+  REWIND_RUN = true;
+  try { processQuoteLeads(); } finally { REWIND_RUN = false; }
 }
 
 // Why did THIS email never become a lead? Put anything that identifies it in
@@ -803,7 +946,7 @@ function diagnoseThread() {
       // What the message says about itself, which is what decides an
       // unlabelled thread — printed per message because a forward and its
       // original can disagree.
-      var bodyCode = codeFromMessageText_(m.getPlainBody(), m.getFrom());
+      var bodyCode = codeFromMessageText_(m.getPlainBody(), m.getFrom(), recipientsOf_(m), m.getSubject());
       Logger.log('    msg ' + (j + 1) + '  ' + m.getDate() +
         '  | newer than watermark: ' + (m.getDate().getTime() > cutoff) +
         '  | site from body: ' + (bodyCode || 'NONE') +
@@ -852,8 +995,8 @@ function clearNeedsSiteLabel() {
 // hand; that's what this does. (It found five real leads the first time, all
 // forwarded customer emails whose address lived only in the From: header.)
 //
-// Manual-only, never on a trigger. Threads it still can't read go straight back
-// to Unmatched, so running it twice costs nothing and changes nothing.
+// Also run once a day by dailyCatchUp. Threads it still can't post stay in
+// Unmatched, so running it twice costs nothing and changes nothing.
 function retryUnmatched() {
   var start = Date.now();
   var processedLabel = getOrCreateLabel_(PROCESSED_LABEL);
@@ -868,10 +1011,11 @@ function retryUnmatched() {
     if (!code) { stillStuck++; continue; } // no site label at all — leave it alone
 
     var messages = thread.getMessages();
+    if (machineOnly_(messages)) continue; // DMARC & co.: never posted and NO ZeeOps label (owner, 2026-10-22: only mail that reached ZeeOps gets one)
     var handledAny = false;
     for (var m = 0; m < messages.length; m++) {
-      var parsed = parseLeadBody_(messages[m].getPlainBody());
-      if (!parsed.email && !parsed.phone) continue;
+      var parsed = leadFromMessage_(messages[m]);
+      if (!parsed) continue;
       if (postLead_(code, parsed, messages[m].getDate(), messages[m])) { sent++; handledAny = true; }
     }
     if (handledAny) { thread.removeLabel(skippedLabel); thread.addLabel(processedLabel); }
@@ -1041,6 +1185,50 @@ function isIgnored_(thread) {
   return labelNamesOf_(thread).indexOf(IGNORE_LABEL) !== -1;
 }
 
+// Mail no person wrote and no customer sent: DMARC aggregate reports
+// (Microsoft, Yahoo, Google — "Report Domain: example.com Submitter:
+// …"), bounces, postmaster notices. A Gmail filter files them under the site
+// whose domain they name, so they carried a site label, parsed to the
+// reporter's address and were posted; ZeeOps dropped them as spam, the post
+// "succeeded", and the thread got ZeeOps/Processed — which read, in the
+// mailbox, as if ZeeOps had taken a DMARC report as a lead (owner, 17 Oct
+// 2026: "ye zeeops men nahi ana chahie"). Now the thread is never posted and
+// gets ZeeOps/Ignore instead, so it is never opened again either.
+function isMachineMessage_(msg) {
+  var from = String(msg.getFrom() || '').toLowerCase();
+  var subject = String(msg.getSubject() || '');
+  if (/dmarc|mailer-daemon|postmaster@/.test(from)) return true;
+  if (/report[- ]domain\s*:[^\n]*submitter\s*:|\bDMARC\b/i.test(subject)) return true;
+  var head = String(msg.getPlainBody() || '').slice(0, 800);
+  return /DMARC (aggregate )?report|aggregate DMARC report|This domain has a DMARC record/i.test(head);
+}
+// Written by a person, to us — not a newsletter, notification, receipt or
+// our own mail. Used only for hand-written mail to one of our site addresses.
+function isPersonalMail_(msg) {
+  if (isMachineMessage_(msg)) return false;
+  var from = String(msg.getFrom() || '').toLowerCase();
+  var addr = (from.match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/) || [''])[0];
+  if (!addr || isOwnAddress_(addr)) return false;
+  var me = '';
+  try { me = String(Session.getActiveUser().getEmail() || '').toLowerCase(); } catch (e) {}
+  if (me && addr === me) return false;
+  if (/^(no-?reply|do-?not-?reply|notifications?|notify|alerts?|mailer|bounces?|news(letter)?|marketing|billing|invoices?|receipts?|support|hello@(mail|e|em)\.|info@(mail|e|em)\.)/.test(addr)) return false;
+  if (/@(.*\.)?(google|googlemail|youtube|vercel|github|namecheap|cloudflare|paypal|stripe|wise|facebookmail|linkedin|shopify|wordpress|godaddy|hostinger|siteground|mailchimp|hubspot|zoom|slack|apple|microsoft|amazon(ses)?|meta|twilio|calendly)\.com$/.test(addr)) return false;
+  // Bulk mail is told apart by its body, NOT by getHeader(): every getHeader
+  // call is a Gmail call, and four of them per message helped exhaust the
+  // daily allowance on 23 Oct 2026.
+  if (/\bunsubscribe\b|manage (your )?(email )?preferences|view (this email )?in (your )?browser/i.test(String(msg.getPlainBody() || '').slice(-3000))) return false;
+  return true;
+}
+
+function machineOnly_(messages) {
+  if (!messages.length) return false;
+  for (var i = 0; i < messages.length; i++) if (!isMachineMessage_(messages[i])) return false;
+  return true;
+}
+var ignoreLabelCache_ = null;
+function ignoreLabel_() { return ignoreLabelCache_ || (ignoreLabelCache_ = getOrCreateLabel_(IGNORE_LABEL)); }
+
 function isHandled_(thread) {
   var names = labelNamesOf_(thread);
   for (var i = 0; i < names.length; i++) {
@@ -1096,17 +1284,18 @@ function sweepCheckoutLabel_(start, processedLabel, skippedLabel, max, deep) {
     // A site-code label on the thread still wins over the subject's store name.
     var code = matchSiteCode_(thread);
     var messages = lookbackMessages_(thread, cutoff);
+    if (machineOnly_(messages)) continue; // DMARC & co.: never posted and NO ZeeOps label (owner, 2026-10-22: only mail that reached ZeeOps gets one)
     var handledAny = false, considered = 0;
     for (var m = 0; m < messages.length; m++) {
       considered++;
       if (!code) continue;
-      var parsed = parseLeadBody_(messages[m].getPlainBody());
-      if (!parsed.email && !parsed.phone) continue;
+      var parsed = leadFromMessage_(messages[m]);
+      if (!parsed) continue;
       if (postLead_(code, parsed, messages[m].getDate(), messages[m])) { out.sent++; handledAny = true; }
     }
     if (considered === 0) continue;
-    if (handledAny) addLabel_(thread, processedLabel);
-    else { addLabel_(thread, skippedLabel); out.skipped++; }
+    if (handledAny) { try { thread.removeLabel(skippedLabel); } catch (e) {} addLabel_(thread, processedLabel); }
+    else { alertUnmatched_(thread, code, code ? 'the post to ZeeOps failed' : 'checkout from a store name the script does not know'); addLabel_(thread, skippedLabel); out.skipped++; }
   }
   return out;
 }
@@ -1161,52 +1350,6 @@ var SITE_NAMED_MARKERS = [
   /(?:Submitted|Sent) from:?\s+([A-Za-z0-9.-]+\.[A-Za-z]{2,})\s*$/im,
 ];
 
-// The sender's DISPLAY NAME -> our site code. THE REASON THIS FILE NEEDS A
-// RESOLVER THE OTHER ONE DOESN'T: all five of these sites mail through a Gmail
-// account — "The Volleyball Uniforms <something@gmail.com>" — so the sending
-// domain is gmail.com and identifies nothing, and several of their forms write
-// no "Page URL:" footer either. Without this, the ONLY thing that can place
-// their mail is a Gmail label somebody remembered to apply.
-//
-// A display name is WEAKER EVIDENCE than everything else in this file: a label
-// and a form's own footer cannot be faked by a stranger, a From header can. So
-// this is the one resolver that is not trusted on its own — the body must also
-// have the shape of a submitted form (looksLikeFormSubmission_: two or more
-// field lines) before a display name is allowed to name a site. Spam would have
-// to impersonate the site's own mailer AND arrive as a filled-in quote form, at
-// which point the server's own spam rules are what stands in the way, as they
-// do for every other path here.
-var SENDER_NAME_CODES = {
-  'texas football uniforms': 'TFU',
-  'the texas football uniforms': 'TFU',
-  'the volleyball uniforms': 'TVU',
-  'volleyball uniforms': 'TVU',
-  'california soccer jerseys': 'CSJ',
-  'florida basketball jerseys': 'FBJ',
-  'the baseball jerseys': 'TBJ',
-  'baseball jerseys': 'TBJ',
-  // The exact From names the newer sites' form code sends with (read from each
-  // repo's mail helper, 2026-11-17).
-  'zee sports wear': 'ZSW',
-  'california baseball jerseys': 'CABJ',
-  'california basketball jerseys': 'CABK',
-  'the football uniforms': 'TFBU',
-  'the hockey uniforms': 'THU',
-  'the basketball uniforms': 'TBKU',
-  'california hockey jerseys': 'CAHJ',
-  'the rugby uniforms': 'TRU',
-};
-
-// The display-name half of a From header: `Name <addr@host>` -> `name`.
-function senderDisplayName_(fromHeader) {
-  return String(fromHeader || '').replace(/<[^>]*>/g, '').replace(/["']/g, '').trim().toLowerCase();
-}
-
-function codeFromSenderName_(fromHeader) {
-  var code = SENDER_NAME_CODES[senderDisplayName_(fromHeader)];
-  return code && !isIgnoredLeaf_(code) ? code : null;
-}
-
 /**
  * Which of OUR sites did this message come from, judged from the message
  * itself rather than from a Gmail label?
@@ -1218,16 +1361,54 @@ function codeFromSenderName_(fromHeader) {
  *   1. a form's own "this is the page it was submitted from" line
  *   2. a form's own "new quote request from <domain>" line
  *   3. the sending address's domain (noreply@<one of our sites>) — note this
- *      resolves nothing for a site that mails through Gmail, which is all five
- *      of these
+ *      resolves nothing for a site that mails through Gmail, which is all of
+ *      these
  *   4. the sender's display name, but only when the body is a filled-in form
- *      (see SENDER_NAME_CODES) — this is the one that carries these five
- *   5. LAST RESORT: any URL in the body pointing at one of our domains — and
+ *      (see SENDER_NAME_CODES) — this is the one that carries these sites
+ *   5. (not in this function) OUR OWN address in To/Cc places a person's
+ *      hand-written email — see the direct-mail pass in processQuoteLeads.
+ *   6. LAST RESORT: any URL in the body pointing at one of our domains — and
  *      only when the whole body points at exactly ONE of them. Two different
  *      sites in one body is ambiguous, and filing a lead under the wrong site
  *      is worse than not filing it, so ambiguity returns null.
  */
-function codeFromMessageText_(body, fromHeader) {
+/**
+ * The site OUR OWN RECIPIENT ADDRESS names.
+ *
+ * A cold enquiry written by hand — an RFQ, a supplier pitch, a buyer who found
+ * the address on the site — says nothing about which of our sites it is for,
+ * except in the one place nobody thinks to read: who it was addressed to.
+ * "To: info@<one of our sites>" is that site and no other.
+ *
+ * (A large RFQ once sat unmatched for exactly this reason: the sender's domain
+ * was theirs, the body never named us, and the only mention of us was the To
+ * line.)
+ *
+ * Resolved through SITE_DOMAINS like everything else, so it can only ever name
+ * a site we own, and ambiguity (two of our addresses on one mail) returns null
+ * rather than guessing.
+ */
+function recipientsOf_(message) {
+  try { return [message.getTo(), message.getCc()].join(' '); } catch (e) { return ''; }
+}
+
+function codeFromOwnRecipient_(toHeader) {
+  var text = String(toHeader || '').toLowerCase();
+  if (!text) return null;
+  var found = null;
+  for (var code in SITE_DOMAINS) {
+    if (isIgnoredLeaf_(code)) continue;
+    // The WHOLE domain: "@example.co" must not match info@example.co.uk, which
+    // would be a different site (or not ours at all).
+    var dom = SITE_DOMAINS[code].toLowerCase().replace(/[.]/g, '\\.');
+    if (!new RegExp('@' + dom + '(?![a-z0-9.-])').test(text)) continue;
+    if (found && found !== code) return null;
+    found = code;
+  }
+  return found;
+}
+
+function codeFromMessageText_(body, fromHeader, toHeader, subject) {
   var text = String(body || '');
   var i, m, code;
 
@@ -1248,6 +1429,13 @@ function codeFromMessageText_(body, fromHeader) {
   // See SENDER_NAME_CODES for why this one alone needs that guard.
   code = codeFromSenderName_(fromHeader);
   if (code && looksLikeFormSubmission_(text)) return code;
+
+  // toHeader is deliberately NOT read here (see codeFromOwnRecipient_): a
+  // person's own email to info@<site> is placed by the sweep's direct-mail
+  // pass, never by this function.
+
+  code = codeFromSiteNamedSender_(fromHeader, subject);
+  if (code) return code;
 
   // Guarded, because "a link to one of our sites" on its own is not evidence
   // of a lead — a deploy notification, an invoice or our own newsletter all
@@ -1602,6 +1790,11 @@ function looksLikeName_(line) {
 }
 
 function parseLeadBody_(body) {
+  // Inline images in a hand-written email leave "[cid:image001.png@01DD65B5.BCF2D620]"
+  // in the plain text, which looks like an address: two leads (Olivia/Veritiv,
+  // Cory/Sazerac, Oct 2026) got "image001.png@01DD…" as their email and could
+  // never be answered. Strip content-ids before anything reads the body.
+  body = String(body || '').replace(/\[?cid:[^\]\s>]+\]?/gi, '');
   var lines = body.split('\n').map(function (l) { return l.trim(); }).filter(function (l) { return l.length > 0; });
   var emailRe = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
   var phoneRe = /^[+()\-.\s\d]{7,20}$/;
@@ -1630,6 +1823,15 @@ function parseLeadBody_(body) {
     // though every field was right there. Rewriting the line to the canonical
     // "Label: value" shape here fixes every matcher below at once.
     // A bullet ("* Item") can't match: the closing asterisk is required.
+    // One site mails a two-column table with
+    // lower-case labels and no colon at all: "name Monica Baalmann", "phone
+    // 3168413025", "details 9 x 12, luxury finish…". Read as free text, the
+    // first line ("form Quick quote") became the name AND the product and the
+    // phone was lost. Exact lower-case field words only, so a sentence that
+    // happens to start with "Name" or "Email" is left alone.
+    var tm = line.match(/^(form|name|email|phone|product|quantity|details|company|message|page)\s+(\S.*)$/);
+    if (tm) line = tm[1].charAt(0).toUpperCase() + tm[1].slice(1) + ': ' + tm[2].trim();
+
     var em = line.match(/^\*{1,2}\s*([A-Za-z][A-Za-z \-&]{0,30}?)\s*:?\s*\*{1,2}\s*(.*)$/);
     if (em) {
       var emValue = em[2].trim();
@@ -1735,36 +1937,156 @@ function parseLeadBody_(body) {
 }
 
 // The ARTWORK the form attached, base64 for the webhook. Only types the
-// dashboard can store (lib/attachment.ts's list), at most 5 files / 10MB each
-// / 20MB together — bigger ones stay in Gmail rather than failing the post.
+// dashboard can store (lib/attachment.ts's list), at most 5 files.
+//
+// SIZE: the webhook runs on Vercel, which refuses any request body over 4.5MB
+// with a 413 BEFORE our code sees it — and base64 adds a third. The old budget
+// (10MB a file, 20MB together) therefore turned every lead with a phone photo
+// or a print PDF into a failed post, and the thread into ZeeOps/Unmatched: four
+// real leads sat there on one day in Oct 2026, each a quote with photos or a
+// print PDF attached. Files now share a ~3MB raw budget; anything over it
+// stays in Gmail and is NAMED on the lead, so the agent knows to look there.
 // Costs Gmail calls ONLY on a message that is actually being posted as a lead,
 // so it cannot touch the quota story (§CLAUDE.md) for ordinary sweep runs.
 var ATTACH_MIMES = { 'image/jpeg': 1, 'image/jpg': 1, 'image/png': 1, 'image/gif': 1, 'image/webp': 1, 'image/svg+xml': 1, 'application/pdf': 1 };
+var ATTACH_BUDGET_BYTES = 3 * 1024 * 1024;
 function attachmentsFor_(msg) {
-  if (!msg) return [];
-  var out = [];
+  return attachmentPlan_(msg).files;
+}
+function attachmentPlan_(msg) {
+  var out = [], left = [];
+  if (!msg) return { files: out, left: left };
   var total = 0;
   try {
     var atts = msg.getAttachments();
-    for (var i = 0; i < atts.length && out.length < 5; i++) {
+    for (var i = 0; i < atts.length; i++) {
       var a = atts[i];
       var mime = String(a.getContentType() || '').toLowerCase().split(';')[0];
       var size = a.getSize();
-      if (!ATTACH_MIMES[mime]) continue;
-      if (size <= 0 || size > 10 * 1024 * 1024) continue;
-      if (total + size > 20 * 1024 * 1024) break;
+      if (!ATTACH_MIMES[mime] || size <= 0) continue;
+      if (out.length >= 5 || total + size > ATTACH_BUDGET_BYTES) {
+        left.push(a.getName() + ' (' + (Math.round(size / 104857.6) / 10) + ' MB)');
+        continue;
+      }
       total += size;
       out.push({ name: a.getName(), mime: mime, data: Utilities.base64Encode(a.getBytes()) });
     }
   } catch (err) {
     Logger.log('attachmentsFor_ error (lead still posted without files): ' + err);
   }
-  return out;
+  return { files: out, left: left };
+}
+
+// ── Never park a lead silently (14 Oct 2026) ─────────────────────────────────
+// "ZeeOps/Unmatched" used to be where a site-labelled enquiry went when the
+// parser found no email or phone — and nobody looked there. Leads sat in it
+// for weeks. Now a site-labelled message ALWAYS becomes a lead:
+//   1. the form's own Email/Phone lines (parseLeadBody_), else
+//   2. the Reply-To / From address, when it is not one of ours (forms set
+//      Reply-To to the customer; a customer's direct email has them in From), else
+//   3. posted as `unreadable` — stored with no contact, flagged, and pushed to
+//      the dashboard so somebody opens it in Gmail.
+// The only message skipped is our OWN reply sitting in the thread.
+// Returns null for that, otherwise a parsed lead.
+function leadFromMessage_(msg, byHand) {
+  var plain = msg.getPlainBody();
+  var parsed = parseLeadBody_(plain);
+  // Not written by hand = a form notice: the body is the only source of the
+  // customer's contact, as it has always been in this file. See the generator.
+  if (!byHand && (parsed.email || parsed.phone)) return parsed;
+  if (parsed.email) {
+    // A hand-written email (no form fields): the body has no "Name:" line, so
+    // whatever the parser guessed is a sentence fragment ("like a close
+    // match." — Armando Yanes Jr, 29 Oct 2026). The sender's display name is right.
+    if (!looksLikeFormSubmission_(plain)) {
+      var fromHdr = String(msg.getFrom() || '');
+      var fromAddr0 = (fromHdr.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/) || [''])[0].toLowerCase();
+      // Hand-written mail relayed by a Google Group ("Norty Cohen via Some
+      // Group <group@…>", customer in Reply-To): the sender is the Reply-To,
+      // never an address that happens to sit in the body. One enquiry was
+      // once filed under a colleague's address lifted from a tracking link in
+      // the sender's signature.
+      var rtHdr = String(msg.getReplyTo() || '');
+      var rtAddr = (rtHdr.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/) || [''])[0];
+      if (rtAddr && !isOwnAddress_(rtAddr) && fromAddr0 && isOwnAddress_(fromAddr0) && /\svia\s/i.test(fromHdr)) {
+        parsed.email = rtAddr;
+        var rtName = rtHdr.replace(/<[^>]*>/, '').replace(/["']/g, '').trim();
+        if (!rtName || rtName.indexOf('@') !== -1) rtName = fromHdr.replace(/<[^>]*>/, '').replace(/\s+via\s+.*$/i, '').replace(/["']/g, '').trim();
+        if (rtName && rtName.indexOf('@') === -1) parsed.name = rtName;
+        return parsed;
+      }
+      var nm0 = fromHdr.replace(/<[^>]*>/, '').replace(/\s+via\s+.*$/i, '').replace(/["']/g, '').trim();
+      if (fromAddr0 && fromAddr0 === String(parsed.email).toLowerCase() && nm0 && nm0.indexOf('@') === -1) parsed.name = nm0;
+    }
+    return parsed;
+  }
+  // A phone in a hand-written email's signature is not the whole contact: the
+  // sender's address still has to come from Reply-To/From below, or the lead
+  // has no email and cannot be deduped or answered (Westend RFQ, 24 Oct 2026).
+  var emailRe = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
+  var subject = String(msg.getSubject() || '');
+  var from = String(msg.getFrom() || '');
+  var fromAddr = (from.match(emailRe) || [''])[0].toLowerCase();
+  var me = '';
+  try { me = String(Session.getActiveUser().getEmail() || '').toLowerCase(); } catch (e) {}
+  if (fromAddr && me && fromAddr === me) return null;              // our reply in the thread
+  // Mail to info@<site> may reach us through a Google Group, which rewrites
+  // From to the group's own address ("someone via Some Group <group@…>") and
+  // keeps the customer in Reply-To. A customer's "RE:" follow-up then looks
+  // exactly like our own reply and would be skipped. Relayed mail is theirs.
+  var fromDisplay = from.replace(/<[^>]*>/, '').replace(/["']/g, '').trim();
+  var replyHit = String(msg.getReplyTo() || '').match(emailRe);
+  var relayed = !!(replyHit && !isOwnAddress_(replyHit[0])) || /\svia\s/i.test(fromDisplay);
+  if (fromAddr && isOwnAddress_(fromAddr) && /^\s*(re|fwd?|aw)\s*:/i.test(subject) && !relayed) return null;
+  var heads = byHand ? [String(msg.getReplyTo() || ''), from] : [];
+  for (var i = 0; i < heads.length; i++) {
+    var hit = heads[i].match(emailRe);
+    if (hit && !isOwnAddress_(hit[0])) {
+      parsed.email = hit[0];
+      parsed.unreadable = false;
+      // A hand-written email has no "Name:" field, so whatever the parser
+      // guessed from the body is a sentence, not a name — use the sender's.
+      if (!parsed.name || !looksLikeFormSubmission_(plain)) {
+        var nm = heads[i].replace(/<[^>]*>/, '').replace(/["']/g, '').trim();
+        // Reply-To is usually a bare address; the group's From line still
+        // carries what the sender calls themselves, before " via ".
+        if ((!nm || nm.indexOf('@') !== -1) && /\svia\s/i.test(fromDisplay)) nm = fromDisplay.replace(/\s+via\s+.*$/i, '').trim();
+        if (nm && nm.indexOf('@') === -1) parsed.name = nm;
+      }
+      return parsed;
+    }
+  }
+  if (parsed.phone) return parsed;   // no usable address, but a number to call
+  parsed.unreadable = true;
+  parsed.message = 'Needs a look: ZeeOps could not find an email or phone in this enquiry. Open it in Gmail.\n' +
+    'Subject: ' + subject + '\n\n' + String(parsed.message || plain || '').slice(0, 1800);
+  return parsed;
+}
+
+// Tells the dashboard a thread just went into ZeeOps/Unmatched, so it is seen
+// the same hour instead of whenever somebody next opens that label.
+function alertUnmatched_(thread, code, why) {
+  try {
+    var names = labelNamesOf_(thread);
+    if (names && names.indexOf(SKIPPED_LABEL) !== -1) return; // already alerted when it was first parked
+    UrlFetchApp.fetch(WEBHOOK_URL, {
+      method: 'post', contentType: 'application/json',
+      headers: { 'x-quote-secret': webhookSecret_() },
+      payload: JSON.stringify({ alert: true, siteCode: code || null, subject: String(thread.getFirstMessageSubject() || ''), why: why }),
+      muteHttpExceptions: true,
+    });
+  } catch (e) {
+    Logger.log('alertUnmatched_ error: ' + e);
+  }
 }
 
 function postLead_(siteCode, parsed, receivedDate, msg) {
-  try {
-    var res = UrlFetchApp.fetch(WEBHOOK_URL, {
+  var plan = attachmentPlan_(msg);
+  var note = plan.left.length
+    ? '\n\nAttachments too large to bring in (open the original email in Gmail): ' + plan.left.join(', ')
+    : '';
+  var send = function (files, extra) {
+    return UrlFetchApp.fetch(WEBHOOK_URL, {
       method: 'post',
       contentType: 'application/json',
       headers: { 'x-quote-secret': webhookSecret_() },
@@ -1774,13 +2096,24 @@ function postLead_(siteCode, parsed, receivedDate, msg) {
         email: parsed.email,
         phone: parsed.phone,
         product: parsed.product,
-        message: parsed.message,
+        message: String(parsed.message || '') + extra,
         receivedAt: receivedDate.toISOString(),
-        attachments: attachmentsFor_(msg),
+        unreadable: parsed.unreadable === true,
+        attachments: files,
       }),
       muteHttpExceptions: true,
     });
+  };
+  try {
+    var res = send(plan.files, note);
     var code = res.getResponseCode();
+    // 413 = the body was still too big for Vercel. The lead matters more than
+    // its files: post it bare, naming every file, rather than lose it.
+    if (code === 413 && plan.files.length) {
+      var names = plan.files.map(function (f) { return f.name; }).concat(plan.left);
+      res = send([], '\n\nAttachments too large to bring in (open the original email in Gmail): ' + names.join(', '));
+      code = res.getResponseCode();
+    }
     if (code === 200) return true;
     Logger.log('postLead_ failed (' + code + '): ' + res.getContentText());
     return false;

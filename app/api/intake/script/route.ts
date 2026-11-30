@@ -24,5 +24,9 @@ export async function GET(req: NextRequest) {
     ? 'sports-quote-intake-apps-script.gs'
     : 'quote-intake-apps-script.gs'
   const src = readFileSync(path.join(process.cwd(), 'scripts', file), 'utf8')
+  // The request log shows the path but not the query, so there was no way to
+  // tell whether the sports mailbox really runs its loader (30 Nov 2026). One
+  // line per fetch: which engine, which version, and who asked.
+  console.log(`[intake-script] served ${file} ${src.match(/var SCRIPT_VERSION = '([^']+)'/)?.[1] ?? '?'} to ${ok ? 'a loader' : 'an admin'}`)
   return new NextResponse(src, { headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } })
 }

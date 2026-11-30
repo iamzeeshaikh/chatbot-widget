@@ -642,7 +642,18 @@ On 2026-07-24 it pinned CPU at 95% because the conversations endpoint scanned th
   it re-swaps the roster onto the same engine, then fails the build if a single packaging
   site, code, domain or store name survives anywhere in the output, comments included.
   Two hand-forked copies would drift, and a parser fix landing in only one of them is
-  exactly this project's recurring bug. Sports mail needs a resolver packaging does not:
+  exactly this project's recurring bug. (It happened anyway: the generator broke on a
+  roster comment, the sports file was patched by hand on 17 Nov and stayed on the
+  September engine until 30 Nov, without the direct-mail pass. The generator now slices
+  the roster blocks by their ends and writes every sports table from ONE `SPORTS` list
+  at its top: add a sports site there, never in the output.) The sports engine differs
+  from packaging's on purpose in three places, each explained in the generator: the
+  recipient address places only a person's hand-written email (the direct-mail pass),
+  never a form; a form's contact is read from its body only, headers are believed only
+  for hand-written mail (`leadFromMessage_(msg, byHand)`), because sports form notices
+  come from unlisted Gmail accounts and a quarter of sports leads are phone-only; and a
+  form-shaped message is never taken by the direct-mail pass. A Bcc-only email (no To
+  or Cc naming a site address) is still not placed. Sports mail needs a resolver packaging does not:
   all five sites send **through Gmail accounts**, so the sending domain identifies
   nothing — hence `SENDER_NAME_CODES`, the only rule here that also demands the body be
   a filled-in form, because a display name is the one piece of evidence a stranger can
