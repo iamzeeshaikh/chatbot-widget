@@ -18,7 +18,7 @@
 // a standard member sees a smaller screen rather than a broken one.
 
 import { useEffect, useMemo, useState } from 'react'
-import { ArrowDown, ArrowUp, ChevronsUpDown, Download, RefreshCw } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, ChevronsUpDown, Download, RefreshCw } from 'lucide-react'
 import {
   describeRange, formatDateTime, formatShortDate, formatShortDateTime, formatTime, pktCustomRange,
   pktDateTimeToUtc, pktDayKey, pktDayKeyOffset, pktDaysInRange, pktMonthOf, pktMonthRange, timeAgo,
@@ -35,7 +35,9 @@ interface Lead {
   session_id?: string | null; stage?: string; owner?: string | null; notALead?: boolean
 }
 interface SiteInfo { site_id: string; name: string | null }
-interface AnalyticsRes { points: { label: string; visitors: number; chats: number; picked?: number }[] }
+interface AnalyticsPoint { label: string; visitors: number; chats: number; unique?: number; picked?: number; notPicked?: number }
+interface AnalyticsRes { points: AnalyticsPoint[]; totalUnique?: number }
+type TrafficRange = 'hourly' | 'daily' | 'weekly' | 'monthly'
 interface PerfAgent {
   id: string; email: string; builtin: boolean; former: boolean; handled: number; replies: number
   avgResponseMs: number | null; slowReplies: number; measuredReplies: number; leads: number
@@ -107,18 +109,33 @@ function useApi<T>(url: string | null, nonce = 0): Api<T> {
 }
 
 // ── Date range ───────────────────────────────────────────────────────────────
-type Preset = 'last-7' | 'last-30' | 'this-month' | 'last-month' | 'custom'
+type Preset = 'last-7' | 'last-30' | 'this-month' | 'last-month' | 'month' | 'custom'
 const PRESETS: { key: Preset; label: string }[] = [
   { key: 'last-7', label: 'Last 7 days' },
   { key: 'last-30', label: 'Last 30 days' },
   { key: 'this-month', label: 'This month' },
   { key: 'last-month', label: 'Last month' },
+  { key: 'month', label: 'Pick a month' },
   { key: 'custom', label: 'Custom range' },
 ]
 
 /** The first and last Karachi day (inclusive) a preset covers. */
-function presetDays(preset: Preset, customFrom: string, customTo: string): { from: string; to: string } | null {
+/** "2026-11" moved by whole months. */
+function shiftMonth(ym: string, delta: number): string {
+  const [y, m] = ym.split('-').map(Number)
+  const d = new Date(Date.UTC(y, m - 1 + delta, 1))
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`
+}
+
+function presetDays(preset: Preset, customFrom: string, customTo: string, month: string): { from: string; to: string } | null {
   const today = pktDayKeyOffset(0)
+  if (preset === 'month') {
+    const [y, m] = month.split('-').map(Number)
+    if (!y || !m || `${month}-01` > today) return null
+    const last = pktDayKey(new Date(new Date(pktMonthRange(y, m).to).getTime() - 1000))
+    // The running month stops at today: later days have nothing to count yet.
+    return { from: `${month}-01`, to: last > today ? today : last }
+  }
   if (preset === 'last-7') return { from: pktDayKeyOffset(-6), to: today }
   if (preset === 'last-30') return { from: pktDayKeyOffset(-29), to: today }
   if (preset === 'this-month') return { from: `${today.slice(0, 8)}01`, to: today }
@@ -156,7 +173,10 @@ function Section({ title, sub, actions, children }: { title: string; sub?: strin
   )
 }
 
-function Tile({ label, value, sub, loading, onOpen }: { label: string; value: string; sub?: string; loading?: boolean; onOpen?: () => void }) {
+const SLOW_MS = 120000
+const TILE_TONE = { warn: 'text-[#ad5918]', bad: 'text-[#cc3340]' } as const
+
+function Tile({ label, value, sub, loading, onOpen, tone }: { label: string; value: string; sub?: string; loading?: boolean; onOpen?: () => void; tone?: 'warn' | 'bad' }) {
   return (
     <div className="px-4 py-3 min-w-0">
       <p className="text-[11px] font-semibold uppercase tracking-wide text-[#68737d] truncate">{label}</p>
@@ -164,7 +184,7 @@ function Tile({ label, value, sub, loading, onOpen }: { label: string; value: st
         {loading ? <Skel w="w-16" />
           : onOpen
             ? <button type="button" onClick={onOpen} aria-label={`${label}: ${value}. Show the list`} className="text-[22px] leading-none font-semibold tabular-nums text-[#1f73b7] hover:underline outline-none focus-visible:ring-2 focus-visible:ring-[#1f73b7]/40 rounded">{value}</button>
-            : <p className="text-[22px] leading-none font-semibold tabular-nums text-[#2f3941]">{value}</p>}
+            : <p className={`text-[22px] leading-none font-semibold tabular-nums ${tone ? TILE_TONE[tone] : 'text-[#2f3941]'}`}>{value}</p>}
       </div>
       <p className="text-[12px] text-[#68737d] h-4 truncate" title={sub}>{loading ? '' : sub}</p>
     </div>
@@ -328,16 +348,17 @@ function CountList({ title, rows }: { title: string; rows: Count[] }) {
   )
 }
 
-/** One day's visits split by site, and — where the workspace has it — one
- *  site's visits split by source, page, country and device. */
-function TrafficDrawer({ day, bucket, canDrill, onClose }: { day: string; bucket: number; canDrill: boolean; onClose: () => void }) {
+/** One point of the traffic figures (an hour, a day, a week or a month) split
+ *  by site, and — where the workspace has it — one site's visits split by
+ *  source, page, country and device. */
+function TrafficDrawer({ range, bucket, label, canDrill, onClose }: { range: TrafficRange; bucket: number; label: string; canDrill: boolean; onClose: () => void }) {
   const [site, setSite] = useState<{ id: string; name: string } | null>(null)
-  const base = `/api/admin/analytics/breakdown?range=daily&bucket=${bucket}`
+  const base = `/api/admin/analytics/breakdown?range=${range}&bucket=${bucket}`
   const sites = useApi<BreakdownRes>(base)
   const detail = useApi<SiteDetailRes>(site ? `${base}&site=${encodeURIComponent(site.id)}` : null)
   const d = detail.data?.detail
   return (
-    <Drawer title={site ? `${site.name} · ${dayLabel(day)}` : `Visitors by site · ${dayLabel(day)}`} onClose={onClose} width={520}>
+    <Drawer title={site ? `${site.name} · ${label}` : `Visitors by site · ${label}`} onClose={onClose} width={560}>
       {site ? (
         <>
           <button type="button" className={BTN_PLAIN} onClick={() => setSite(null)}>Back to all sites</button>
@@ -347,12 +368,12 @@ function TrafficDrawer({ day, bucket, canDrill, onClose }: { day: string; bucket
           {d && (
             <>
               <dl className="mt-4 grid grid-cols-3 gap-3 text-[13px]">
-                {([['Visits', d.visits], ['People', d.unique], ['Chats', detail.data?.chats ?? 0], ['Picked up', d.picked], ['New', d.newVisitors], ['Returning', d.returning]] as [string, number][]).map(([k, v]) => (
-                  <div key={k}><dt className="text-[11px] font-semibold uppercase tracking-wide text-[#68737d]">{k}</dt><dd className="text-[16px] font-semibold tabular-nums text-[#2f3941]">{num(v)}</dd></div>
+                {([['Visits', d.visits], ['People', d.unique], ['Chats', detail.data?.chats ?? 0], ['Picked up', d.picked], ['Not picked up', d.notPicked], ['New / returning', `${num(d.newVisitors)} / ${num(d.returning)}`]] as [string, number | string][]).map(([k, v]) => (
+                  <div key={k}><dt className="text-[11px] font-semibold uppercase tracking-wide text-[#68737d]">{k}</dt><dd className="text-[16px] font-semibold tabular-nums text-[#2f3941]">{typeof v === 'number' ? num(v) : v}</dd></div>
                 ))}
               </dl>
-              {d.crawler > 0 && <p className="mt-2 text-[12px] text-[#68737d]">{num(d.crawler)} of these visits came from search-engine crawlers.</p>}
-              {d.visits === 0 && <div className="mt-4"><Empty text="This site had no visits on this day." /></div>}
+              <p className="mt-2 text-[12px] text-[#68737d]">Returning means the browser had visited this site before.{d.crawler > 0 ? ` ${num(d.crawler)} of these visits came from search-engine crawlers: they are counted as the chart counts them, but they are not customers.` : ''}</p>
+              {d.visits === 0 && <div className="mt-4"><Empty text="This site had no visits in this period." /></div>}
               <CountList title="Sources" rows={d.sources} />
               <CountList title="Landing pages" rows={d.landingPages} />
               <CountList title="Pages viewed" rows={d.pagesViewed} />
@@ -366,29 +387,39 @@ function TrafficDrawer({ day, bucket, canDrill, onClose }: { day: string; bucket
           {sites.status === 'loading' && <p className="text-[13px] text-[#68737d]">Loading…</p>}
           {sites.status === 'forbidden' && <Notice text="The per-site breakdown is not available on this account." />}
           {sites.status === 'error' && <Notice bad text={sites.error} />}
-          {sites.data && (sites.data.sites.length === 0 ? <Empty text="No site recorded a visit or a chat on this day." /> : (
+          {sites.data?.total && sites.data.sites.length > 0 && (
+            <dl className="mb-4 grid grid-cols-5 gap-3 text-[13px]">
+              {([['Visits', sites.data.total.visits], ['People', sites.data.total.unique], ['Chats', sites.data.total.chats], ['Picked up', sites.data.total.picked], ['Not picked up', sites.data.total.notPicked]] as [string, number][]).map(([k, v]) => (
+                <div key={k}><dt className="text-[11px] font-semibold uppercase tracking-wide text-[#68737d]">{k}</dt><dd className="text-[16px] font-semibold tabular-nums text-[#2f3941]">{num(v)}</dd></div>
+              ))}
+            </dl>
+          )}
+          {sites.data && (sites.data.sites.length === 0 ? <Empty text="No site recorded a visit or a chat in this period." /> : (
             <div className="rounded-lg border border-[#d8dcde] overflow-x-auto">
               <table className="w-full text-[13px]">
-                <thead><tr className="bg-[#f8f9f9] text-left">{['Site', 'Visits', 'People', 'Chats', 'Picked up'].map((h, i) => <th key={h} scope="col" className={`${TH} ${i ? 'text-right' : ''}`}>{h}</th>)}</tr></thead>
+                <thead><tr className="bg-[#f8f9f9] text-left">{['Site', 'Visits', 'People', 'Chats', 'Picked up', 'Not picked up'].map((h, i) => <th key={h} scope="col" className={`${TH} ${i ? 'text-right' : ''}`}>{h}</th>)}</tr></thead>
                 <tbody>
                   {sites.data.sites.map((s) => (
                     <tr key={s.siteId} className="border-t border-[#e9ebed]">
-                      <td className={`${TD} max-w-[200px] truncate`}>
+                      <td className={`${TD} max-w-[200px]`}>
                         {canDrill
-                          ? <button type="button" className={LINK} onClick={() => setSite({ id: s.siteId, name: s.name })} aria-label={`${s.name}: show sources and pages`}>{s.name}</button>
-                          : <span className="font-medium text-[#2f3941]">{s.name}</span>}
+                          ? <button type="button" className={`${LINK} block max-w-full truncate text-left`} onClick={() => setSite({ id: s.siteId, name: s.name })} aria-label={`${s.name}: show sources and pages`}>{s.name}</button>
+                          : <span className="block truncate font-medium text-[#2f3941]">{s.name}</span>}
+                        {/* A bar, so the busiest site is plain without reading every number. */}
+                        <span className="mt-1 block h-[3px] rounded-sm bg-[#1f73b7]" style={{ width: `${(s.visits / Math.max(1, ...(sites.data?.sites ?? []).map((x) => x.visits))) * 100}%` }} aria-hidden />
                       </td>
                       <td className={`${TD} ${NUM}`}>{num(s.visits)}</td>
                       <td className={`${TD} ${NUM}`}>{num(s.unique)}</td>
                       <td className={`${TD} ${NUM}`}>{num(s.chats)}</td>
                       <td className={`${TD} ${NUM}`}>{num(s.picked)}</td>
+                      <td className={`${TD} ${NUM}`}>{num(s.notPicked)}</td>
                     </tr>
                   ))}
                 </tbody>
                 {sites.data.total && (
                   <tfoot><tr className="border-t border-[#d8dcde] bg-[#f8f9f9] font-semibold text-[#2f3941]">
                     <td className="px-3 py-2">All sites</td>
-                    {[sites.data.total.visits, sites.data.total.unique, sites.data.total.chats, sites.data.total.picked].map((v, i) => <td key={i} className={`px-3 py-2 ${NUM}`}>{num(v)}</td>)}
+                    {[sites.data.total.visits, sites.data.total.unique, sites.data.total.chats, sites.data.total.picked, sites.data.total.notPicked].map((v, i) => <td key={i} className={`px-3 py-2 ${NUM}`}>{num(v)}</td>)}
                   </tr></tfoot>
                 )}
               </table>
@@ -435,10 +466,10 @@ function PickupDrawer({ day, siteName, openChat, onClose }: { day: PerfDay; site
 }
 
 // ── The screen ───────────────────────────────────────────────────────────────
-type Tab = 'overview' | 'team' | 'month'
+type Tab = 'overview' | 'traffic' | 'team' | 'month'
 type Open =
   | { kind: 'leads'; title: string; leads: Lead[] }
-  | { kind: 'traffic'; day: string; bucket: number }
+  | { kind: 'traffic'; range: TrafficRange; bucket: number; label: string }
   | { kind: 'pickup'; day: PerfDay }
 
 export default function Reports({ me, openLead, openChat }: ZdScreenProps) {
@@ -447,11 +478,12 @@ export default function Reports({ me, openLead, openChat }: ZdScreenProps) {
   const [preset, setPreset] = useState<Preset>('last-30')
   const [customFrom, setCustomFrom] = useState('')
   const [customTo, setCustomTo] = useState('')
+  const [month, setMonth] = useState(() => pktDayKeyOffset(0).slice(0, 7))
   const [nonce, setNonce] = useState(0)
   const [open, setOpen] = useState<Open | null>(null)
   const [teamSeen, setTeamSeen] = useState(false)
 
-  const span = useMemo(() => presetDays(preset, customFrom, customTo), [preset, customFrom, customTo])
+  const span = useMemo(() => presetDays(preset, customFrom, customTo, month), [preset, customFrom, customTo, month])
   const range = useMemo(() => (span ? pktCustomRange(span.from, span.to) : null), [span])
   const days = useMemo(() => (range ? pktDaysInRange(range) : []), [range])
   // The 30 Karachi days the analytics endpoint's daily buckets cover, oldest
@@ -525,7 +557,8 @@ export default function Reports({ me, openLead, openChat }: ZdScreenProps) {
   const noSites = sites.status === 'ok' && (sites.data?.sites.length ?? 0) === 0
   const rangeText = range ? describeRange(range) : 'Pick a start and an end date'
 
-  const tabs: { key: Tab; label: string }[] = [{ key: 'overview', label: 'Overview' }, { key: 'team', label: 'Team' }, { key: 'month', label: 'Month-end' }]
+  const tabs: { key: Tab; label: string }[] = [{ key: 'overview', label: 'Overview' }, { key: 'traffic', label: 'Traffic' }, { key: 'team', label: 'Team' }, { key: 'month', label: 'Month-end' }]
+  const thisMonth = today.slice(0, 7)
 
   return (
     <main className="flex-1 min-w-0 overflow-y-auto text-[13px] text-[#2f3941]">
@@ -534,6 +567,13 @@ export default function Reports({ me, openLead, openChat }: ZdScreenProps) {
           <select value={preset} onChange={(e) => setPreset(e.target.value as Preset)} aria-label="Date range" className={`${INPUT} !w-auto !h-8 cursor-pointer`}>
             {PRESETS.map((p) => <option key={p.key} value={p.key}>{p.label}</option>)}
           </select>
+          {preset === 'month' && (
+            <>
+              <button type="button" className={`${BTN_PLAIN} !px-2`} onClick={() => setMonth((m) => shiftMonth(m, -1))} aria-label="Previous month" title="Previous month"><ChevronLeft size={14} aria-hidden /></button>
+              <input type="month" value={month} max={thisMonth} onChange={(e) => { if (e.target.value) setMonth(e.target.value) }} aria-label="Month" className={`${INPUT} !w-auto !h-8 tabular-nums`} />
+              <button type="button" className={`${BTN_PLAIN} !px-2`} disabled={month >= thisMonth} onClick={() => setMonth((m) => (shiftMonth(m, 1) <= thisMonth ? shiftMonth(m, 1) : m))} aria-label="Next month" title="Next month"><ChevronRight size={14} aria-hidden /></button>
+            </>
+          )}
           {preset === 'custom' && (
             <>
               <input type="date" value={customFrom} max={customTo || today} onChange={(e) => setCustomFrom(e.target.value)} aria-label="From date" className={`${INPUT} !w-auto !h-8 tabular-nums`} />
@@ -556,7 +596,7 @@ export default function Reports({ me, openLead, openChat }: ZdScreenProps) {
       </div>
 
       <div id="zd-rep-panel" role="tabpanel" aria-labelledby={`zd-rep-tab-${tab}`} className="px-6 py-5 space-y-4 max-w-[1400px]">
-        {!span && <Empty text="Pick a start date and an end date to see the figures for that range." />}
+        {!span && tab !== 'traffic' && <Empty text="Pick a start date and an end date to see the figures for that range." />}
         {span && noSites && (
           <p className="rounded-lg border border-[#d8dcde] bg-[#f8f9f9] px-4 py-3 text-[13px] text-[#49545c]">
             No site is connected to this workspace yet, so there is nothing to count. Visitors, chats and leads appear here as soon as a site starts sending them.
@@ -567,12 +607,18 @@ export default function Reports({ me, openLead, openChat }: ZdScreenProps) {
           <OverviewTab days={days} today={today} window30={window30} traffic={traffic} sum={sum}
             leads={leads} leadsByDay={leadsByDay} leadsStatus={leadsApi.status} leadsError={leadsApi.error}
             report={report} siteNames={siteNames} siteName={siteName} showLeads={showLeads}
-            openTraffic={(day, bucket) => setOpen({ kind: 'traffic', day, bucket })} />
+            openTraffic={(day, bucket) => setOpen({ kind: 'traffic', range: 'daily', bucket, label: dayLabel(day) })} />
+        )}
+
+        {tab === 'traffic' && (
+          <TrafficTab nonce={nonce} canDrill={canDrill}
+            openPoint={(range, bucket, label) => setOpen({ kind: 'traffic', range, bucket, label })} />
         )}
 
         {span && tab === 'team' && (
           <TeamTab me={me.email} admin={admin} perf={perf} attendance={attendance} presence={presence} tasks={tasks}
-            leads={leads} leadsStatus={leadsApi.status} showLeads={showLeads} openPickup={(day) => setOpen({ kind: 'pickup', day })} />
+            leads={leads} leadsStatus={leadsApi.status} showLeads={showLeads} openPickup={(day) => setOpen({ kind: 'pickup', day })}
+            today={today} openMonthEnd={() => setTab('month')} />
         )}
 
         {span && tab === 'month' && (
@@ -581,7 +627,7 @@ export default function Reports({ me, openLead, openChat }: ZdScreenProps) {
       </div>
 
       {open?.kind === 'leads' && <LeadsDrawer title={open.title} leads={open.leads} siteName={siteName} openLead={openLead} onClose={() => setOpen(null)} />}
-      {open?.kind === 'traffic' && <TrafficDrawer day={open.day} bucket={open.bucket} canDrill={canDrill} onClose={() => setOpen(null)} />}
+      {open?.kind === 'traffic' && <TrafficDrawer key={`${open.range}-${open.bucket}`} range={open.range} bucket={open.bucket} label={open.label} canDrill={canDrill} onClose={() => setOpen(null)} />}
       {open?.kind === 'pickup' && <PickupDrawer day={open.day} siteName={siteName} openChat={openChat} onClose={() => setOpen(null)} />}
     </main>
   )
@@ -657,7 +703,8 @@ function OverviewTab({ days, today, window30, traffic, sum, leads, leadsByDay, l
         {traffic.status !== 'forbidden' && (
           <Section title="Visitors per day" sub={tOk ? `${num(sum.visitors)} in this range` : undefined}>
             <BarChart label="Visitors per day" unit="visitors" loading={tLoading} empty="No visitors were recorded in this range."
-              data={days.map((d) => ({ key: d, label: dayLabel(d), value: traffic.byDay.get(d)?.visitors ?? 0 }))} />
+              data={days.map((d) => ({ key: d, label: dayLabel(d), value: traffic.byDay.get(d)?.visitors ?? 0 }))}
+              onPick={window30.length ? (d) => { const b = window30.indexOf(d); if (b >= 0) openTraffic(d, b) } : undefined} />
           </Section>
         )}
       </div>
@@ -711,15 +758,190 @@ function OverviewTab({ days, today, window30, traffic, sum, leads, leadsByDay, l
   )
 }
 
+// ── Traffic ──────────────────────────────────────────────────────────────────
+// Visits, people, chats and pickups over the last 24 hours, 30 days, 12 weeks
+// or 12 months, straight from /api/admin/analytics. Any point opens the same
+// per-site breakdown the Overview's day table opens.
+const TRAFFIC_RANGES: { key: TrafficRange; label: string; covers: string; unit: string }[] = [
+  { key: 'hourly', label: 'Hourly', covers: 'The last 24 hours', unit: 'Hour' },
+  { key: 'daily', label: 'Daily', covers: 'The last 30 days', unit: 'Day' },
+  { key: 'weekly', label: 'Weekly', covers: 'The last 12 weeks, each starting on a Monday', unit: 'Week starting' },
+  { key: 'monthly', label: 'Monthly', covers: 'The last 12 months', unit: 'Month' },
+]
+type SeriesKey = 'visitors' | 'chats' | 'picked' | 'notPicked' | 'unique'
+// One colour and one line style per measure, the same in the key, the chart
+// and the pointer read-out. Checked for colour-blind separation as a set.
+const SERIES: { key: SeriesKey; label: string; color: string; dash?: string; hint: string }[] = [
+  { key: 'visitors', label: 'Visits', color: '#1f73b7', hint: 'Chat widget sessions, with automated bursts removed' },
+  { key: 'chats', label: 'Chats', color: '#e06a2c', hint: 'Visits where the visitor wrote in' },
+  { key: 'picked', label: 'Picked up', color: '#00957a', hint: 'Visits an agent replied to or greeted' },
+  { key: 'notPicked', label: 'Not picked up', color: '#a8327a', dash: '2 3', hint: 'Visits no agent engaged' },
+  { key: 'unique', label: 'People', color: '#6a4ce2', dash: '7 4', hint: 'Different people. Somebody who comes back counts once' },
+]
+const valueOf = (p: AnalyticsPoint, k: SeriesKey) => p[k] ?? 0
+
+function TrafficChart({ points, onPick }: { points: AnalyticsPoint[]; onPick: (index: number) => void }) {
+  const [hover, setHover] = useState<number | null>(null)
+  const W = 800, H = 220, L = 6, R = 6, T = 10, B = 6
+  const n = points.length
+  const max = Math.max(1, ...points.map((p) => Math.max(...SERIES.map((s) => valueOf(p, s.key)))))
+  const x = (i: number) => L + (n <= 1 ? (W - L - R) / 2 : (i * (W - L - R)) / (n - 1))
+  const y = (v: number) => T + (H - T - B) * (1 - v / max)
+  const path = (k: SeriesKey) => points.map((p, i) => `${i === 0 ? 'M' : 'L'}${x(i).toFixed(1)} ${y(valueOf(p, k)).toFixed(1)}`).join(' ')
+  const indexAt = (clientX: number, rect: DOMRect) => (n <= 1 ? 0 : Math.max(0, Math.min(n - 1, Math.round((((clientX - rect.left) / rect.width) * W - L) / ((W - L - R) / (n - 1))))))
+  const every = Math.max(1, Math.ceil(n / 8))
+  const at = hover !== null ? points[hover] : null
+  const left = (i: number) => `${(x(i) / W) * 100}%`
+  return (
+    <div className="px-4 py-3">
+      <div className="flex items-stretch gap-2">
+        <div className="w-9 shrink-0 h-[220px] flex flex-col justify-between text-right text-[11px] tabular-nums text-[#68737d] pt-[4px] pb-0" aria-hidden>
+          <span>{num(max)}</span><span>{num(Math.round(max / 2))}</span><span>0</span>
+        </div>
+        <div className="relative flex-1 min-w-0 h-[220px] border-b border-b-[#68737d] cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-[#1f73b7]/40 rounded-sm"
+          role="button" tabIndex={0}
+          aria-label="Traffic chart. Use the left and right arrow keys to move between points, and Enter to see a point split by site. The same figures are in the table below."
+          onMouseMove={(e) => setHover(indexAt(e.clientX, e.currentTarget.getBoundingClientRect()))}
+          onMouseLeave={() => setHover(null)}
+          onBlur={() => setHover(null)}
+          onClick={(e) => onPick(indexAt(e.clientX, e.currentTarget.getBoundingClientRect()))}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+              e.preventDefault()
+              setHover((h) => Math.max(0, Math.min(n - 1, (h ?? n - 1) + (e.key === 'ArrowRight' ? 1 : -1))))
+            } else if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault()
+              onPick(hover ?? n - 1)
+            }
+          }}>
+          <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className="absolute inset-0 w-full h-full" aria-hidden>
+            {[0.5, 1].map((f) => <line key={f} x1={L} x2={W - R} y1={y(max * f)} y2={y(max * f)} stroke="#e9ebed" strokeWidth={1} vectorEffect="non-scaling-stroke" />)}
+            {[...SERIES].reverse().map((s) => (
+              <path key={s.key} d={path(s.key)} fill="none" stroke={s.color} strokeWidth={2} strokeDasharray={s.dash} strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+            ))}
+          </svg>
+          {at && hover !== null && (
+            <>
+              <span className="absolute top-0 bottom-0 w-px bg-[#87929d] pointer-events-none" style={{ left: left(hover) }} aria-hidden />
+              {SERIES.map((s) => (
+                <span key={s.key} className="absolute w-[9px] h-[9px] rounded-full border-2 border-white pointer-events-none -translate-x-1/2 -translate-y-1/2" style={{ left: left(hover), top: `${(y(valueOf(at, s.key)) / H) * 100}%`, backgroundColor: s.color }} aria-hidden />
+              ))}
+              <div className="absolute z-10 top-1 pointer-events-none rounded-md border border-[#d8dcde] bg-white shadow-md px-2.5 py-1.5 text-[12px]"
+                style={hover < n / 2 ? { left: `calc(${left(hover)} + 10px)` } : { right: `calc(${100 - (x(hover) / W) * 100}% + 10px)` }} role="status">
+                <p className="font-semibold text-[#2f3941] whitespace-nowrap">{at.label}</p>
+                {SERIES.map((s) => (
+                  <p key={s.key} className="flex items-center gap-1.5 whitespace-nowrap text-[#49545c]">
+                    <span className="w-3 h-0 border-t-2" style={{ borderColor: s.color, borderTopStyle: s.dash ? 'dashed' : 'solid' }} aria-hidden />
+                    {s.label}<span className="ml-auto pl-3 font-semibold tabular-nums text-[#2f3941]">{num(valueOf(at, s.key))}</span>
+                  </p>
+                ))}
+                <p className="mt-1 pt-1 border-t border-[#e9ebed] text-[11px] text-[#68737d] whitespace-nowrap">Select to see it by site</p>
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+      <div className="ml-11 mt-1 relative h-4 text-[11px] tabular-nums text-[#68737d]" aria-hidden>
+        {points.map((p, i) => (i % every === 0 || i === n - 1) && (i === n - 1 || n - 1 - i >= every / 2)
+          ? <span key={i} className="absolute whitespace-nowrap" style={{ left: left(i), transform: i === 0 ? 'none' : i === n - 1 ? 'translateX(-100%)' : 'translateX(-50%)' }}>{p.label}</span>
+          : null)}
+      </div>
+    </div>
+  )
+}
+
+function TrafficTab({ nonce, canDrill, openPoint }: { nonce: number; canDrill: boolean; openPoint: (range: TrafficRange, bucket: number, label: string) => void }) {
+  const [range, setRange] = useState<TrafficRange>('daily')
+  const res = useApi<AnalyticsRes>(`/api/admin/analytics?range=${range}`, nonce)
+  const info = TRAFFIC_RANGES.find((r) => r.key === range) ?? TRAFFIC_RANGES[1]
+  const points = res.data?.points ?? []
+  const total = (k: SeriesKey) => (k === 'unique' ? res.data?.totalUnique ?? 0 : points.reduce((n, p) => n + valueOf(p, k), 0))
+  const quiet = res.status === 'ok' && points.every((p) => p.visitors === 0 && p.chats === 0)
+  const visits = total('visitors')
+
+  return (
+    <>
+      <Section title="Visitors and chats over time" sub={`${info.covers} · Pakistan time`}
+        actions={
+          <div className="inline-flex rounded-md border border-[#d8dcde] overflow-hidden" role="group" aria-label="Chart range">
+            {TRAFFIC_RANGES.map((r) => (
+              <button key={r.key} type="button" aria-pressed={range === r.key} onClick={() => setRange(r.key)}
+                className={`h-8 px-3 text-[13px] border-l first:border-l-0 border-[#d8dcde] outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#1f73b7]/40 ${range === r.key ? 'bg-[#1f73b7] text-white font-medium' : 'bg-white text-[#2f3941] hover:bg-[#f8f9f9]'}`}>
+                {r.label}
+              </button>
+            ))}
+          </div>
+        }>
+        {res.status === 'forbidden' && <div className="p-4"><Notice text="Visitor and chat figures are not available on this account." /></div>}
+        {res.status === 'error' && <div className="p-4"><Notice bad text={`The figures could not be loaded. ${res.error}`} /></div>}
+        {res.status === 'loading' && <p className="h-[280px] flex items-center justify-center text-[13px] text-[#68737d]" role="status">Loading the {info.label.toLowerCase()} figures…</p>}
+        {res.status === 'ok' && (
+          <>
+            <ul className="px-4 pt-3 flex flex-wrap gap-x-5 gap-y-1 text-[12px] text-[#49545c]" aria-label="Key and totals">
+              {SERIES.map((s) => (
+                <li key={s.key} className="inline-flex items-center gap-1.5" title={s.hint}>
+                  <span className="w-4 h-0 border-t-2" style={{ borderColor: s.color, borderTopStyle: s.dash ? 'dashed' : 'solid' }} aria-hidden />
+                  {s.label}<span className="font-semibold tabular-nums text-[#2f3941]">{num(total(s.key))}</span>
+                </li>
+              ))}
+              {visits > 0 && <li className="text-[#68737d]">Pickup rate <span className="font-semibold tabular-nums text-[#2f3941]">{pct(total('picked') / visits)}</span></li>}
+            </ul>
+            {quiet
+              ? <div className="p-4"><Empty text="No visits or chats were recorded in this period." /></div>
+              : <TrafficChart key={range} points={points} onPick={(i) => { if (points[i]) openPoint(range, i, points[i].label) }} />}
+          </>
+        )}
+      </Section>
+
+      {res.status === 'ok' && !quiet && (
+        <Section title="The same figures as a table" sub={`Select a row to see it by site${canDrill ? ', then a site for its sources, pages, countries and devices' : ''}`}>
+          <div className="overflow-x-auto">
+            <table className="w-full text-[13px]" aria-label="Traffic by period">
+              <thead><tr className="bg-[#f8f9f9] text-left">{[info.unit, 'Visits', 'People', 'Chats', 'Picked up', 'Not picked up', 'Pickup rate'].map((h, i) => <th key={h} scope="col" className={`${TH} ${i ? 'text-right' : ''}`}>{h}</th>)}</tr></thead>
+              <tbody>
+                {points.map((p, i) => ({ p, i })).reverse().map(({ p, i }) => (
+                  <tr key={i} className="border-t border-[#e9ebed] hover:bg-[#f8f9f9]">
+                    <td className={`${TD} whitespace-nowrap`}>
+                      {p.visitors > 0 || p.chats > 0
+                        ? <button type="button" className={LINK} onClick={() => openPoint(range, i, p.label)} aria-label={`${p.label}: show it by site`}>{p.label}</button>
+                        : <span className="font-medium text-[#2f3941]">{p.label}</span>}
+                      {i === points.length - 1 && <span className="ml-2"><Chip tone="blue">Now</Chip></span>}
+                    </td>
+                    <td className={`${TD} ${NUM}`}>{num(p.visitors)}</td>
+                    <td className={`${TD} ${NUM}`}>{num(p.unique ?? 0)}</td>
+                    <td className={`${TD} ${NUM}`}>{num(p.chats)}</td>
+                    <td className={`${TD} ${NUM}`}>{num(p.picked ?? 0)}</td>
+                    <td className={`${TD} ${NUM}`}>{num(p.notPicked ?? 0)}</td>
+                    <td className={`${TD} ${NUM}`}>{p.visitors > 0 ? pct((p.picked ?? 0) / p.visitors) : '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr className="border-t border-[#d8dcde] bg-[#f8f9f9] font-semibold text-[#2f3941]">
+                  <td className="px-3 py-2">Total</td>
+                  {(['visitors', 'unique', 'chats', 'picked', 'notPicked'] as SeriesKey[]).map((k) => <td key={k} className={`px-3 py-2 ${NUM}`}>{num(total(k))}</td>)}
+                  <td className={`px-3 py-2 ${NUM}`}>{visits > 0 ? pct(total('picked') / visits) : '—'}</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+          <p className="px-4 py-2 border-t border-[#e9ebed] text-[12px] text-[#68737d]">People counts each person once across the whole period, so the total is smaller than the rows added together when somebody came back on another {range === 'hourly' ? 'hour' : range === 'daily' ? 'day' : range === 'weekly' ? 'week' : 'month'}.</p>
+        </Section>
+      )}
+    </>
+  )
+}
+
 // ── Team ─────────────────────────────────────────────────────────────────────
 interface TeamRow {
   email: string; perf: PerfAgent | null; online: boolean | null; lastSeen: string | null
   owned: Lead[] | null; openTasks: number | null; overdue: number | null; secs: number | null
 }
 
-function TeamTab({ me, admin, perf, attendance, presence, tasks, leads, leadsStatus, showLeads, openPickup }: {
+function TeamTab({ me, admin, perf, attendance, presence, tasks, leads, leadsStatus, showLeads, openPickup, today, openMonthEnd }: {
   me: string; admin: boolean; perf: Api<PerfRes>; attendance: Api<AttendanceRes>; presence: Api<PresenceRes>; tasks: Api<TasksRes>
   leads: Lead[]; leadsStatus: Status; showLeads: (title: string, list: Lead[]) => void; openPickup: (day: PerfDay) => void
+  today: string; openMonthEnd: () => void
 }) {
   const p = perf.data
   const hasPerf = perf.status === 'ok' && !!p
@@ -758,7 +980,9 @@ function TeamTab({ me, admin, perf, attendance, presence, tasks, leads, leadsSta
         <span className="inline-flex items-center gap-2">
           <Avatar label={short(r.email)} tone="agent" size={24} />
           <span className="font-medium text-[#2f3941]" title={r.email}>{short(r.email)}</span>
+          {r.perf?.builtin && <Chip tone="blue">Admin</Chip>}
           {r.perf?.former && <Chip>Former</Chip>}
+          {r.perf && r.perf.replies === 0 && <Chip tone="amber">No replies</Chip>}
         </span>
       ),
     },
@@ -774,12 +998,12 @@ function TeamTab({ me, admin, perf, attendance, presence, tasks, leads, leadsSta
       { key: 'handled', label: 'Chats', num: true, hint: 'Chats this agent replied in', sort: (r) => r.perf?.handled ?? null, cell: (r) => (r.perf ? num(r.perf.handled) : dash) },
       { key: 'proactive', label: 'Started', num: true, hint: 'Chats the agent opened by writing to a visitor first', sort: (r) => r.perf?.proactive ?? null, cell: (r) => (r.perf ? num(r.perf.proactive) : dash) },
       { key: 'replies', label: 'Replies', num: true, sort: (r) => r.perf?.replies ?? null, cell: (r) => (r.perf ? num(r.perf.replies) : dash) },
-      { key: 'avg', label: 'Avg response', num: true, hint: 'Visitor message to this agent’s reply. Replies later than 8 hours are left out of the average', sort: (r) => r.perf?.avgResponseMs ?? null, cell: (r) => (r.perf ? duration(r.perf.avgResponseMs) : dash) },
+      { key: 'avg', label: 'Avg response', num: true, hint: 'Visitor message to this agent’s reply. Replies later than 8 hours are left out of the average', sort: (r) => r.perf?.avgResponseMs ?? null, cell: (r) => (r.perf ? (r.perf.avgResponseMs !== null && r.perf.avgResponseMs > SLOW_MS ? <span className="font-medium text-[#cc3340]" title="Slower than 2 minutes on average">{duration(r.perf.avgResponseMs)}</span> : duration(r.perf.avgResponseMs)) : dash) },
       {
         key: 'slow', label: 'Slow replies', num: true, hint: 'Replies that took longer than 2 minutes', sort: (r) => r.perf?.slowReplies ?? null,
         cell: (r) => (r.perf ? <span title={`${r.perf.slowReplies} of ${r.perf.measuredReplies} measured replies`}>{num(r.perf.slowReplies)}{r.perf.measuredReplies > 0 && r.perf.slowReplies > 0 ? ` (${Math.round((r.perf.slowReplies / r.perf.measuredReplies) * 100)}%)` : ''}</span> : dash),
       },
-      { key: 'dropped', label: 'Dropped', num: true, hint: 'The agent replied last, the visitor wrote again, and nobody answered', sort: (r) => r.perf?.dropped ?? null, cell: (r) => (r.perf ? num(r.perf.dropped) : dash) },
+      { key: 'dropped', label: 'Dropped', num: true, hint: 'The agent replied last, the visitor wrote again, and nobody answered', sort: (r) => r.perf?.dropped ?? null, cell: (r) => (r.perf ? (r.perf.dropped > 0 ? <span className="font-semibold text-[#cc3340]">{num(r.perf.dropped)}</span> : 0) : dash) },
       { key: 'chatleads', label: 'Chat leads', num: true, hint: 'Chats this agent replied in that captured a lead', sort: (r) => r.perf?.leads ?? null, cell: (r) => (r.perf ? num(r.perf.leads) : dash) },
     ] as Col<TeamRow>[] : []),
     {
@@ -799,7 +1023,7 @@ function TeamTab({ me, admin, perf, attendance, presence, tasks, leads, leadsSta
       { key: 'secs', label: 'Online time', num: true, hint: 'Time with the workspace open in this range', sort: (r) => r.secs, cell: (r) => (r.secs ? onlineTime(r.secs) : dash) },
     ] as Col<TeamRow>[] : []),
     ...(hasPerf ? [
-      { key: 'last', label: 'Last reply', num: true, sort: (r) => r.perf?.lastReplyAt ?? null, cell: (r) => (r.perf?.lastReplyAt ? <span title={formatDateTime(r.perf.lastReplyAt)}>{timeAgo(r.perf.lastReplyAt)}</span> : dash) },
+      { key: 'last', label: 'Last reply', num: true, sort: (r) => r.perf?.lastReplyAt ?? null, hint: 'This agent’s most recent reply. Shown in amber when it is more than a day old', cell: (r) => (r.perf?.lastReplyAt ? <span className={Date.now() - new Date(r.perf.lastReplyAt).getTime() > 86400000 ? 'font-medium text-[#ad5918]' : undefined} title={formatDateTime(r.perf.lastReplyAt)}>{timeAgo(r.perf.lastReplyAt)}</span> : dash) },
     ] as Col<TeamRow>[] : []),
   ]
 
@@ -810,13 +1034,16 @@ function TeamTab({ me, admin, perf, attendance, presence, tasks, leads, leadsSta
     <>
       {admin && perf.status !== 'forbidden' && (
         <Tiles>
-          <Tile label="Conversations" loading={perf.status === 'loading'} value={s ? num(s.totalConversations) : '—'}
-            sub={s && s.totalConversations > 0 ? `${pct(s.answeredConversations / s.totalConversations)} answered by an agent` : 'With at least one message'} />
+          <Tile label="Conversations" loading={perf.status === 'loading'} value={s ? num(s.totalConversations) : '—'} sub="With at least one message" />
+          <Tile label="Answered" loading={perf.status === 'loading'} value={s ? (s.totalConversations > 0 ? `${Math.round((s.answeredConversations / s.totalConversations) * 100)}%` : '—') : '—'}
+            tone={s && s.totalConversations > 0 && s.answeredConversations / s.totalConversations < 0.8 ? 'bad' : undefined}
+            sub={s ? `${num(s.answeredConversations)} of ${num(s.totalConversations)} got an agent reply` : ''} />
           <Tile label="Chat leads" loading={perf.status === 'loading'} value={s ? num(s.totalLeads) : '—'} sub="Contact details captured in chat" />
           <Tile label="Avg response" loading={perf.status === 'loading'} value={s ? duration(s.avgResponseMs) : '—'}
             sub={s && s.avgExcludedOutliers > 0 ? `${num(s.avgExcludedOutliers)} over 8 hours left out` : 'Visitor message to agent reply'} />
-          <Tile label="Waiting, no reply" loading={perf.status === 'loading'} value={s ? num(s.totalUnanswered) : '—'} sub={s ? `${num(s.totalMissed)} waited over 2 minutes` : ''} />
-          <Tile label="Visitors not contacted" loading={perf.status === 'loading'} value={s ? num(s.ignoredVisitors) : '—'} sub="Never wrote, never greeted" />
+          <Tile label="Missed (slow)" loading={perf.status === 'loading'} value={s ? num(s.totalMissed) : '—'} tone={s && s.totalMissed > 0 ? 'warn' : undefined} sub="No agent reply within 2 minutes" />
+          <Tile label="Unanswered" loading={perf.status === 'loading'} value={s ? num(s.totalUnanswered) : '—'} tone={s && s.totalUnanswered > 0 ? 'bad' : undefined} sub="Still waiting on a first reply" />
+          <Tile label="Visitors not contacted" loading={perf.status === 'loading'} value={s ? num(s.ignoredVisitors) : '—'} tone={s && s.ignoredVisitors > 0 ? 'bad' : undefined} sub="Never wrote, never greeted" />
         </Tiles>
       )}
 
@@ -829,7 +1056,8 @@ function TeamTab({ me, admin, perf, attendance, presence, tasks, leads, leadsSta
         <Notice text={`${num(p.unattributedReplies)} of ${num(p.summary.totalReplies)} agent replies in this range carry no author, so they count in the totals above but not in any agent’s row.`} />
       )}
 
-      <Section title="Agents" sub="Replies and response times cover the chosen range. Status and tasks are as of now.">
+      <Section title="Agents" sub="Replies and response times cover the chosen range. Status and tasks are as of now."
+        actions={admin && perf.status !== 'forbidden' ? <button type="button" className={BTN_PLAIN} onClick={openMonthEnd} title="Per-agent, per-site and daily figures for this range, with PDF and CSV downloads">Month-end report</button> : undefined}>
         <SortTable key={hasPerf ? 'full' : 'basic'} label="Agents" cols={cols} rows={rows} rowKey={(r) => r.email} initial={{ key: hasPerf ? 'replies' : 'agent', dir: hasPerf ? 'desc' : 'asc' }}
           loading={loadingTable} empty="No agents in this workspace yet." />
       </Section>
@@ -843,7 +1071,7 @@ function TeamTab({ me, admin, perf, attendance, presence, tasks, leads, leadsSta
                 <tbody>
                   {p.daily.map((d) => (
                     <tr key={d.date} className="border-t border-[#e9ebed] hover:bg-[#f8f9f9]">
-                      <td className={`${TD} font-medium text-[#2f3941] whitespace-nowrap`}>{dayLabel(d.date)}</td>
+                      <td className={`${TD} font-medium text-[#2f3941] whitespace-nowrap`}>{dayLabel(d.date)}{d.date === today && <span className="ml-2"><Chip tone="blue">Today</Chip></span>}</td>
                       <td className={`${TD} ${NUM}`}>{num(d.visitors)}</td>
                       <td className={`${TD} ${NUM}`}>
                         {d.chats > 0 ? <button type="button" className={LINK} onClick={() => openPickup(d)} aria-label={`${d.chats} chats on ${dayLabel(d.date)}. Show them`}>{num(d.chats)}</button> : 0}
@@ -851,8 +1079,8 @@ function TeamTab({ me, admin, perf, attendance, presence, tasks, leads, leadsSta
                       <td className={`${TD} ${NUM}`}>
                         {d.picked > 0 && d.byAgent.length > 0 ? <button type="button" className={LINK} onClick={() => openPickup(d)} aria-label={`${d.picked} picked up on ${dayLabel(d.date)}. Show by agent`}>{num(d.picked)}</button> : num(d.picked)}
                       </td>
-                      <td className={`${TD} ${NUM}`}>{num(d.notPicked)}</td>
-                      <td className={`${TD} ${NUM}`}>{d.visitors > 0 ? pct(d.picked / d.visitors) : '—'}</td>
+                      <td className={`${TD} ${NUM} ${d.notPicked > 0 && d.picked === 0 ? 'font-semibold text-[#cc3340]' : ''}`}>{num(d.notPicked)}</td>
+                      <td className={`${TD} ${NUM} ${d.visitors > 0 && d.picked === 0 ? 'font-semibold text-[#cc3340]' : ''}`}>{d.visitors > 0 ? pct(d.picked / d.visitors) : '—'}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -869,9 +1097,9 @@ function TeamTab({ me, admin, perf, attendance, presence, tasks, leads, leadsSta
               <table className="w-full text-[13px]" aria-label="Attendance">
                 <thead><tr className="bg-[#f8f9f9] text-left">{['Day', 'Agent', 'First seen', 'Last seen', 'Online time'].map((h, i) => <th key={h} scope="col" className={`${TH} ${i > 1 ? 'text-right' : ''}`}>{h}</th>)}</tr></thead>
                 <tbody>
-                  {attendance.data.days.map((a) => (
+                  {attendance.data.days.map((a, i, all) => (
                     <tr key={`${a.date}|${a.email}`} className="border-t border-[#e9ebed] hover:bg-[#f8f9f9]">
-                      <td className={`${TD} whitespace-nowrap`}>{dayLabel(a.date)}</td>
+                      <td className={`${TD} whitespace-nowrap`}>{i === 0 || all[i - 1].date !== a.date ? dayLabel(a.date) : <span className="sr-only">{dayLabel(a.date)}</span>}</td>
                       <td className={`${TD} font-medium text-[#2f3941] whitespace-nowrap`} title={a.email}>{short(a.email)}</td>
                       <td className={`${TD} ${NUM} whitespace-nowrap`}>{formatTime(a.first)}</td>
                       <td className={`${TD} ${NUM} whitespace-nowrap`}>{formatTime(a.last)}</td>
@@ -883,6 +1111,26 @@ function TeamTab({ me, admin, perf, attendance, presence, tasks, leads, leadsSta
             </div>
           )}
         </Section>
+      )}
+
+      {hasPerf && (
+        <details className={`${CARD} px-4 py-3 text-[12px] text-[#49545c]`}>
+          <summary className="cursor-pointer text-[13px] font-medium text-[#2f3941] outline-none focus-visible:ring-2 focus-visible:ring-[#1f73b7]/40 rounded">How to read these figures</summary>
+          <dl className="mt-2 grid gap-x-6 gap-y-1.5 sm:grid-cols-2">
+            {([
+              ['Avg response', 'The time between a visitor’s message and the agent’s reply. Replies later than 8 hours are left out.'],
+              ['Slow replies', 'Replies that took longer than 2 minutes.'],
+              ['Chat leads', 'Chats the agent replied in that captured contact details.'],
+              ['Dropped', 'The agent replied last, the visitor wrote again, and nobody answered. It belongs to that agent.'],
+              ['Started', 'Chats the agent opened by writing to a browsing visitor first.'],
+              ['Last reply', 'The agent’s most recent reply, in amber when it is over a day old.'],
+              ['Missed (slow)', 'A visitor wrote while the assistant was off and no agent replied within 2 minutes.'],
+              ['Unanswered', 'A conversation still waiting on its first agent reply.'],
+              ['Visitors not contacted', 'Visitors who came and left without a message: they never wrote and no agent reached out.'],
+              ['Answered', 'The share of conversations that got at least one agent reply. Missed, unanswered and not-contacted figures are for the whole team, not one agent.'],
+            ] as [string, string][]).map(([k, v]) => <div key={k}><dt className="font-semibold text-[#2f3941]">{k}</dt><dd>{v}</dd></div>)}
+          </dl>
+        </details>
       )}
     </>
   )
