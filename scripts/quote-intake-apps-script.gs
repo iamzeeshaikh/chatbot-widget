@@ -355,6 +355,7 @@ var SITE_DOMAINS = {
   BCBU: 'buycardboardboxes.co.uk',
   TDBU: 'thedisplayboxes.co.uk',
   SCBU: 'shopcustomboxes.co.uk',
+  TPZUK: 'thepizzaboxes.co.uk',
 };
 
 /**
