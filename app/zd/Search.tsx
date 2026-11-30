@@ -8,11 +8,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { MessageSquare, Search as SearchIcon, X } from 'lucide-react'
 import { formatDateTime } from '@/lib/datetime'
-import { Chip } from './ui'
+import { CRM_STAGE_LABEL, isCrmStage } from '@/lib/crm'
+import { Chip, postJson, short as shortName } from './ui'
 
 interface Hit {
   id: string; siteId: string; siteName: string; name: string; email: string | null; phone: string | null
   kind: 'chat' | 'quote' | 'checkout'; matchedOn: 'name' | 'email' | 'phone' | 'enquiry' | 'site'; snippet: string | null; at: string | null
+  /** Leads of the same person share a group number. */
+  group?: number
 }
 const KIND_LABEL: Record<Hit['kind'], string> = { chat: 'Chat', quote: 'Quote form', checkout: 'Checkout' }
 const MIN = 2
@@ -26,6 +29,9 @@ export default function SearchPalette({ onClose, openLead, openChat }: {
   const [hits, setHits] = useState<Hit[]>([])
   const [state, setState] = useState<'idle' | 'busy' | 'done' | 'failed'>('idle')
   const [truncated, setTruncated] = useState(false)
+  // Where each match has got to and whose it is, fetched after the matches so a
+  // slow answer never holds the list back.
+  const [stages, setStages] = useState<Record<string, { stage: string; owner: string | null }>>({})
   const [cursor, setCursor] = useState(0)
   const input = useRef<HTMLInputElement | null>(null)
   const list = useRef<HTMLUListElement | null>(null)
@@ -44,10 +50,15 @@ export default function SearchPalette({ onClose, openLead, openChat }: {
         const data = res.ok ? await res.json().catch(() => null) : null
         if (ctl.signal.aborted) return
         if (!data) { setState('failed'); setHits([]); return }
-        setHits(Array.isArray(data.hits) ? data.hits : [])
+        const found: Hit[] = Array.isArray(data.hits) ? data.hits : []
+        setHits(found)
         setTruncated(data.truncated === true)
         setCursor(0)
         setState('done')
+        if (found.length > 0) {
+          const more = await fetch('/api/search/state', { ...postJson({ ids: found.map((h) => h.id) }), signal: ctl.signal }).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+          if (!ctl.signal.aborted && more?.state) setStages(more.state)
+        }
       } catch {
         if (!ctl.signal.aborted) { setState('failed'); setHits([]) }
       }
@@ -60,6 +71,8 @@ export default function SearchPalette({ onClose, openLead, openChat }: {
   const term = q.trim()
   const short = term.length < MIN
   const shown = short ? [] : hits
+  const groupSize = new Map<number, number>()
+  for (const h of shown) if (typeof h.group === 'number') groupSize.set(h.group, (groupSize.get(h.group) ?? 0) + 1)
   const go = (h: Hit) => { onClose(); openLead(h.id) }
   const goChat = (h: Hit) => { onClose(); openChat(h.id, { site_id: h.siteId, site_name: h.siteName, last_at: h.at ?? new Date().toISOString() }) }
 
@@ -96,8 +109,10 @@ export default function SearchPalette({ onClose, openLead, openChat }: {
                     <span className="flex items-center gap-2">
                       <span className="truncate font-medium text-[#2f3941]">{h.name}</span>
                       <Chip tone={h.kind === 'chat' ? 'blue' : 'grey'}>{KIND_LABEL[h.kind]}</Chip>
+                      {stages[h.id] && <Chip tone={stages[h.id].stage === 'won' ? 'green' : stages[h.id].stage === 'lost' ? 'red' : 'grey'}>{isCrmStage(stages[h.id].stage) ? CRM_STAGE_LABEL[stages[h.id].stage as keyof typeof CRM_STAGE_LABEL] : stages[h.id].stage}</Chip>}
+                      {typeof h.group === 'number' && (groupSize.get(h.group) ?? 1) > 1 && <span title="The same person appears as more than one lead"><Chip tone="amber">{groupSize.get(h.group)} leads</Chip></span>}
                     </span>
-                    <span className="block truncate text-[12px] text-[#68737d]">{[h.email, h.phone, h.siteName].filter(Boolean).join(' · ')}</span>
+                    <span className="block truncate text-[12px] text-[#68737d]">{[h.email, h.phone, h.siteName, stages[h.id] ? (stages[h.id].owner ? shortName(stages[h.id].owner) : 'Unassigned') : ''].filter(Boolean).join(' · ')}</span>
                     {h.snippet && <span className="block truncate text-[12px] text-[#49545c]">{h.snippet}</span>}
                     <span className="block text-[11px] text-[#87929d]">Matched on {h.matchedOn}{h.at ? ` · ${formatDateTime(h.at)}` : ''}</span>
                   </span>

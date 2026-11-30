@@ -204,6 +204,8 @@ export function ContactCard({ sessionId, title, contact, fallbackEmail, site, re
 
 // ── Tags ─────────────────────────────────────────────────────────────────────
 
+const QUICK_TAGS = ['hot lead', 'got email', 'follow up', 'spam']
+
 /** Labels on the chat. The whole set is saved each time; the server trims and
  *  de-duplicates it and what it stored is what is shown. */
 export function ChatTags({ sessionId, tags, onChange }: { sessionId: string; tags: string[]; onChange: (tags: string[]) => void }) {
@@ -242,9 +244,19 @@ export function ChatTags({ sessionId, tags, onChange }: { sessionId: string; tag
         </ul>
       )}
       <form className="flex gap-1.5" onSubmit={(e) => { e.preventDefault(); add() }}>
-        <input value={draft} onChange={(e) => setDraft(e.target.value)} maxLength={40} placeholder="Add a tag" aria-label="Add a tag" className={INPUT} disabled={busy} />
+        <input value={draft} onChange={(e) => setDraft(e.target.value)} maxLength={40} placeholder="Add a tag" aria-label="Add a tag" className={INPUT} disabled={busy}
+          onKeyDown={(e) => { if (e.key === 'Backspace' && !draft && tags.length && !busy) void persist(tags.slice(0, -1)) }} />
         <button type="submit" className={BTN_PLAIN} disabled={busy || !draft.trim()} aria-label="Add the tag"><Plus size={14} aria-hidden /></button>
       </form>
+      {/* The labels the team reaches for most, one click each. */}
+      {QUICK_TAGS.some((q) => !tags.some((t) => t.toLowerCase() === q)) && (
+        <div className="mt-1.5 flex flex-wrap gap-1">
+          {QUICK_TAGS.filter((q) => !tags.some((t) => t.toLowerCase() === q)).map((q) => (
+            <button key={q} type="button" disabled={busy} onClick={() => void persist([...tags, q])}
+              className="px-2 py-0.5 rounded border border-[#d8dcde] bg-white text-[11px] text-[#49545c] hover:bg-[#f8f9f9] disabled:opacity-40">+ {q}</button>
+          ))}
+        </div>
+      )}
       {err && <div className="mt-1.5"><Notice text={err} bad /></div>}
     </div>
   )
@@ -275,6 +287,7 @@ export function MarkLead({ sessionId, counted, onMarked }: { sessionId: string; 
       {counted
         ? <Chip tone="green">Counted as a lead</Chip>
         : <button type="button" className={BTN_PLAIN} disabled={busy || counted} onClick={run}>{busy ? 'Marking…' : 'Mark as a lead'}</button>}
+      {!counted && <p className="mt-1.5 text-[12px] text-[#68737d]">For a customer who clearly became a lead (for example &ldquo;I emailed you&rdquo;) without typing an email address into the chat.</p>}
       {note.text && <div className="mt-1.5"><Notice text={note.text} bad={note.bad} /></div>}
     </div>
   )
