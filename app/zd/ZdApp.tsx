@@ -133,7 +133,7 @@ function readHash(): { section: Section; leadId: string; chatId: string } {
 // Ctrl/Cmd/Shift-click, a middle click and "open in new tab" are left to the
 // browser, so any screen can be opened beside the one being worked in.
 function RailButton({ icon, label, text, active, badge, badgeTone, badge2, onClick, href, expanded }: { icon: React.ReactNode; label: string; text: string; active?: boolean; badge?: number; badgeTone?: 'alert' | 'warn'; badge2?: number; onClick?: () => void; href?: string; expanded?: boolean }) {
-  const cls = `relative w-[72px] py-2 flex flex-col items-center gap-1 rounded-md transition-colors outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${active ? 'bg-[#17494d] text-white' : 'text-[#c3d6d7] hover:bg-[#17494d] hover:text-white'}`
+  const cls = `relative w-[72px] shrink-0 py-1.5 [@media(min-height:860px)]:py-2 flex flex-col items-center gap-0.5 [@media(min-height:860px)]:gap-1 rounded-md transition-colors outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${active ? 'bg-[#17494d] text-white' : 'text-[#c3d6d7] hover:bg-[#17494d] hover:text-white'}`
   const inner = (
     <>
       {icon}
@@ -674,7 +674,7 @@ export default function ZdApp() {
   return (
     <div className="relative h-screen flex bg-white text-[#2f3941] text-[14px] overflow-hidden" style={{ fontFamily: 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif' }}>
       {/* ── Rail ── */}
-      <nav aria-label="Sections" className="w-[84px] shrink-0 flex flex-col items-center py-3 gap-0.5 overflow-y-auto [scrollbar-width:none]" style={{ backgroundColor: KALE }}>
+      <nav aria-label="Sections" className="w-[84px] shrink-0 flex flex-col items-center py-2 [@media(min-height:860px)]:py-3 gap-0.5 overflow-y-auto [scrollbar-width:none]" style={{ backgroundColor: KALE }}>
         <div className="w-9 h-9 mb-3 rounded-lg bg-white/95 flex items-center justify-center" title="ZeeDesk">
           <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden><path d="M4 5h16L8 19h12" fill="none" stroke={KALE} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" /></svg>
         </div>

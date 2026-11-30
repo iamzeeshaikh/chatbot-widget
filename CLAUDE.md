@@ -897,6 +897,15 @@ ZeeDesk. Added that day, all under `app/zd/`:
   (`ZD_ONLY_GUARD` + the matcher); a new ZeeOps page must be added to the
   matcher or a ZeeDesk member who types its address sees it.
 
+A second, element-by-element pass the same day (owner: "pages viewed are not
+clickable; every function must be there") added, among much else: `PageLink`
+and `LeadLink` in `app/zd/ui.tsx` (viewed pages, referrers and lead names are
+real links), the once-a-minute duty heartbeat and the reply chime in
+`ZdApp.tsx` (ZeeDesk agents were never marked on duty and replies were
+silent), `#chats/<session id>`, `TrafficChart.tsx`, the Inbox's
+`?channel=whatsapp`, payment link by WhatsApp on the Meta line. When a ZeeOps
+screen gains a control, add it to the ZeeDesk screen in the same change.
+
 Still packaging-only on purpose: jobs, opportunities, follow-ups, costing,
 growth, the sales sheet, bot-lessons screen, billing tab, JSON backups and the
 WhatsApp number check (Twilio Lookup).

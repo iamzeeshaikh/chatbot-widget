@@ -191,7 +191,7 @@ export default function LeadsList({ me, openLead, openChat, preset }: {
       <PageHead title="Leads"
         sub={!leads ? (failed ? 'Could not load' : 'Loading…') : type === 'excluded' ? `${shown.length} marked not a lead` : `${shown.length}${filtered ? ` of ${visibleTotal}` : ' in total'}`}
         actions={<>
-          <input value={q} onChange={(e) => pick(setQ)(e.target.value)} placeholder="Search name, email, phone or product" aria-label="Search leads" className={`${INPUT} w-[280px]`} />
+          <input value={q} onChange={(e) => pick(setQ)(e.target.value)} placeholder="Search name, email, phone or product" aria-label="Search leads" className={`${INPUT} !w-[280px]`} />
           {me.role === 'admin' && <ExportMenu />}
         </>} />
       <div className="px-6 pb-8">
