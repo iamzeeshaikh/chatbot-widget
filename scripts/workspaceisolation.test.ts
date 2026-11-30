@@ -20,5 +20,6 @@ assert.equal(workspaceKind('zeedesk'), 'packaging')
 assert.equal(workspaceForHost('app.zeedesk.dev'), 'zeedesk')
 assert.equal(workspaceForHost('chat.zeeops.dev'), 'packaging')
 // Automated packaging jobs still belong to the Model Town team alone.
-for (const f of ['quotebot', 'wabot', 'sales'] as const) assert.equal(hasFeature('zeedesk', f), false, `zeedesk must not carry ${f} yet`)
+// 'sales' left this list on 2026-11-20: ZeeDesk keeps its own ledger (zd_direct).
+for (const f of ['quotebot', 'wabot'] as const) assert.equal(hasFeature('zeedesk', f), false, `zeedesk must not carry ${f} yet`)
 console.log(`workspace isolation: ${seen.size} sites, each in exactly one of ${WORKSPACES.length} workspaces`)

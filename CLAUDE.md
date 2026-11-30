@@ -870,6 +870,37 @@ formatted email box is `app/zd/RichEditor.tsx`, shared by Inbox and the record.
 - The assistant's actor id `zeeops-bot` must never be printed in ZeeDesk:
   `short()` in `app/zd/ui.tsx` shows it as "Assistant".
 
+### ZeeDesk parity pass (2026-11-30)
+
+The owner asked that nothing an agent or admin can do in ZeeOps be missing in
+ZeeDesk. Added that day, all under `app/zd/`:
+
+- **Delete a lead** (admins): `DELETE /api/leads/[id]` removes the `leads` row
+  and every `chat_logs` row of the record; a lead with an invoice is refused.
+  The older `/api/admin/delete-lead` and `edit-lead` now check the lead's site
+  against the admin's own workspace.
+- **Record**: price quote drawer (`screens/LeadQuote.tsx`; `plain` defaults in
+  `lib/pricequote.ts` promise no free shipping or days), reorder, "Add to
+  sales" on a Won lead, voice notes (`WaVoice.tsx`, OGG/opus for Meta), the
+  per-lead assistant switch (`WaAssistant.tsx`; the wa-bot route gates ZeeDesk
+  on `'whatsapp'`), play-voicemail shortcut.
+- **Shell**: `ChatTools.tsx` (translate, quick replies, transcript, edit
+  contact, tags, mark as lead, block an IP), `LeadsList.tsx` (filters, the
+  not-a-lead view, paging, CSV export), `VisitorHistory.tsx`, `Search.tsx`
+  (Ctrl/Cmd-K), rail badges from `/api/tasks/count`.
+- **`'lost'`** is on for ZeeDesk: reason on a move to Lost and
+  `screens/Lost.tsx` (`#lost`). The weekly Lost digest stays packaging-only.
+- **Team**: a member's own call phone. **Sweep**: replies sent from Gmail are
+  imported for both packaging-kind teams. **Health watch** tells ZeeDesk admins
+  about their own paused mailbox.
+- `middleware.ts` now turns a ZeeDesk member away from EVERY ZeeOps page
+  (`ZD_ONLY_GUARD` + the matcher); a new ZeeOps page must be added to the
+  matcher or a ZeeDesk member who types its address sees it.
+
+Still packaging-only on purpose: jobs, opportunities, follow-ups, costing,
+growth, the sales sheet, bot-lessons screen, billing tab, JSON backups, the
+WhatsApp number check and payment link by WhatsApp (both Twilio).
+
 ## Daily follow-ups (`/followups`, packaging admins)
 
 `lib/followups.ts` builds one Karachi day of outgoing follow-ups, customer

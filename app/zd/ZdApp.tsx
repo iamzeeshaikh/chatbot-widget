@@ -13,7 +13,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   LayoutDashboard, MessageSquare, Users, Inbox, KanbanSquare, CheckSquare, BarChart3, UserCog, LogOut, Volume2, VolumeX, Bell, BellOff,
-  Paperclip, Send, Search, UserRound, Globe, Monitor, MapPin, Clock, FileText, X, ChevronRight, Contact, CircleDollarSign,
+  Paperclip, Send, Search, UserRound, Globe, Monitor, MapPin, Clock, FileText, X, ChevronRight, Contact, CircleDollarSign, Undo2,
 } from 'lucide-react'
 import { parseAttachment, isImageMime } from '@/lib/attachment'
 import { hasFeature } from '@/lib/workspaces'
@@ -28,6 +28,7 @@ import SearchPalette from './Search'
 import LeadRecord from './screens/LeadRecord'
 import Pipeline from './screens/Pipeline'
 import Tasks from './screens/Tasks'
+import Lost from './screens/Lost'
 import InboxScreen from './screens/Inbox'
 import Reports from './screens/Reports'
 import Sales from './screens/Sales'
@@ -47,9 +48,9 @@ interface VisitorDetail {
   technical: { country: string | null; city: string | null; browser: string | null; os: string | null; device_type: string | null; ip: string | null; referrer: string | null }
 }
 
-type Section = 'home' | 'chats' | 'visitors' | 'leads' | 'inbox' | 'pipeline' | 'tasks' | 'reports' | 'sales' | 'team' | 'lead'
+type Section = 'home' | 'chats' | 'visitors' | 'leads' | 'inbox' | 'pipeline' | 'tasks' | 'lost' | 'reports' | 'sales' | 'team' | 'lead'
 type View = 'unassigned' | 'mine' | 'all'
-const SECTIONS: readonly Section[] = ['home', 'chats', 'visitors', 'leads', 'inbox', 'pipeline', 'tasks', 'reports', 'sales', 'team']
+const SECTIONS: readonly Section[] = ['home', 'chats', 'visitors', 'leads', 'inbox', 'pipeline', 'tasks', 'lost', 'reports', 'sales', 'team']
 
 const visitorName = (s: Session) => s.lead?.name || s.lead?.email || `Visitor ${s.session_id.slice(-4).toUpperCase()}`
 
@@ -496,6 +497,7 @@ export default function ZdApp() {
         {hasFeature(ws, 'tasks') && <RailButton icon={<CheckSquare size={20} />} text="Tasks" active={section === 'tasks'} onClick={() => setSection('tasks')}
           label={counts.tasks ? `Tasks: ${counts.overdue} overdue, ${counts.tasks - counts.overdue} due today` : 'Tasks'}
           badge={counts.tasks} badgeTone={counts.overdue > 0 ? 'alert' : 'warn'} />}
+        {hasFeature(ws, 'lost') && <RailButton icon={<Undo2 size={20} />} label="Lost leads" text="Lost" active={section === 'lost'} onClick={() => setSection('lost')} />}
         {hasFeature(ws, 'reports') && <RailButton icon={<BarChart3 size={20} />} label="Reports" text="Reports" active={section === 'reports'} onClick={() => setSection('reports')} />}
         {me.role === 'admin' && <RailButton icon={<CircleDollarSign size={20} />} label="Sales" text="Sales" active={section === 'sales'} onClick={() => setSection('sales')} />}
         <div className="flex-1" />
@@ -743,6 +745,7 @@ export default function ZdApp() {
       {section === 'inbox' && hasFeature(ws, 'email') && <InboxScreen {...screen} />}
       {section === 'pipeline' && hasFeature(ws, 'pipeline') && <Pipeline {...screen} />}
       {section === 'tasks' && hasFeature(ws, 'tasks') && <Tasks {...screen} />}
+      {section === 'lost' && hasFeature(ws, 'lost') && <Lost {...screen} />}
       {section === 'reports' && hasFeature(ws, 'reports') && <Reports {...screen} />}
       {section === 'sales' && <Sales {...screen} fromLead={leadId || undefined} />}
       {section === 'team' && <Team {...screen} />}
