@@ -463,7 +463,9 @@ async function mirrorThreads(
       let lead = await leadFor(email, sites)
       if (!lead && dryRun) { newLeads++; continue }   // would create a lead; a dry run writes nothing
       if (!lead) {
-        const siteId = siteFromRecipients(first.to, sites, mb.fallbackSite)
+        // To, then Cc, then the delivery headers: a customer who puts us on Bcc
+        // names the site address nowhere else, and the lead went to the fallback site.
+        const siteId = siteFromRecipients(`${first.to ?? ''} ${first.cc ?? ''} ${first.routedTo ?? ''}`, sites, mb.fallbackSite)
         const body = splitQuoted(first.bodyText ?? '').visible.trim().slice(0, 1500)
         // Factory / sourcing / SEO pitches mailed straight to a site inbox are
         // not leads. Recorded once as an intake drop (keyed on the thread) and
@@ -797,7 +799,7 @@ export interface ThreadContext {
 // customer thread is worth keeping on the timeline — but it is not a customer
 // waiting on us. Recorded, then marked read at once, and never pushed: fourteen
 // "unread replies" on 2026-09-06 were mailer-daemon notices and internal forwards.
-const NOISE_SENDERS = ['mailer-daemon', 'postmaster', 'noreply', 'no-reply', 'shanimazhar82@gmail.com']
+const NOISE_SENDERS = ['mailer-daemon', 'postmaster', 'noreply', 'no-reply', 'shanimazhar82@gmail.com', 'service@paypal']
 const NOISE_DOMAINS = ['shopcardboardboxes.com', 'zeecustomboxes.com']
 export function isNoiseSender(email: string): boolean {
   const e = (email || '').toLowerCase()
