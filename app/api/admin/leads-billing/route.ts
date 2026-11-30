@@ -10,6 +10,7 @@ import { notALeadSessions } from '@/lib/notalead'
 import { QUOTE_TAG, CHECKOUT_TAG, stripQuoteTag, quoteSessionId } from '@/lib/quoteintake'
 import { billableKey } from '@/lib/billablekey'
 import { isOwnLeadsOnly, ownedSessions } from '@/lib/ownleads'
+import { CRM_STAGE_ROLE } from '@/lib/crm'
 
 export const dynamic = 'force-dynamic'
 
@@ -125,6 +126,21 @@ export async function GET(req: NextRequest) {
   for (const r of statusRes?.data ?? []) {
     const s = parseLeadStatus(r.message)
     if (s) statusBySession.set(r.session_id, s.status) // ascending → last wins
+  }
+  // The team's own verdict on a lead, from its pipeline stage. "Duplicate" is a
+  // customer already counted (often LAST month, which the same-month overlap
+  // rule below cannot see) and "Manufacturer" is a supplier pitching us. Neither
+  // is something to charge for (owner, 30 Nov 2026: 25 customers marked
+  // duplicate were still in November's billable count).
+  const stageRes = await inChunks(sessionIds, (ids) => supabase.from('chat_logs').select('session_id, message, created_at')
+    .eq('role', CRM_STAGE_ROLE).in('session_id', ids).order('created_at', { ascending: true }))
+  const markedOutBySession = new Map<string, 'duplicate' | 'manufacturer'>()
+  for (const r of stageRes?.data ?? []) {
+    try {
+      const v = JSON.parse(r.message)?.stage
+      if (v === 'duplicate' || v === 'manufacturer') markedOutBySession.set(r.session_id, v)
+      else if (typeof v === 'string') markedOutBySession.delete(r.session_id) // ascending → the last stage wins
+    } catch { /* not a stage row we understand */ }
   }
   // Agent = most replies in the session (ties go to the later replier).
   const agentBySession = new Map<string, string>()
@@ -250,7 +266,8 @@ export async function GET(req: NextRequest) {
   // leads the agency generated, so they count in the period total but are never
   // charged for. `billableBase` is the population billable is deduped FROM, so
   // the UI can report the overlap removed without checkout skewing it.
-  const billableSource = leads.filter((l) => l.source !== 'checkout')
+  const billableSource = leads.filter((l) => l.source !== 'checkout' && !markedOutBySession.has(l.session_id))
+  const markedOut = leads.filter((l) => l.source !== 'checkout' && markedOutBySession.has(l.session_id)).length
   const billableKeys = new Set(billableSource.map((l) => billableKey(l.site_id, l.email, l.session_id)))
   const billable = billableKeys.size
   const billableBase = billableSource.length
@@ -309,8 +326,9 @@ export async function GET(req: NextRequest) {
     // them, so a non-admin has no reason to receive them either.
     billable: isAdmin ? billable : 0,
     billableBase: isAdmin ? billableBase : 0,
+    markedOut: isAdmin ? markedOut : 0,
     prevTotal: isAdmin ? prevTotal : 0,
     byStatus: isAdmin ? byStatus : {},
-    leads: outLeads, bySite, trackedInScope,
+    leads: outLeads.map((l) => (markedOutBySession.has(l.session_id) ? { ...l, markedOut: markedOutBySession.get(l.session_id) } : l)), bySite, trackedInScope,
   })
 }

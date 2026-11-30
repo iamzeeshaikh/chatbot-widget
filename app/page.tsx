@@ -139,8 +139,8 @@ const isHotVisitor = (v: { pages: number; visits: number; created_at: string; la
 interface AnalyticsPoint { label: string; visitors: number; unique: number; chats: number; picked?: number; notPicked?: number }
 // `email` is null only for an admin's manual mark (see markLeadManually) —
 // every automatic capture and every quote lead has one.
-interface BillingLead { session_id: string; site_id: string; site_name: string; email: string | null; name: string | null; phone: string | null; captured_at: string; status: LeadStatus; agent: string | null; country: string | null; referrer: string | null; source: 'chat' | 'quote' | 'checkout'; manual?: boolean; quote_message?: string }
-interface BillingData { from: string; to: string; total: number; billable: number; billableBase: number; prevTotal: number; byStatus: Record<string, number>; leads: BillingLead[]; bySite: { site_id: string; site_name: string; count: number }[] }
+interface BillingLead { session_id: string; site_id: string; site_name: string; email: string | null; name: string | null; phone: string | null; captured_at: string; status: LeadStatus; agent: string | null; country: string | null; referrer: string | null; source: 'chat' | 'quote' | 'checkout'; manual?: boolean; quote_message?: string; markedOut?: 'duplicate' | 'manufacturer' }
+interface BillingData { from: string; to: string; total: number; billable: number; billableBase: number; markedOut?: number; prevTotal: number; byStatus: Record<string, number>; leads: BillingLead[]; bySite: { site_id: string; site_name: string; count: number }[] }
 interface PerfAgent { id: string; email: string; builtin: boolean; former: boolean; handled: number; replies: number; avgResponseMs: number | null; slowReplies: number; measuredReplies: number; leads: number; dropped: number; proactive: number; lastReplyAt: string | null }
 interface PerfDaily { date: string; visitors: number; chats: number; picked: number; notPicked: number; chatSessions: { session_id: string; site_id: string }[]; byAgent?: { email: string; picked: number }[] }
 interface PerfData { from: string; to: string; summary: { totalConversations: number; answeredConversations: number; totalLeads: number; totalMissed: number; totalUnanswered: number; ignoredVisitors: number; totalReplies: number; attributedReplies: number; avgResponseMs: number | null }; agents: PerfAgent[]; daily: PerfDaily[]; unattributedReplies: number }
@@ -4645,6 +4645,9 @@ export default function Dashboard() {
                       ? `${(billing.billableBase ?? billing.total) - billing.billable} overlap${(billing.billableBase ?? billing.total) - billing.billable === 1 ? '' : 's'} removed — same customer or same company`
                       : 'No overlap this period'}
                   </p>
+                  {(billing?.markedOut ?? 0) > 0 && (
+                    <p className="text-[11px] text-emerald-800 mt-1">{billing!.markedOut} more left out — marked Duplicate or Manufacturer by the team</p>
+                  )}
                   <p className="text-[11px] text-emerald-700 mt-2">
                     Unique customers — this is what to charge per lead for.
                     {checkoutLeads.length > 0 ? ` Checkout orders (${checkoutLeads.length}) are counted in the total but never billed.` : ''}
@@ -4754,7 +4757,7 @@ export default function Dashboard() {
                   // one customer per site + email, or per site + company domain.
                   const m: Record<string, { name: string; keys: Set<string>; chat: number; quote: number }> = {}
                   for (const l of allLeads) {
-                    if (l.source === 'checkout') continue
+                    if (l.source === 'checkout' || l.markedOut) continue
                     const r = (m[l.site_id] ??= { name: l.site_name, keys: new Set(), chat: 0, quote: 0 })
                     r.keys.add(billableKey(l.site_id, l.email, l.session_id))
                     if (l.source === 'chat') r.chat++; else r.quote++
@@ -4803,7 +4806,7 @@ export default function Dashboard() {
                       {billingBillableSite && (() => {
                         const groups = new Map<string, typeof allLeads>()
                         for (const l of allLeads) {
-                          if (l.source === 'checkout' || l.site_id !== billingBillableSite) continue
+                          if (l.source === 'checkout' || l.markedOut || l.site_id !== billingBillableSite) continue
                           const k = billableKey(l.site_id, l.email, l.session_id)
                           groups.set(k, [...(groups.get(k) ?? []), l])
                         }
