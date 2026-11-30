@@ -367,7 +367,13 @@ export async function POST(req: NextRequest) {
     email: cleanEmail || null,
     phone: cleanPhone || null,
     message: `${tag}${bodyText}`,
-    product: typeof product === 'string' ? product.trim() || null : null,
+    // A hand-written email has no product line, and the form reader then offers
+    // its first sentence ("I hope you are well", "My name is Brandon, and…").
+    // A greeting or a full sentence is not a product: store none and let the
+    // message speak (Emma Reardon 27 Nov, Brandon Parker 30 Nov 2026).
+    product: typeof product === 'string' && product.trim() && product.trim().length <= 70
+      && !/^(hi|hello|hey|dear|greetings|good (morning|afternoon|evening)|i hope|hope you|my name is|i am|i'm|we are|we're|we have|i have|i would|i was|please|thank)\b/i.test(product.trim())
+      ? product.trim() : null,
     created_at: createdAt,
   }]).select('id').single()
 
