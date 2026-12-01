@@ -484,6 +484,21 @@ const NOT_A_CUSTOMER_RE = new RegExp([
   String.raw`\b(?:kazino|casino|betting|totalizators?)\b[^\n]{0,40}https?://`,
   String.raw`enter this code in tiktok shop|to verify your account, enter this code`,
   String.raw`right person for new product sourcing|share the purchasing contact`,
+  // 1 Dec 2026 (team: "a very high influx of manufacturers in the leads"): 66
+  // records the team had to mark Manufacturer by hand since 10 Nov, none of
+  // which the patterns above caught. Suppliers introducing themselves (the
+  // place names are where they write from, never where a customer is), link
+  // and publisher sellers, products advertised through our own quote forms,
+  // SEO and ads cold pitches, buy-out approaches, and Trustpilot's own mail.
+  String.raw`thanks for using trustpilot|trustpilot\.com/evaluate-link`,
+  String.raw`\bDA\s*\d{2}\s*\|\s*DR\s*\d{2}|websites from our (?:current )?inventory|collaborating on contextual links|quality publishers to partner with|contextual mentions and their pricing|secure similar placements|external partners for similar placements|databases of publishers|brand mentions on trusted sites`,
+  // The supplier must be speaking of ITSELF ("We are … factory in Cixi"): a customer who writes "our manufacturer is from China" is a customer (Sam Tilley, 3 Nov).
+  String.raw`\b(?:we are|we're|i am|i'm|i represent|this is)\b[^.\n]{0,110}\b(?:manufacturer|factory|supplier|sourcing partner)\b[^.\n]{0,70}\b(?:in|based in|from)\s+(?:shenzhen|sialkot|yiwu|zhejiang|shandong|guangdong|guangzhou|dongguan|ningbo|hangzhou|cixi|qingdao|xiamen|china|pakistan)\b|\bproduction bases? in (?:zhejiang|shandong|guangdong|china)\b|\bchinese manufacturer specializ|greetings from [^\n]{0,40}\bchina\b|\b(?:in|from) sialkot\b|leading manufacturer specializing|vet chinese manufacturers`,
+  String.raw`\bpaid for your invoice number \d+|\bi own [a-z0-9-]+\.com\b[^\n]{0,60}\b(?:domain|available)\b`,
+  String.raw`\boem manufacturing partner|become your (?:reliable )?(?:oem|manufacturing|supply) partner|introduce my company|introduce ourselves as manufacturers|we are self manufactured|leading manufacturer (?:&|and) supplier|i am a supplier of|interested in seeking cooperation|original factory that produces|trustworthy peptides manufacturer`,
+  String.raw`let you know about our new [a-z]|up to \d{2}% off \+ |shop now\s*(?:→|->)|discounts of up to \d{2}%|\bbundlepalace\b|\bpromocode\b`,
+  String.raw`keyword-based advertising system|listed on top of search results|pulled your site up in ahrefs|sorry for using your contact form|add \d+ to \d+ new clients per quarter|this is my last email on this`,
+  String.raw`\bm&a advisory firm|considered a sale, could we talk|conversation we could have about backing you`,
   String.raw`reply "?unsubscribe"? if not interested|try (it )?free for \d+ days|no credit card\.? no commitment|\bfor woocommerce (retailers|merchants|stores)|amplify your product discovery|\bcatalogpilot\b`,
 ].join('|'), 'im')
 
