@@ -205,7 +205,13 @@ export function buildAskSnapshot(i: AskInputs): AskSnapshot {
     + (l.flags.includes('invoice_unpaid') ? 3 : 0) + (l.flags.includes('hot') ? 2 : 0) + (l.flags.includes('bot_draft_unsent') ? 2 : 0)
     + (l.flags.includes('unread_reply') ? 2 : 0) + (l.flags.includes('older_open_quote') ? 1 : 0)
   all.sort((a, b) => weight(b) - weight(a) || (b.waitingHours ?? 0) - (a.waitingHours ?? 0) || b.created.localeCompare(a.created))
-  const leads = all.slice(0, ASK_LEAD_CAP)
+  // Unpaid invoices and hot leads are few and are exactly what agents ask
+  // about, so they are never cut; the cap applies to everything else. (Before
+  // this, 3 of 9 unpaid invoices fell off the end and the answer said so.)
+  const keep = (l: AskLead) => l.flags.includes('invoice_unpaid') || l.flags.includes('hot')
+  const must = all.filter(keep)
+  const leads = [...must, ...all.filter((l) => !keep(l)).slice(0, Math.max(0, ASK_LEAD_CAP - must.length))]
+  leads.sort((a, b) => weight(b) - weight(a) || (b.waitingHours ?? 0) - (a.waitingHours ?? 0) || b.created.localeCompare(a.created))
 
   const scopedTasks = i.tasks
     .filter((t) => scope === 'all' || agentKeyOf(t.assignee) === me)
