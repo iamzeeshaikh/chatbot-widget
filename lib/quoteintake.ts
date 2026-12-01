@@ -211,6 +211,13 @@ export const QUOTE_SITE_CODES: Record<string, string> = {
   TDBU: 'thedisplayboxesuk',
   SCBU: 'shopcustomboxesuk',
   TPZUK: 'thepizzaboxesuk',
+  // 2026-12-01: six new US packaging sites.
+  TMB: 'themailingboxes',
+  TSB: 'thesubscriptionboxes',
+  CBX: 'shopcbdboxes',
+  CAB: 'californiacustomboxes',
+  TXB: 'texascustomboxes',
+  FLB: 'floridacustomboxes',
 
   // 2026-08-29: the SPORTS workspace joins the quote intake. Nothing about the
   // routing changes — a lead's dashboard is decided by its site_id

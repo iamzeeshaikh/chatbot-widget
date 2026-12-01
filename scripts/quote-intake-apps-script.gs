@@ -112,7 +112,7 @@
 // of this file is actually running inside Apps Script — the editor's contents
 // are invisible from here, a paste can silently not land, and several rounds
 // of debugging were spent guessing at that.
-var SCRIPT_VERSION = '2026-11-17';
+var SCRIPT_VERSION = '2026-12-01';
 
 var WEBHOOK_URL = 'https://chat.zeeops.dev/api/quote-intake';
 
@@ -277,6 +277,13 @@ var STORE_NAME_CODES = {
   'custom perfume boxes': 'CPB',
   'shop display boxes': 'SDB',
   'the custom folders': 'TCF',
+  // 2026-12-01: six new US packaging sites.
+  'the mailing boxes': 'TMB',
+  'the subscription boxes': 'TSB',
+  'shop cbd boxes': 'CBX',
+  'california custom boxes': 'CAB',
+  'texas custom boxes': 'TXB',
+  'florida custom boxes': 'FLB',
 };
 
 // Own domain per site code — used to make sure a lead's "email" is never the
@@ -356,6 +363,13 @@ var SITE_DOMAINS = {
   TDBU: 'thedisplayboxes.co.uk',
   SCBU: 'shopcustomboxes.co.uk',
   TPZUK: 'thepizzaboxes.co.uk',
+  // 2026-12-01: six new US packaging sites.
+  TMB: 'themailingboxes.com',
+  TSB: 'thesubscriptionboxes.com',
+  CBX: 'shopcbdboxes.com',
+  CAB: 'californiacustomboxes.com',
+  TXB: 'texascustomboxes.com',
+  FLB: 'floridacustomboxes.com',
 };
 
 /**
@@ -380,6 +394,13 @@ var SENDER_NAMES = {
   'the poly mailers': 'TPM',
   'lip boxes': 'LB',
   'the custom folders': 'TCF',
+  // 2026-12-01: six new US packaging sites.
+  'the mailing boxes': 'TMB',
+  'the subscription boxes': 'TSB',
+  'shop cbd boxes': 'CBX',
+  'california custom boxes': 'CAB',
+  'texas custom boxes': 'TXB',
+  'florida custom boxes': 'FLB',
 };
 
 function codeFromSenderName_(fromHeader) {

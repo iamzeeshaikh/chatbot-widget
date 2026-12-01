@@ -99,6 +99,9 @@ export const PACKAGING_SITES = [
   // 2026-11-30: thepizzaboxes.co.uk went live around 9 Nov without ever being
   // registered, so its chat drew nothing for three weeks (found by chat-watch).
   'thepizzaboxesuk',
+  // 2026-12-01: six new US packaging sites (ZeeOps).
+  'themailingboxes', 'thesubscriptionboxes', 'shopcbdboxes',
+  'californiacustomboxes', 'texascustomboxes', 'floridacustomboxes',
 ]
 // zeesportswear (2026-09-08) is the parent brand rather than a sixth sport: one
 // site for ZEE Sports Wear itself, linking down to the five specialist sites.
@@ -147,6 +150,8 @@ export const ZEEDESK_SITES: string[] = [
   'thekraftenvelopes', 'brownenvelopesuk', 'thebottleneckers',
   // 2026-11-27: tin boxes pair (thetinboxes.com + thetinboxes.co.uk).
   'thetinboxes', 'thetinboxesuk',
+  // 2026-12-01: CBD packaging (ZeeDesk).
+  'thecbdpackaging',
 ]
 LEAD_TRACKED_SITES.push(...ZEEDESK_SITES)
 

@@ -74,6 +74,13 @@ export const SITE_DOMAINS: Record<string, string> = {
   thedisplayboxesuk: 'thedisplayboxes.co.uk',
   shopcustomboxesuk: 'shopcustomboxes.co.uk',
   thepizzaboxesuk: 'thepizzaboxes.co.uk',
+  // 2026-12-01: six new US packaging sites (ZeeOps).
+  themailingboxes: 'themailingboxes.com',
+  thesubscriptionboxes: 'thesubscriptionboxes.com',
+  shopcbdboxes: 'shopcbdboxes.com',
+  californiacustomboxes: 'californiacustomboxes.com',
+  texascustomboxes: 'texascustomboxes.com',
+  floridacustomboxes: 'floridacustomboxes.com',
   // ZeeDesk workspace (2026-11-19)
   thelashboxes: 'thelashboxes.com',
   lashboxesuk: 'lashboxes.co.uk',
@@ -91,6 +98,8 @@ export const SITE_DOMAINS: Record<string, string> = {
   thekraftenvelopes: 'thekraftenvelopes.com',
   brownenvelopesuk: 'brownenvelopes.co.uk',
   thebottleneckers: 'thebottleneckers.com',
+  // 2026-12-01: CBD packaging (ZeeDesk).
+  thecbdpackaging: 'thecbdpackaging.com',
   // Sports workspace
   texasfootball: 'texasfootballuniforms.com',
   volleyballuniforms: 'thevolleyballuniforms.com',
