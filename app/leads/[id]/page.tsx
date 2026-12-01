@@ -924,7 +924,7 @@ export default function LeadRecordPage() {
               </div>
             )}
             {record.botDraft && isPackagingLead && (
-              <BotDraftCard leadId={record.id} draft={record.botDraft} onDone={() => { void load() }} />
+              <BotDraftCard key={record.botDraft.id} leadId={record.id} draft={record.botDraft} onDone={() => { void load() }} />
             )}
             <Timeline events={record.timeline} currency={record.value.currency} leadId={record.id}
               quoteText={isPackagingLead ? record.quoteMessage : null}

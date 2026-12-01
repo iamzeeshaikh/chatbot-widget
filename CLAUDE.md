@@ -869,6 +869,18 @@ formatted email box is `app/zd/RichEditor.tsx`, shared by Inbox and the record.
   `public/sw.js` uses ZeeDesk's name and icon on `*.zeedesk.dev`.
 - The assistant's actor id `zeeops-bot` must never be printed in ZeeDesk:
   `short()` in `app/zd/ui.tsx` shows it as "Assistant".
+- **The draft can be formatted and carry files (2026-12-01).** Both draft cards
+  (`app/leads/[id]/BotDraftCard.tsx`, `DraftCard` in `app/zd/screens/LeadRecord.tsx`)
+  use their front end's own formatted box and the composer's upload route.
+  `lib/draftrich.ts` turns the stored text into editor HTML and back (lists keep
+  "- " / "1. " in the text half, so `lib/botlearn.ts` still sees only real
+  rewording as an edit). The card posts `html` ONLY once the agent has touched the
+  message: an untouched draft still leaves as `emailHtml(text)`, byte for byte.
+  `/api/leads/[id]/bot-draft` sanitises posted HTML with `sanitizeHtml`, derives
+  the text from what survived, accepts attachments only under this lead's own
+  storage prefix, and for a member who cannot see contacts ignores formatted text
+  that still carries the mask. The sent draft revision records `edited`,
+  `formatted` and attachment names, and a note says so on the timeline.
 
 ### ZeeDesk parity pass (2026-11-30)
 

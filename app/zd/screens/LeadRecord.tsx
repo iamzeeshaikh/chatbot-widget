@@ -43,6 +43,7 @@ import WaAssistant from '../WaAssistant'
 import { VOICE_NOTE_NAME, VoiceBar, VoiceButton, useVoiceNote } from '../WaVoice'
 import { requestBrowserCall, watchSoftphoneReady } from '@/lib/softphonebus'
 import { plainToHtml } from '@/lib/richtext'
+import { draftHtmlToText, draftTextToHtml } from '@/lib/draftrich'
 
 type Field = 'name' | 'email' | 'phone'
 type Status = 'loading' | 'ok' | 'forbidden' | 'missing' | 'error'
@@ -2140,19 +2141,66 @@ function TaskRow({ task, people, me, isAdmin, busy, onToggle, onReassign, onDele
 // to a customer's reply) but never sends it: it waits here for the agent to
 // check, change and send, or to discard. Same endpoint as the other desk
 // (/api/leads/[id]/bot-draft); the signature is added when it sends.
+//
+// The message is the shared formatted box and takes attachments, uploaded
+// the way the email tab uploads them. The formatted version is posted only
+// once the agent has touched the message, so an untouched draft goes out
+// exactly as it was written.
 
 function DraftCard({ leadId, draft, onDone }: { leadId: string; draft: NonNullable<LeadData['botDraft']>; onDone: () => void }) {
-  const [text, setText] = useState(draft.text)
+  const [html, setHtml] = useState(() => draftTextToHtml(draft.text))
+  const [touched, setTouched] = useState(false)
   const [subject, setSubject] = useState(draft.subject)
   const [cc, setCc] = useState(draft.cc ?? '')
+  const [files, setFiles] = useState<Attached[]>([])
+  const [dragging, setDragging] = useState(false)
   const [busy, setBusy] = useState<'send' | 'discard' | null>(null)
   const [sure, setSure] = useState(false)
   const [err, setErr] = useState('')
+  const fileInput = useRef<HTMLInputElement | null>(null)
+
+  const text = touched ? draftHtmlToText(html) : draft.text
+  const totalBytes = files.reduce((n, f) => n + f.size, 0)
+  const uploading = files.some((f) => f.progress)
+
+  // Files go from the browser straight to storage on a one-time link, the
+  // same way the email tab sends them.
+  async function addFiles(picked: File[]) {
+    setErr('')
+    let count = files.length
+    for (const file of picked) {
+      if (count >= MAX_EMAIL_ATTACHMENTS) { setErr(`You can attach up to ${MAX_EMAIL_ATTACHMENTS} files.`); break }
+      if (file.size > MAX_EMAIL_ATTACHMENT_BYTES) {
+        setErr(`"${file.name}" is ${humanSize(file.size)}. The limit is ${humanSize(MAX_EMAIL_ATTACHMENT_BYTES)} per file, so send a download link instead.`)
+        continue
+      }
+      count++
+      const key = `${file.name}:${file.size}:${Math.random().toString(36).slice(2, 7)}`
+      const mime = file.type || 'application/octet-stream'
+      setFiles((cur) => [...cur, { key, name: file.name, size: file.size, mime, path: null, progress: true }])
+      try {
+        const res = await fetch(`/api/leads/${encodeURIComponent(leadId)}/email/upload`, postJson({ name: file.name, mime: file.type, size: file.size }))
+        const j = await res.json().catch(() => ({}))
+        if (!res.ok) throw new Error(j.error === 'Not allowed' ? 'You do not have permission to attach files here.' : j.error || 'The upload was refused.')
+        const put = await fetch(j.uploadUrl, { method: 'PUT', body: file, headers: { 'content-type': mime } })
+        if (!put.ok) throw new Error(`"${file.name}" did not upload. Try attaching it again.`)
+        setFiles((cur) => cur.map((f) => (f.key === key ? { ...f, path: j.path, progress: false } : f)))
+      } catch (e) {
+        count--
+        setFiles((cur) => cur.filter((f) => f.key !== key))
+        setErr(e instanceof Error && e.message ? e.message : `"${file.name}" could not be attached.`)
+      }
+    }
+  }
 
   async function decide(action: 'send' | 'discard') {
     setBusy(action); setErr('')
     try {
-      const res = await fetch(`/api/leads/${encodeURIComponent(leadId)}/bot-draft`, postJson({ draftId: draft.id, action, text, subject, cc }))
+      const res = await fetch(`/api/leads/${encodeURIComponent(leadId)}/bot-draft`, postJson({
+        draftId: draft.id, action, text, subject, cc,
+        ...(action === 'send' && touched ? { html } : {}),
+        ...(action === 'send' ? { attachments: files.filter((f) => f.path).map((f) => ({ path: f.path, name: f.name, mime: f.mime, size: f.size })) } : {}),
+      }))
       const j = await res.json().catch(() => ({}))
       if (!res.ok) { setErr(typeof j.error === 'string' ? j.error : 'That did not work. Try again.'); return }
       onDone()
@@ -2168,7 +2216,7 @@ function DraftCard({ leadId, draft, onDone }: { leadId: string; draft: NonNullab
       </header>
       <div className="px-3 py-2.5 space-y-2">
         <p className="text-[12px] text-[#703815]">
-          The assistant read the enquiry and wrote this for you. Check it, change anything, then send. It goes from {short(draft.agent)}&apos;s mailbox as {draft.from}, with the usual signature.
+          The assistant read the enquiry and wrote this for you. Check it, change or format anything, attach a file if it needs one, then send. It goes from {short(draft.agent)}&apos;s mailbox as {draft.from}, with the usual signature.
           {draft.complete ? ' The customer gave every detail, so your price quote comes next.' : draft.missing.length ? ` It asks for: ${draft.missing.join(', ')}.` : ''}
         </p>
         <div>
@@ -2180,14 +2228,33 @@ function DraftCard({ leadId, draft, onDone }: { leadId: string; draft: NonNullab
           <input id="zd-draft-subject" value={subject} onChange={(e) => setSubject(e.target.value)} className={INPUT} />
         </div>
         <div>
-          <label htmlFor="zd-draft-text" className={LABEL}>Message</label>
-          <textarea id="zd-draft-text" value={text} onChange={(e) => setText(e.target.value)} rows={Math.min(12, Math.max(6, text.split('\n').length + 1))} className={`${TEXTAREA} resize-y`} />
+          <p className={LABEL}>Message</p>
+          <div className={`rounded-md border bg-white overflow-hidden ${dragging ? 'border-[#1f73b7]' : 'border-[#d8dcde]'}`}>
+            <RichEditor html={html} placeholder="Write the reply. Your signature is added when it sends."
+              onChange={(next) => { setHtml(next); setTouched(true) }} onDropFiles={(f) => void addFiles(f)} onDragStateChange={setDragging} />
+            {files.length > 0 && (
+              <ul className="border-t border-[#e9ebed] px-2.5 py-2 space-y-1" aria-label="Attachments">
+                {files.map((f) => (
+                  <li key={f.key} className="flex items-center gap-2 text-[12px]">
+                    {f.progress ? <Loader2 size={13} className="animate-spin text-[#68737d]" aria-label="Uploading" /> : f.mime.startsWith('image/') ? <ImageIcon size={13} className="text-[#68737d]" aria-hidden /> : <FileText size={13} className="text-[#68737d]" aria-hidden />}
+                    <span className="truncate">{f.name}</span>
+                    <span className="shrink-0 text-[#87929d] tabular-nums">{humanSize(f.size)}</span>
+                    <button type="button" onClick={() => setFiles((cur) => cur.filter((x) => x.key !== f.key))} className="ml-auto shrink-0 w-6 h-6 inline-flex items-center justify-center rounded text-[#68737d] hover:bg-[#e9ebed] outline-none focus-visible:ring-2 focus-visible:ring-[#1f73b7]/40" aria-label={`Remove ${f.name}`}><X size={13} /></button>
+                  </li>
+                ))}
+                <li className={`text-[11px] tabular-nums ${totalBytes > MAX_EMAIL_ATTACHMENTS_TOTAL ? 'text-[#cc3340]' : 'text-[#87929d]'}`}>{humanSize(totalBytes)} of {humanSize(MAX_EMAIL_ATTACHMENTS_TOTAL)} used</li>
+              </ul>
+            )}
+          </div>
         </div>
         <Notice text={err} bad />
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" disabled={!!busy || !text.trim()} onClick={() => void decide('send')} className={BTN_PRIMARY}>
+          <button type="button" disabled={!!busy || uploading || !text.trim() || totalBytes > MAX_EMAIL_ATTACHMENTS_TOTAL} onClick={() => void decide('send')} className={BTN_PRIMARY}>
             <Send size={14} aria-hidden />{busy === 'send' ? 'Sending…' : 'Send to customer'}
           </button>
+          <input ref={fileInput} type="file" multiple className="hidden" aria-hidden tabIndex={-1}
+            onChange={(e) => { void addFiles([...(e.target.files ?? [])]); e.target.value = '' }} />
+          <button type="button" onClick={() => fileInput.current?.click()} disabled={!!busy} className={BTN_PLAIN} title={`Up to ${humanSize(MAX_EMAIL_ATTACHMENT_BYTES)} per file. You can also drop a file on the message.`}><Paperclip size={14} aria-hidden />Attach</button>
           {sure ? (
             <>
               <button type="button" disabled={!!busy} onClick={() => void decide('discard')} className={BTN_DANGER}>{busy === 'discard' ? 'Discarding…' : 'Yes, discard it'}</button>

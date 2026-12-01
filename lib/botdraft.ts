@@ -37,6 +37,11 @@ export interface BotDraft {
   decidedAt?: string
   sentEmailId?: string
   why?: string
+  /** On the sent revision: the agent changed the wording, used formatting,
+   *  or attached files (names only) before pressing Send. */
+  edited?: boolean
+  formatted?: boolean
+  attachments?: string[]
 }
 
 export function newDraftId(): string {

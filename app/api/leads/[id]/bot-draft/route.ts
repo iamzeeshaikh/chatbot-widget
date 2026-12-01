@@ -10,12 +10,18 @@ import { openPixelHtml } from '@/lib/emailtrack'
 import { makeSnippet, newEmailId, type CrmEmailEntry } from '@/lib/crmemail'
 import { emailHtml, BOT_ACTOR } from '@/lib/quotebotcore'
 import { CRM_BOT_ROLE, botTeamFor } from '@/lib/quotebot'
-import { CRM_EMAIL_ROLE, CRM_TASK_ROLE } from '@/lib/crm'
+import { CRM_EMAIL_ROLE, CRM_TASK_ROLE, CRM_NOTE_ROLE, type CrmNoteEntry } from '@/lib/crm'
 import { applyStageChange } from '@/lib/stagechange'
 import { newTaskId, type CrmTaskEntry } from '@/lib/tasks'
 import { sendPushToMember } from '@/lib/push'
 import { supabase } from '@/lib/supabase'
 import { CRM_BOT_DRAFT_ROLE, foldDrafts, type BotDraft } from '@/lib/botdraft'
+import { sanitizeHtml } from '@/lib/richtext'
+import { draftHtmlToText, hasFormatting } from '@/lib/draftrich'
+import {
+  EMAIL_ATTACHMENT_BUCKET, MAX_EMAIL_ATTACHMENTS, MAX_EMAIL_ATTACHMENTS_TOTAL,
+  parseEmailAttachments, humanSize,
+} from '@/lib/emailattach'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -26,6 +32,14 @@ const PUBLIC_BASE = (process.env.NEXT_PUBLIC_BASE_URL || 'https://chat.zeeops.de
 // as the bot would have, from the lead's agent's mailbox, threaded, signed,
 // tracked — or discard it. Either way the bot's ledger gets the row that
 // keeps or stops its follow-ups.
+//
+// Since 1 Dec 2026 the agent may FORMAT the draft and ATTACH files first
+// (owner: "draft mein formatting aur attachment ka option"). The card posts
+// `html` only once the agent has touched the message, so an untouched draft
+// still leaves exactly as before (emailHtml of the stored text). Posted HTML
+// is never trusted: it goes through the composer's own sanitiser
+// (lib/richtext.ts) and the text half is derived from what survived. Files
+// are named by storage path only and read back here, like the composer's.
 export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
   const { id } = await ctx.params
   const member = await getMember(req)
@@ -56,16 +70,23 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     return NextResponse.json({ ok: true, status: 'discarded' })
   }
 
-  const posted = String(body.text ?? '').trim()
+  const sees = canSeeContacts(access.member)
+  // The formatted body, sanitised, and the text it says. A member who may not
+  // see contacts was shown a scrubbed draft: formatting laid over "••••••"
+  // would send the mask to the customer, so theirs falls back to the stored
+  // text like the plain path below.
+  const cleanHtml = String(body.html ?? '').trim() ? sanitizeHtml(String(body.html)) : ''
+  const htmlText = cleanHtml ? draftHtmlToText(cleanHtml) : ''
+  const useHtml = !!htmlText && (sees || !htmlText.includes('••••••'))
+  const posted = useHtml ? htmlText : String(body.text ?? '').trim()
   // Anything still carrying the mask placeholder is the scrubbed copy coming
   // back; send the stored text instead of "••••••".
-  const text = (posted && (canSeeContacts(access.member) || !posted.includes('••••••')) ? posted : '') || draft.text
+  const text = (posted && (sees || !posted.includes('••••••')) ? posted : '') || draft.text
   // The agent may trim the Cc list on the card; only addresses, at most six.
   // A member who may not see contacts (lib/pii.ts) was shown a masked Cc, so
   // whatever the browser posts back is not an address list: the stored one is
   // used as it stands. Likewise text/subject: theirs came scrubbed, so an
   // unchanged scrubbed copy must not replace the real one.
-  const sees = canSeeContacts(access.member)
   const cc = (sees && typeof body.cc === 'string' ? body.cc : draft.cc ?? '').match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g)?.slice(0, 6).join(', ') ?? ''
   const postedSubject = String(body.subject ?? '').trim().slice(0, 200)
   const subject = (postedSubject && (sees || !postedSubject.includes('••••••')) ? postedSubject : '') || draft.subject
@@ -73,13 +94,38 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   const cfg = googleConfig(PUBLIC_BASE)
   if (!cfg) return NextResponse.json({ error: 'Google OAuth is not configured' }, { status: 503 })
 
+  // Attachments: only files uploaded for THIS lead (the upload route writes
+  // them under <site>/<lead>/), read back and measured here rather than
+  // trusting the sizes the browser reported.
+  const safe = (v: string) => (v || 'x').replace(/[^a-zA-Z0-9_-]/g, '')
+  const own = `${safe(access.siteId)}/${safe(id)}/out-`
+  const attachments = parseEmailAttachments(body.attachments).slice(0, MAX_EMAIL_ATTACHMENTS)
+  const files: { name: string; mime: string; bytes: Uint8Array }[] = []
+  let totalBytes = 0
+  for (const a of attachments) {
+    if (!a.path.startsWith(own)) {
+      return NextResponse.json({ error: `"${a.name}" was not attached on this lead. Remove it and attach it again.` }, { status: 400 })
+    }
+    const { data: blob, error: dlErr } = await supabase.storage.from(EMAIL_ATTACHMENT_BUCKET).download(a.path)
+    if (dlErr || !blob) {
+      return NextResponse.json({ error: `"${a.name}" could not be read back. Remove it and attach it again.` }, { status: 400 })
+    }
+    const bytes = new Uint8Array(await blob.arrayBuffer())
+    totalBytes += bytes.byteLength
+    if (totalBytes > MAX_EMAIL_ATTACHMENTS_TOTAL) {
+      return NextResponse.json({ error: `Those attachments come to more than ${humanSize(MAX_EMAIL_ATTACHMENTS_TOTAL)}, which Gmail will refuse. Remove one or send a download link.` }, { status: 413 })
+    }
+    a.size = bytes.byteLength
+    files.push({ name: a.name, mime: a.mime, bytes })
+  }
+
   // The lead's current owner sends it, not whoever the bot picked when it drafted
   // (lib/leadsender.ts) — a lead handed to another agent leaves from their mailbox.
   const sender = await currentSender(id, siteId, draft.agent, draft.from, cfg)
   const sig = await buildSendSignature({ memberEmail: sender.agent, workspace: team.workspace, siteId, from: sender.from, base: team.base })
   const emailId = newEmailId()
   const finalText = sig.text ? `${text}\n\n${sig.text}` : text
-  const finalHtml = `${emailHtml(text)}${sig.html}${openPixelHtml(team.base, id, emailId)}`
+  const finalHtml = `${useHtml ? cleanHtml : emailHtml(text)}${sig.html}${openPixelHtml(team.base, id, emailId)}`
   const thread = draft.step === 'reply' && draft.inboundId ? await threadContextFor(id, draft.inboundId) : null
 
   let sent
@@ -87,6 +133,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     sent = await sendEmail(sender.agent, cfg, {
       from: sender.from, to: draft.to, cc: cc || undefined, subject, body: finalText, html: finalHtml,
       threadId: sender.moved ? undefined : thread?.threadId, inReplyTo: thread?.inReplyTo, references: thread?.references,
+      attachments: files.length ? files : undefined,
     }, true)
   } catch (e) {
     const why = e instanceof GmailAuthError ? `${sender.agent}'s Gmail needs reconnecting` : (e instanceof Error ? e.message : 'Gmail rejected the message')
@@ -101,10 +148,36 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     body: finalText, html: finalHtml, snippet: makeSnippet(text), at,
     gmailId: sent.id, threadId: sent.threadId, messageId: sent.messageId,
     direction: 'outbound', bot: true,
+    attachments: attachments.length ? attachments : undefined,
   }
   // reviewedBy: a person read and sent it — Opportunities counts it as a human reply.
   await writeControlRow({ sessionId: id, siteId, role: CRM_EMAIL_ROLE, message: JSON.stringify({ ...entry, reviewedBy: by }) })
-  await revise({ status: 'sent', by, decidedAt: at, sentEmailId: emailId, text, subject, cc: cc || undefined })
+  // What the agent did to it, kept on the draft: lib/botlearn.ts reads the
+  // first and the sent TEXT, so a reworded draft counts as edited whether or
+  // not it was also formatted, and one that was only made bold does not.
+  // List markers are normalised too: the editor writes "1. " and "- " where
+  // the assistant may have written "1)" or "•", which is not a rewording.
+  const norm = (v: string) => v.replace(/^\s*(?:[-•*]|\d{1,2}[.)])\s+/gm, '').replace(/\s+/g, ' ').trim()
+  const reworded = norm(text) !== norm(draft.text)
+  const formatted = useHtml && hasFormatting(cleanHtml)
+  await revise({
+    // Unreworded: keep the bot's own text on the revision, so a draft that was
+    // only formatted (and had its list markers redrawn) never reads as edited.
+    status: 'sent', by, decidedAt: at, sentEmailId: emailId, text: reworded ? text : draft.text, subject, cc: cc || undefined,
+    edited: reworded || undefined, formatted: formatted || undefined,
+    attachments: attachments.length ? attachments.map((a) => a.name) : undefined,
+  })
+  // On the timeline, in both front ends, without a new kind of row: a note
+  // saying the draft was changed before it went and which files went with it.
+  if (reworded || formatted || attachments.length) {
+    const did = [reworded ? 'reworded' : '', formatted ? 'formatted' : ''].filter(Boolean).join(' and ')
+    const note: CrmNoteEntry = {
+      id: `n_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
+      body: `Draft reply ${did ? `${did} before sending` : 'sent'}${attachments.length ? `${did ? ', ' : ' '}with ${attachments.length === 1 ? 'an attachment' : `${attachments.length} attachments`}: ${attachments.map((a) => a.name).join(', ')}` : ''}.`.slice(0, 600),
+      author: by, at,
+    }
+    await writeControlRow({ sessionId: id, siteId, role: CRM_NOTE_ROLE, message: JSON.stringify(note) })
+  }
   await ledger({ step: draft.step, state: 'sent', at, to: draft.to, agent: sender.agent, from: sender.from, complete: draft.complete, missing: draft.missing, emailId, inboundId: draft.inboundId })
 
   if (draft.step === 'first') {
