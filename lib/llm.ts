@@ -82,6 +82,20 @@ interface CompleteOpts {
   /** Claude 5 effort (output_config.effort). Omitted = the model's default. */
   effort?: 'low' | 'medium' | 'high'
   /**
+   * Claude-only message list WITH content blocks (images, PDFs, a cached text
+   * block), used instead of `messages` on the Anthropic path. `messages` stays
+   * plain strings because Groq cannot take blocks: a caller that sets this
+   * must also set `noFallback`, and the Groq path never reads it (Ask ZeeOps,
+   * lib/askopsload.ts, is the one caller).
+   */
+  anthropicMessages?: { role: 'user' | 'assistant'; content: string | Record<string, unknown>[] }[]
+  /**
+   * Ask the API to re-run a policy-declined request on another Claude model
+   * inside the same call (server-side fallback, beta). Still Claude, so it is
+   * compatible with `noFallback`. Opt-in per caller.
+   */
+  serverFallback?: boolean
+  /**
    * Claude or nothing. The WhatsApp assistant writes straight to customers
    * under rules a different model was never tested against, so for it a
    * failure must mean silence (an agent answers), never a Groq answer.
@@ -97,6 +111,7 @@ async function callAnthropic(o: CompleteOpts): Promise<{ text: string; model: st
       'content-type': 'application/json',
       'x-api-key': process.env.ANTHROPIC_API_KEY!,
       'anthropic-version': '2023-06-01',
+      ...(o.serverFallback ? { 'anthropic-beta': 'server-side-fallback-2026-07-01' } : {}),
     },
     body: JSON.stringify({
       model,
@@ -107,7 +122,8 @@ async function callAnthropic(o: CompleteOpts): Promise<{ text: string; model: st
       ...(/-5(-|$)/.test(model) ? {} : { temperature: o.temperature ?? 0.7 }),
       ...(o.effort ? { output_config: { effort: o.effort } } : {}),
       system: o.system,
-      messages: o.messages,
+      messages: o.anthropicMessages ?? o.messages,
+      ...(o.serverFallback ? { fallbacks: 'default' } : {}),
     }),
     signal: AbortSignal.timeout(o.timeoutMs ?? 20000),
   })

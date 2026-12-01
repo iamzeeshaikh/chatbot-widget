@@ -30,6 +30,7 @@ import { billableKey } from '@/lib/billablekey'
 import { memberPhotoUrl } from '@/lib/memberphoto'
 import type { LostReason } from '@/lib/lostreasons'
 import LostReasonDialog from '@/app/components/LostReasonPicker'
+import AskOps from '@/app/components/AskOps'
 
 const SITE_URLS: Record<string, string> = {
   texasfootball: 'texasfootballuniforms.com',
@@ -2967,6 +2968,7 @@ export default function Dashboard() {
       {/* ── OVERVIEW TAB ── */}
       {tab === 'overview' && (
         <div className="p-6 max-w-6xl mx-auto animate-in">
+          {hasFeature(team, 'askops') && <AskOps />}
           {overviewLoading ? (
             <OverviewSkeleton />
           ) : (

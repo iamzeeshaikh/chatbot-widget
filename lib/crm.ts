@@ -94,6 +94,8 @@ export const CRM_ROLES = [
   'crm_paypal_sync',
   // Payouts (lib/payouts.ts) — on the reserved site too; see below.
   'crm_payout', 'crm_expense',
+  // Ask ZeeOps questions and answers (lib/askops.ts) — reserved site, one session per member.
+  'crm_ask',
   // Which costing task belongs to which sale (lib/costingsweep.ts) — reserved site.
   'crm_costing',
   // Both live on the reserved zeeops-crm site, not on a lead — but registered

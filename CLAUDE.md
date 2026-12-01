@@ -940,3 +940,37 @@ reply-capture warning, a Reload on a busy Gmail and a link to the signature.
 replies, who is still waiting and completed tasks; `app/api/admin/followups`
 caches it for 3 minutes; `app/followups/page.tsx` shows it. Every count on the
 page opens the rows behind it, so a new count needs its list in the payload.
+
+## Ask ZeeOps — the AI box (packaging, 2026-12-01)
+
+A card at the top of the Overview tab (`app/components/AskOps.tsx`) where a
+packaging member asks about their work in English or Roman Urdu: a greeting,
+the state of their day and ten ready questions built IN CODE from their data
+(`GET /api/ask`, no model call), then answers from Claude (`POST /api/ask`,
+`ASK_OPS_MODEL`, default `claude-opus-5-5`, `noFallback`, server-side refusal
+fallback opt-in). Feature `askops`, packaging only, refused in the route.
+`lib/askops.ts` is pure (scope, snapshot, prompts, system prompt, answer
+clean-up); `lib/askopsload.ts` loads through the existing Opportunities,
+board, Tasks and Sales loaders. Three rules:
+
+1. **Scope:** admins and `ASK_SEES_ALL` (Samir) see the whole team; every other
+   member only leads they own, tasks assigned to them and sales that are
+   theirs (sales person, else the lead's owner). This is NOT the board's rule
+   and lives only in `lib/askops.ts`.
+2. **Forbidden data by construction:** `AskSale` is the complete list of sale
+   fields the model receives. No cost, profit, fee, rate, PKR figure,
+   expense, salary, payout or bank detail is ever put in the snapshot; the
+   prompt refusing them is the second line. Contact-restricted members get
+   names/lines scrubbed and the answer scrubbed again. Links in answers are
+   kept only for lead ids that were in the snapshot.
+3. **Read-only:** it never sends, assigns or changes a stage.
+
+Attachments (images + PDF, 3 files, 2.5 MB each, 3 MB total, under Vercel's
+body limit) go to Claude as content blocks and are never stored; voice is the
+browser's Web Speech API (English / ur-PK), fills the box only, never
+auto-sends, hidden where unsupported. Every question is a `crm_ask` row
+(in `CRM_ROLES`) on the reserved `zeeops-crm` site, session
+`zeeops-ask-<memberId>`, files logged as name/type/size only; 150 questions
+per member per Karachi day. `scratch/ask-scope.ts` builds real snapshots for
+admin/Samir/Steve/Mark and checks scope, forbidden keys and ledger cost
+figures, and contacts.
