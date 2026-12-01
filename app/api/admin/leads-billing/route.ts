@@ -266,6 +266,32 @@ export async function GET(req: NextRequest) {
   // leads the agency generated, so they count in the period total but are never
   // charged for. `billableBase` is the population billable is deduped FROM, so
   // the UI can report the overlap removed without checkout skewing it.
+  // A chat lead is TWO records: the chat session (the row billed here) and the
+  // lead record made from it, which is the card the team actually works. The
+  // session is marked Duplicate as "see the other card" while the customer is
+  // live on that card: Ash Sletteland's chat row read Duplicate while his record
+  // went contacted, quoted, won ($1,660), and the first version of this rule
+  // dropped 20 such customers from November (1 Dec 2026). So a chat row marked
+  // Duplicate still counts when the same site + email has a record made in this
+  // period that is not itself Duplicate or Manufacturer, and none from an
+  // earlier period (an earlier one means the customer was already counted).
+  const suspects = leads.filter((l) => l.source === 'chat' && l.email && markedOutBySession.get(l.session_id) === 'duplicate')
+  if (suspects.length) {
+    const variants = Array.from(new Set(suspects.flatMap((l) => [String(l.email), String(l.email).toLowerCase()])))
+    const sibRes = await inChunks(variants, (ids) => supabase.from('leads').select('id, site_id, email, created_at').in('email', ids))
+    const sibs = (sibRes?.data ?? []) as { id: string; site_id: string; email: string | null; created_at: string }[]
+    const sibStageRes = await inChunks(sibs.map((x) => quoteSessionId(x.id)), (ids) => supabase.from('chat_logs').select('session_id, message, created_at')
+      .eq('role', CRM_STAGE_ROLE).in('session_id', ids).order('created_at', { ascending: true }))
+    const sibStage = new Map<string, string>()
+    for (const r of sibStageRes?.data ?? []) { try { const v = JSON.parse(r.message)?.stage; if (typeof v === 'string') sibStage.set(r.session_id, v) } catch { /* skip */ } }
+    const fromMs = new Date(from).getTime()
+    for (const l of suspects) {
+      const mine = sibs.filter((x) => x.site_id === l.site_id && (x.email ?? '').toLowerCase() === String(l.email).toLowerCase())
+      const earlier = mine.some((x) => new Date(/Z|[+-]\d\d:?\d\d$/.test(x.created_at) ? x.created_at : `${x.created_at}Z`).getTime() < fromMs)
+      const live = mine.some((x) => { const st = sibStage.get(quoteSessionId(x.id)) ?? 'new'; return st !== 'duplicate' && st !== 'manufacturer' })
+      if (!earlier && live) markedOutBySession.delete(l.session_id)
+    }
+  }
   const billableSource = leads.filter((l) => l.source !== 'checkout' && !markedOutBySession.has(l.session_id))
   const markedOut = leads.filter((l) => l.source !== 'checkout' && markedOutBySession.has(l.session_id)).length
   const billableKeys = new Set(billableSource.map((l) => billableKey(l.site_id, l.email, l.session_id)))
