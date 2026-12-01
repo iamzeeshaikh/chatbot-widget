@@ -206,7 +206,10 @@ export async function createDraft(i: NewPpInvoice): Promise<{ id: string; number
       // $0.248 became $0.24, and Amouage's $3,581 invoice came out $3,480
       // (TPC-030, 2026-10-30). Such a line goes as ONE unit of its exact
       // total, with the real quantity and rate written in the description.
-      const exact = Math.abs(Math.round(it.unitPrice * 100) - it.unitPrice * 100) < 1e-6
+      // PayPal also refuses a quantity above 10,000.99999 (TCS-047: 35,500
+      // stickers, 400 "must be less than or equal to 10000.99999", 2 Dec 2026),
+      // so a big run goes the same way: one unit of its exact total.
+      const exact = Math.abs(Math.round(it.unitPrice * 100) - it.unitPrice * 100) < 1e-6 && it.quantity <= 10000
       const total = Math.round(it.quantity * it.unitPrice * 100) / 100
       const rate = `${it.quantity.toLocaleString('en-US')} × $${it.unitPrice}`
       return {
