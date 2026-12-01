@@ -26,6 +26,7 @@ import {
   CRM_STAGE_LABEL, CRM_STAGE_STYLE, CRM_STAGE_DOT, formatMoney, type CrmStage,
 } from '@/lib/crm'
 import type { PipelineCard, PipelineColumn } from '@/lib/pipeline'
+import TierChip from '@/app/components/TierChip'
 import ColumnTotals from './ColumnTotals'
 import StageSelect from './StageSelect'
 
@@ -209,6 +210,7 @@ function BoardCard({ card, moving, onDragStart, onDragEnd, onMove, stages }: {
       <p className="flex items-center gap-1 mt-0.5 text-[9px] text-gray-500 min-w-0">
         <Building2 size={8} strokeWidth={2} className="shrink-0" aria-hidden />
         <span className="truncate" title={card.siteName}>{card.siteName}</span>
+        <TierChip tier={card.tier} />
         {/* This customer reached the site more than once — a chat and the quote
             form, say. One card, and moving it moves all of them; the badge is
             there so a merged card is never mistaken for a missing one. */}

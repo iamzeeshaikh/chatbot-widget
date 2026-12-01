@@ -41,6 +41,9 @@ import { CRM_TASK_ROLE, parseCrmTask, taskBucket } from './tasks'
 import { parseCrmEmailIn, parseCrmEmailRead } from './emailreply'
 import { canSeeContacts, maskEmail, scrubText } from './pii'
 import type { LeadKind } from './leadrecord'
+import { tierBySession } from './leadtier'
+import type { LeadTier } from './leadtiercore'
+import { hasFeature } from './workspaces'
 
 const CONTROL_ROW_CAP = 30000
 const LEAD_ROW_CAP = 20000
@@ -78,6 +81,9 @@ export interface PipelineCard {
   mergedCount: number
   /** Customer replies nobody has opened — "this lead is waiting on you". */
   unreadReplies: number
+  /** The sales person's quality mark (lib/leadtier.ts), packaging only. */
+  tier?: LeadTier
+  tierAt?: string
 }
 
 /** Per-currency subtotal. Values are NEVER summed across currencies. */
@@ -175,6 +181,8 @@ function mergeCards(a: PipelineCard, b: PipelineCard): PipelineCard {
     openTasks: a.openTasks + b.openTasks,
     overdueTasks: a.overdueTasks + b.overdueTasks,
     unreadReplies: a.unreadReplies + b.unreadReplies,
+    // The newer quality mark of the two records wins.
+    ...((a.tierAt ?? '') >= (b.tierAt ?? '') ? (a.tier ? { tier: a.tier, tierAt: a.tierAt } : b.tier ? { tier: b.tier, tierAt: b.tierAt } : {}) : (b.tier ? { tier: b.tier, tierAt: b.tierAt } : {})),
   }
 }
 
@@ -385,6 +393,14 @@ export async function loadPipeline(
   // channels reliably carry, and never ACROSS sites: the same person enquiring
   // at two of our brands is two deals. A card with no email cannot be matched
   // to anything and stays on its own.
+  if (hasFeature(member.workspace, 'leadtier')) {
+    const { marks } = await tierBySession(sites)
+    for (const [sid, m] of marks) {
+      const card = cards.get(sid)
+      if (card) { card.tier = m.tier; card.tierAt = m.at }
+    }
+  }
+
   const merged = new Map<string, PipelineCard>()
   const loose: PipelineCard[] = []
   for (const c of cards.values()) {

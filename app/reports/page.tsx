@@ -20,6 +20,7 @@ import { formatDateTime } from '@/lib/datetime'
 import { pct, durationLabel, type ReportData, type Metrics, type AgentRow, type SiteRow, type DayRow } from '@/lib/report'
 import { Card, Skeleton } from '@/app/leads/[id]/ui'
 import GlobalSearch from '@/app/components/GlobalSearch'
+import TierReportCard from './TierReport'
 
 type Preset = 'this-month' | 'last-month' | 'last-7' | 'last-30' | 'custom'
 
@@ -215,6 +216,8 @@ export default function ReportsPage() {
           <MetricTable loading={status === 'loading'} rows={data?.sites ?? []} firstKey="siteName" firstLabel="Site"
             totals={data?.totals ?? null} emptyText="No sites in scope." />
         </Card>
+
+        <TierReportCard />
 
         <Card title="Daily trend" icon={CalendarDays}>
           <MetricTable loading={status === 'loading'} rows={data?.days ?? []} firstKey="date" firstLabel="Date (PKT)"

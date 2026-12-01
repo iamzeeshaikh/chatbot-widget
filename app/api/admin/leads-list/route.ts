@@ -14,6 +14,7 @@ import { canSeeAllLeads, visibleToMember } from '@/lib/teamlead'
 import { isOwnLeadsOnly, ownedSessions } from '@/lib/ownleads'
 import { ASSIGNMENT_ROLE, deriveAssignments } from '@/lib/assignment'
 import { waWaitingSessions } from '@/lib/wawaiting'
+import { tierBySession, tierForLead } from '@/lib/leadtier'
 
 export const dynamic = 'force-dynamic'
 
@@ -318,6 +319,14 @@ export async function GET(req: NextRequest) {
   const notALeadCount = (merged as Array<Record<string, unknown>>).filter((l) => l.notALead).length
 
   mark('notalead')
+  // Lead quality tier the sales person set (lib/leadtier.ts), packaging only.
+  if (hasFeature(member.workspace, 'leadtier')) {
+    const { marks } = await tierBySession(allowed)
+    for (const l of merged as Array<Record<string, unknown>>) {
+      const t = tierForLead(l as { id: string; session_id?: string | null }, marks)
+      if (t) l.tier = t.tier
+    }
+  }
   // Who answered each lead first, and how fast — packaging only (the quote
   // bot is packaging's; sports' list stays as it was). lib/firstresponse.ts.
   if (hasFeature(member.workspace, 'quotebot')) {

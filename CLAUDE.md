@@ -974,3 +974,19 @@ auto-sends, hidden where unsupported. Every question is a `crm_ask` row
 per member per Karachi day. `scratch/ask-scope.ts` builds real snapshots for
 admin/Samir/Steve/Mark and checks scope, forbidden keys and ledger cost
 figures, and contacts.
+
+## Lead quality tiers (packaging, 2026-12-01)
+
+Feature `'leadtier'`. A sales person marks a lead Tier 1 (top quality), Tier 2
+or Tier 3 on the record's Deal card (`app/leads/[id]/LeadTier.tsx`); the
+judgement is theirs, nothing defines or auto-assigns a tier. Stored as a
+`crm_tier` control row `{tier: 1|2|3|null, by, at, note?}` (in `CRM_ROLES`),
+newest wins, null clears; the ONE writer is `writeLeadTier` in
+`lib/leadtier.ts`, which also writes the mark on a chat lead's other record
+(chat session <-> `quote-<leadId>`, matched by site + email) and a CRM note for
+the timeline. Read by the leads list (`tier`), pipeline cards (`tier`, newer
+mark wins on a merged card) and `/api/admin/tier-report` (admins; the
+"Lead quality" card on /reports: the month's leads per tier, per agent and per
+site, with quoted / won / lost / open). Pure parts live in `lib/leadtiercore.ts`
+so client components never import server code. No behaviour hangs on a tier
+yet: the owner plans Tier 2 -> a junior agent and Tier 3 -> the bot later.

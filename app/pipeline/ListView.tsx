@@ -15,6 +15,7 @@ import { formatMoney, type CrmStage } from '@/lib/crm'
 import type { PipelineCard } from '@/lib/pipeline'
 import { EmptyLine } from '@/app/leads/[id]/ui'
 import StageSelect from './StageSelect'
+import TierChip from '@/app/components/TierChip'
 
 type SortKey = 'name' | 'siteName' | 'stage' | 'value' | 'owner' | 'lastActivityAt' | 'openTasks'
 
@@ -184,6 +185,7 @@ export default function ListView({
                         className="text-xs font-medium text-gray-900 hover:text-blue-700 hover:underline break-words focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded">
                         {card.name}
                       </Link>
+                      {card.tier && <span className="ml-1 align-middle"><TierChip tier={card.tier} /></span>}
                       <span className="block sm:hidden text-[10px] text-gray-500 truncate">{card.siteName}</span>
                     </td>
                     <td className="px-2.5 py-1.5 hidden sm:table-cell">

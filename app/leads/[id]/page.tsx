@@ -36,6 +36,7 @@ import WhatsAppThread from './WhatsAppThread'
 import type { CrmTaskEntry } from '@/lib/tasks'
 import Timeline from './Timeline'
 import BotDraftCard from './BotDraftCard'
+import LeadTierControl from './LeadTier'
 import Tasks, { type TaskDraft } from './Tasks'
 import Invoices from './Invoices'
 import Invoice, { PaymentLink } from './Invoice'
@@ -845,6 +846,7 @@ export default function LeadRecordPage() {
               </div>
 
               <StageRail stage={record.stage} />
+              {isPackagingLead && <LeadTierControl key={record.id} leadId={record.id} />}
               <div className="border-t border-gray-100 pt-2" />
 
               {lostAsk && (

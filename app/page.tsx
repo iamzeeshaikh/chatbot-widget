@@ -1,6 +1,7 @@
 'use client'
 
 import { siteDomain } from '@/lib/sitedomains'
+import TierChip from '@/app/components/TierChip'
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { CRM_STAGE_LABEL, CRM_STAGE_STYLE, stagesForWorkspace, type CrmStage } from '@/lib/crm'
 import { useRouter } from 'next/navigation'
@@ -119,7 +120,7 @@ const SITE_ACCENT: Record<string, string> = {
 
 
 interface Site { site_id: string; name: string; bot_name: string; primary_color: string }
-interface Lead { id: string; site_id: string; name: string | null; email: string | null; phone: string | null; message: string | null; created_at: string; product?: string | null; quantity?: string | null; budget?: string | null; timeline?: string | null; qualification_score?: number | null; session_id?: string | null; /** 'bot' when no agent ever replied in that conversation. */ handledBy?: 'bot' | 'agent' | null; /** The customer's WhatsApp message is the latest one and nobody has replied. */ waWaiting?: boolean; /** Somebody marked this "not a lead" — excluded from every count. */ notALead?: boolean; /** Who the lead is assigned to (the assignment control row). */ owner?: string | null; /** Where the deal has got to. Same value the pipeline board uses. */ stage?: CrmStage; /** Packaging: who answered first and how fast (lib/firstresponse.ts). */ firstResponse?: { by: string; name: string; at: string; minutes: number; via: 'email' | 'whatsapp' | 'call' | 'chat' } | null; /** Minutes since it arrived, when nobody has answered yet. */ waitingMinutes?: number }
+interface Lead { id: string; site_id: string; name: string | null; email: string | null; phone: string | null; message: string | null; created_at: string; product?: string | null; quantity?: string | null; budget?: string | null; timeline?: string | null; qualification_score?: number | null; session_id?: string | null; /** 'bot' when no agent ever replied in that conversation. */ handledBy?: 'bot' | 'agent' | null; /** The customer's WhatsApp message is the latest one and nobody has replied. */ waWaiting?: boolean; /** Somebody marked this "not a lead" — excluded from every count. */ notALead?: boolean; /** Who the lead is assigned to (the assignment control row). */ owner?: string | null; /** Where the deal has got to. Same value the pipeline board uses. */ stage?: CrmStage; /** Packaging: who answered first and how fast (lib/firstresponse.ts). */ firstResponse?: { by: string; name: string; at: string; minutes: number; via: 'email' | 'whatsapp' | 'call' | 'chat' } | null; /** Minutes since it arrived, when nobody has answered yet. */ waitingMinutes?: number; /** Packaging: the sales person's quality tier (lib/leadtier.ts). */ tier?: 1 | 2 | 3 }
 interface Session { session_id: string; site_id: string; site_name: string; preview: string; last_at: string; message_count: number; last_role?: string; mode: string; lead: { name: string | null; email: string | null } | null; tags?: string[]; assignedTo?: string | null }
 interface ChatMsg { id: string; session_id: string; site_id: string; role: string; message: string; created_at: string; author?: string | null }
 interface Visitor { session_id: string; site_id: string; site_name: string; primary_color: string; page_url: string | null; page_title: string | null; referrer: string | null; visits: number; last_seen: string; created_at: string; device_type: string | null; browser: string | null; os: string | null; country: string | null; city: string | null }
@@ -3408,6 +3409,7 @@ export default function Dashboard() {
                               <td onClick={(e) => { if (!isEmailLead) { e.stopPropagation(); openLeadConversation(lead) } }}
                                 className="px-3 py-3 whitespace-nowrap" title={!isEmailLead ? 'Open the chat conversation' : undefined}>
                                 <LeadSourceBadge message={lead.message} />
+                                {lead.tier && <span className="ml-1 align-middle"><TierChip tier={lead.tier} /></span>}
                                 {/* A customer wrote on WhatsApp and nobody has
                                     answered. The MESSAGE column shows the lead's
                                     FIRST message, so a WhatsApp reply arriving

@@ -73,6 +73,10 @@ export const CRM_NOT_A_LEAD_ROLE = 'crm_not_a_lead'
 // lead's own session, newest wins. Read by the Lost page (/lost).
 export const CRM_LOST_ROLE = 'crm_lost'
 
+// The sales person's quality verdict on a lead — { tier: 1|2|3|null, by, at,
+// note? }, newest wins (lib/leadtier.ts). Packaging only.
+export const CRM_TIER_ROLE = 'crm_tier'
+
 // The WhatsApp assistant (lib/wabot.ts, lib/wabotsweep.ts): its per-lead
 // ledger (one row per answered inbound, written BEFORE the send), the per-lead
 // "Bot off" switch, and the workspace switch on the reserved zeeops-wabot site.
@@ -87,7 +91,7 @@ export const CRM_ROLES = [
   CRM_PREFS_ROLE, CRM_REMINDER_ROLE, CRM_EMAIL_ROLE,
   CRM_EMAIL_IN_ROLE, CRM_EMAIL_READ_ROLE, CRM_EMAIL_SWEEP_ROLE,
   CRM_MEMBER_NAME_ROLE, CRM_WA_IN_ROLE, CRM_WA_OUT_ROLE, CRM_CALL_ROLE, CRM_WA_LOOKUP_ROLE,
-  CRM_NOT_A_LEAD_ROLE, CRM_LOST_ROLE,
+  CRM_NOT_A_LEAD_ROLE, CRM_LOST_ROLE, CRM_TIER_ROLE,
   // What the quote bot learned from the team (lib/botlearn.ts) — reserved site.
   'crm_bot_lessons',
   // PayPal payments synced into the packaging ledger (lib/paypalsync.ts).
