@@ -644,6 +644,8 @@ export interface InvoiceDue {
 
 const PAID_CLAIM = /^\s*(just )?paid\b|\b(i|we)('ve| have)? (just |already )?(paid|made (the )?payment|sent (the )?payment)|\bpayment (has been |is )?(made|sent|done|completed)\b|\bpaid (the |your )?invoice\b/i
 
+const CLOSED_PAYPAL = new Set(['PAID', 'MARKED_AS_PAID', 'CANCELLED', 'REFUNDED', 'PARTIALLY_REFUNDED', 'MARKED_AS_REFUNDED'])
+
 /**
  * Invoice or payment link out, and no paid sale behind it.
  *
@@ -651,7 +653,7 @@ const PAID_CLAIM = /^\s*(just )?paid\b|\b(i|we)('ve| have)? (just |already )?(pa
  * reference / notes name the PayPal invoice code. A matched sale that is paid
  * closes it; one that is partial leaves the outstanding balance due.
  */
-export function readInvoiceDue(s: LeadState, sales: OppSale[], now: Date, maxDays = 75): InvoiceDue | null {
+export function readInvoiceDue(s: LeadState, sales: OppSale[], now: Date, maxDays = 75, paypalStatus?: Map<string, string>): InvoiceDue | null {
   const cutoff = new Date(now.getTime() - maxDays * DAY).toISOString()
   const links = s.payLinks.filter((p) => p.at >= cutoff)
   const docs = s.invoices.filter((i) => i.at >= cutoff)
@@ -680,6 +682,10 @@ export function readInvoiceDue(s: LeadState, sales: OppSale[], now: Date, maxDay
     // Same lead: only a sale booked around or after the latest invoice.
     return !!sale.leadId && ids.has(sale.leadId) && sale.orderDate >= anchorDay
   })
+  // PayPal's own word on the latest invoice beats any guess from the ledger:
+  // a cancelled invoice (Sydney Alexander, 0014) or one paid without a sale
+  // being matched (Hanaan, Lawrence Hu) kept showing as unpaid (1 Dec 2026).
+  if (paypalStatus && codes.some((c) => CLOSED_PAYPAL.has(paypalStatus.get(c.replace(/^INV2-/, '').replace(/-/g, '')) ?? ''))) return null
   // Paid, refunded or cancelled — either way nothing is owed on it any more.
   if (matches.some((m) => m.status === 'paid' || m.status === 'refunded' || m.status === 'cancelled')) return null
   const partial = matches.find((m) => m.status === 'partial' || m.status === 'pending') ?? null

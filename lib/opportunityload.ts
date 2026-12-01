@@ -21,6 +21,7 @@ import { quoteSessionId } from './quoteintake'
 import { pktMonthOf, pktMonthRange } from './datetime'
 import { SITE_DOMAINS } from './sitedomains'
 import { readSales } from './sales'
+import { listInvoices, shortCode, paypalConfigured } from './paypalapi'
 import { figures, SALES_OWNERS } from './salescore'
 import { storedMemberNames } from './membername'
 import { agentDisplayName } from './agentname'
@@ -252,6 +253,14 @@ async function build(member: Member, sites: string[]): Promise<OpportunitiesResu
   const keyByName = new Map<string, string>()
   for (const [k, n] of nameByKey) keyByName.set(n.trim().toLowerCase(), k)
 
+  // PayPal's status per invoice code (packaging account). Best effort: if
+  // PayPal cannot be read, the list falls back to the ledger as before.
+  const paypalStatus = new Map<string, string>()
+  if (paypalConfigured()) {
+    try { for (const inv of await listInvoices(200)) paypalStatus.set(shortCode(inv.id), inv.status) }
+    catch (e) { console.error('[opportunities] PayPal statuses unavailable:', e instanceof Error ? e.message : e) }
+  }
+
   // ── the Sales ledger, Model Town direct only (the partner stream is Hamdan's) ──
   const oppSales: OppSale[] = []
   const direct = sales.filter((s) => s.stream === 'pk_direct')
@@ -302,7 +311,7 @@ async function build(member: Member, sites: string[]): Promise<OpportunitiesResu
       drafts.push({ ...base(s), hours: Math.max(0, Math.round((now.getTime() - Date.parse(since)) / 36e5 * 10) / 10), draftAt: since, lastLine: line(s.customer[s.customer.length - 1]?.text || s.leadText), lastLineAt: since, waiting: !!w })
     }
     const h = readHot(s, now)
-    const inv = readInvoiceDue(s, oppSales, now)
+    const inv = readInvoiceDue(s, oppSales, now, 75, paypalStatus)
     if (w) waiting.push({ ...base(s), hours: w.hours, channel: w.channel, lastLine: line(w.lastLine), lastLineAt: w.since, hot: h.hot })
     if (inv) {
       invoices.push({
