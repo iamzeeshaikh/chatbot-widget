@@ -217,7 +217,7 @@ export default function ReportsPage() {
             totals={data?.totals ?? null} emptyText="No sites in scope." />
         </Card>
 
-        <TierReportCard />
+        <TierReportCard key={preset} monthOffset={preset === 'last-month' ? 1 : 0} />
 
         <Card title="Daily trend" icon={CalendarDays}>
           <MetricTable loading={status === 'loading'} rows={data?.days ?? []} firstKey="date" firstLabel="Date (PKT)"

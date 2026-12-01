@@ -28,9 +28,11 @@ function monthOptions(): { value: string; label: string }[] {
   return out
 }
 
-export default function TierReportCard() {
+// `monthOffset` follows the page's period (0 = this month, 1 = last month), so the
+// card never shows December under a page that says "1-30 November".
+export default function TierReportCard({ monthOffset = 0 }: { monthOffset?: number }) {
   const [months] = useState(monthOptions)
-  const [month, setMonth] = useState(months[0].value)
+  const [month, setMonth] = useState(months[Math.min(monthOffset, months.length - 1)].value)
   const [data, setData] = useState<TierReport | null>(null)
   const [state, setState] = useState<'loading' | 'ok' | 'hidden' | 'error'>('loading')
 
