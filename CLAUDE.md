@@ -975,6 +975,25 @@ per member per Karachi day. `scratch/ask-scope.ts` builds real snapshots for
 admin/Samir/Steve/Mark and checks scope, forbidden keys and ledger cost
 figures, and contacts.
 
+### Ask ZeeOps on a lead, and AI help in the composer (2026-12-02)
+
+The same box on the lead record (`<AskOps leadId>` in app/leads/[id]/page.tsx;
+`GET/POST /api/ask` with `leadId`) and an "AI help" control above the email
+composer and the bot-draft card (`app/leads/[id]/AiCompose.tsx`,
+`POST /api/ask/compose`). `lib/askleadops.ts` is pure: `LeadAskContext` is the
+whole list of what the model sees about the lead (enquiry, thread, notes,
+open tasks, tier, payment-link state, value; never a cost or payout), built
+from `loadLeadRecord`, so contacts arrive already masked. Every lead call runs
+`guardLeadAccess(member, id, 'askops')`, and an "own"-scope member is also
+refused a lead a colleague owns (`loadLeadAsk`). Composer suggestions must pass
+`composeProblem` (every price / minimum / turnaround number must be in
+`lib/sitefacts.ts` text or the customer's own words; no promised sample or
+date, no "estimate", no foreign links, spelling by .co.uk); a failing one is
+returned with `problem` and cannot be used until regenerated or the agent's
+edit passes `action: 'check'`. It never sends: "Use this" only fills the
+editor. Each use is a `crm_ask` row with `mode: lead | compose` and counts in
+the same daily cap.
+
 ## Lead quality tiers (packaging, 2026-12-01)
 
 Feature `'leadtier'`. A sales person marks a lead Tier 1 (top quality), Tier 2

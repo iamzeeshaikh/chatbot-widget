@@ -36,6 +36,7 @@ import WhatsAppThread from './WhatsAppThread'
 import type { CrmTaskEntry } from '@/lib/tasks'
 import Timeline from './Timeline'
 import BotDraftCard from './BotDraftCard'
+import AskOps from '@/app/components/AskOps'
 import LeadTierControl from './LeadTier'
 import Tasks, { type TaskDraft } from './Tasks'
 import Invoices from './Invoices'
@@ -791,6 +792,8 @@ export default function LeadRecordPage() {
 
         {/* ══ CENTER — what to do, then what happened ══ */}
         <div className="space-y-3 min-w-0">
+          {/* Ask about this lead (lib/askleadops.ts): packaging only; the route refuses the rest. */}
+          {isPackagingLead && <AskOps key={record.id} leadId={record.id} />}
           {/* Tasks sit above the deal on purpose: what has to happen next
               matters more at a glance than what the deal is worth. */}
           <Tasks
@@ -926,7 +929,7 @@ export default function LeadRecordPage() {
               </div>
             )}
             {record.botDraft && isPackagingLead && (
-              <BotDraftCard key={record.botDraft.id} leadId={record.id} draft={record.botDraft} onDone={() => { void load() }} />
+              <BotDraftCard key={record.botDraft.id} leadId={record.id} siteId={record.siteId} draft={record.botDraft} onDone={() => { void load() }} />
             )}
             <Timeline events={record.timeline} currency={record.value.currency} leadId={record.id}
               quoteText={isPackagingLead ? record.quoteMessage : null}

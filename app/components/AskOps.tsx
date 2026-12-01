@@ -20,6 +20,7 @@ interface Turn { role: 'user' | 'assistant'; text: string; files?: string[]; err
 interface PickedFile { name: string; type: string; size: number; data: string }
 
 const COLLAPSE_KEY = 'zee-ask-collapsed'
+const LEAD_COLLAPSE_KEY = 'zee-ask-lead-collapsed'
 const LANG_KEY = 'zee-ask-voice-lang'
 
 // ── A small, safe markdown subset: paragraphs, bullets, **bold**, and links
@@ -80,9 +81,12 @@ const mb = (n: number) => `${(n / 1e6).toFixed(1)} MB`
 const noSubscribe = () => () => {}
 const readStore = (k: string) => { try { return localStorage.getItem(k) } catch { return null } }
 
-export default function AskOps() {
+// `leadId` turns the same box into "Ask about this lead" on the lead record
+// (lib/askleadops.ts): ready questions and answers about that one lead only.
+export default function AskOps({ leadId }: { leadId?: string } = {}) {
   const router = useRouter()
-  const storedCollapsed = useSyncExternalStore(noSubscribe, () => readStore(COLLAPSE_KEY) === '1', () => false)
+  const collapseKey = leadId ? LEAD_COLLAPSE_KEY : COLLAPSE_KEY
+  const storedCollapsed = useSyncExternalStore(noSubscribe, () => readStore(collapseKey) === '1', () => false)
   const storedLang = useSyncExternalStore(noSubscribe, () => (readStore(LANG_KEY) === 'ur-PK' ? 'ur-PK' : 'en-US'), () => 'en-US' as const)
   const canVoice = useSyncExternalStore(noSubscribe, () => !!speechCtor(), () => false)
   const [collapsedSet, setCollapsed] = useState<boolean | null>(null)
@@ -104,18 +108,18 @@ export default function AskOps() {
 
   useEffect(() => {
     let live = true
-    fetch('/api/ask').then(async (r) => {
+    fetch(leadId ? `/api/ask?leadId=${encodeURIComponent(leadId)}` : '/api/ask').then(async (r) => {
       const j = await r.json().catch(() => null)
       if (!live) return
       if (r.ok && j) setIntro(j)
-      else setIntroError(j?.error ?? 'Could not load your day just now.')
-    }).catch(() => { if (live) setIntroError('Could not load your day just now.') })
+      else setIntroError(j?.error ?? (leadId ? 'Could not read this lead just now.' : 'Could not load your day just now.'))
+    }).catch(() => { if (live) setIntroError(leadId ? 'Could not read this lead just now.' : 'Could not load your day just now.') })
     return () => { live = false; recRef.current?.stop() }
-  }, [])
+  }, [leadId])
 
   useEffect(() => { if (turns.length) endRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }) }, [turns.length, busy])
 
-  const toggle = () => { const n = !collapsed; setCollapsed(n); try { localStorage.setItem(COLLAPSE_KEY, n ? '1' : '0') } catch { /* ignore */ } }
+  const toggle = () => { const n = !collapsed; setCollapsed(n); try { localStorage.setItem(collapseKey, n ? '1' : '0') } catch { /* ignore */ } }
 
   const onLead = useCallback((href: string, e: React.MouseEvent) => {
     if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
@@ -133,7 +137,7 @@ export default function AskOps() {
     try {
       const r = await fetch('/api/ask', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ question: q, history, files: sent.map(({ name, type, data }) => ({ name, type, data })) }),
+        body: JSON.stringify({ question: q, history, files: sent.map(({ name, type, data }) => ({ name, type, data })), ...(leadId ? { leadId } : {}) }),
       })
       const j = await r.json().catch(() => null)
       if (r.ok && j?.answer) setTurns((t) => [...t, { role: 'assistant', text: j.answer }])
@@ -141,7 +145,7 @@ export default function AskOps() {
     } catch {
       setTurns((t) => [...t, { role: 'assistant', text: 'Could not reach the assistant. Check your connection and try again.', error: true }])
     } finally { setBusy(false) }
-  }, [busy, files, turns])
+  }, [busy, files, turns, leadId])
 
   const pick = async (list: FileList | null) => {
     if (!list?.length || !intro) return
@@ -184,19 +188,19 @@ export default function AskOps() {
   const setLang = (l: 'en-US' | 'ur-PK') => { setVoiceLang(l); try { localStorage.setItem(LANG_KEY, l) } catch { /* ignore */ } }
 
   return (
-    <section aria-label="Ask ZeeOps" className="mb-5 rounded-2xl border border-gray-200 bg-white shadow-sm">
+    <section aria-label={leadId ? 'Ask about this lead' : 'Ask ZeeOps'} className={`${leadId ? '' : 'mb-5 '}rounded-2xl border border-gray-200 bg-white shadow-sm`}>
       <header className="flex items-center gap-3 px-4 py-3 sm:px-5">
         <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-100 text-blue-700"><Sparkles className="h-4 w-4" aria-hidden /></span>
         <div className="min-w-0 flex-1">
-          <p className="text-[14px] font-semibold text-gray-900">Ask ZeeOps</p>
-          <p className="truncate text-[12px] text-gray-500">{intro ? `${intro.greeting} ${intro.headline}` : introError || 'Reading your leads…'}</p>
+          <p className="text-[14px] font-semibold text-gray-900">{leadId ? 'Ask about this lead' : 'Ask ZeeOps'}</p>
+          <p className="truncate text-[12px] text-gray-500">{intro ? (leadId ? intro.headline : `${intro.greeting} ${intro.headline}`) : introError || (leadId ? 'Reading this lead…' : 'Reading your leads…')}</p>
         </div>
         {turns.length > 0 && !collapsed && (
           <button type="button" onClick={() => { setTurns([]); setFileError('') }} className="hidden items-center gap-1 rounded-lg border border-gray-300 px-2.5 py-1 text-[12px] text-gray-600 hover:bg-gray-100 sm:inline-flex">
             <RotateCcw className="h-3.5 w-3.5" aria-hidden />New question
           </button>
         )}
-        <button type="button" onClick={toggle} aria-expanded={!collapsed} aria-label={collapsed ? 'Open Ask ZeeOps' : 'Collapse Ask ZeeOps'} className="rounded-lg p-1.5 text-gray-500 hover:bg-gray-100 hover:text-gray-700">
+        <button type="button" onClick={toggle} aria-expanded={!collapsed} aria-label={`${collapsed ? 'Open' : 'Collapse'} ${leadId ? 'Ask about this lead' : 'Ask ZeeOps'}`} className="rounded-lg p-1.5 text-gray-500 hover:bg-gray-100 hover:text-gray-700">
           {collapsed ? <ChevronDown className="h-4 w-4" aria-hidden /> : <ChevronUp className="h-4 w-4" aria-hidden />}
         </button>
       </header>
@@ -229,7 +233,7 @@ export default function AskOps() {
                   {t.error ? <p className="text-[13px]">{t.text}</p> : <Answer text={t.text} onLead={onLead} />}
                 </div>
               ))}
-              {busy && <p className="flex items-center gap-2 text-[12px] text-gray-500"><Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />Looking through your leads…</p>}
+              {busy && <p className="flex items-center gap-2 text-[12px] text-gray-500"><Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />{leadId ? 'Reading this lead…' : 'Looking through your leads…'}</p>}
               <div ref={endRef} />
             </div>
           )}
@@ -249,7 +253,7 @@ export default function AskOps() {
             <div className="flex items-end gap-2 rounded-xl border border-gray-300 bg-white px-2 py-1.5 focus-within:border-blue-400">
               <textarea value={input} onChange={(e) => setInput(e.target.value.slice(0, 600))} rows={1}
                 onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); ask(input) } }}
-                placeholder={listening ? 'Listening…' : 'Ask about your leads, invoices or tasks, in English or Roman Urdu'}
+                placeholder={listening ? 'Listening…' : leadId ? 'Ask about this customer, in English or Roman Urdu' : 'Ask about your leads, invoices or tasks, in English or Roman Urdu'}
                 aria-label="Your question" className="max-h-32 min-h-[2.25rem] flex-1 resize-none bg-transparent px-1.5 py-1.5 text-[13px] text-gray-900 placeholder:text-gray-400 focus:outline-none" />
               <input ref={fileRef} type="file" multiple hidden accept={(intro?.limits.types ?? []).join(',')} onChange={(e) => pick(e.target.files)} />
               <button type="button" onClick={() => fileRef.current?.click()} disabled={!intro || busy} aria-label="Attach a file" title="Attach an image or PDF"

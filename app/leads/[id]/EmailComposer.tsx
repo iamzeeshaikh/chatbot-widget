@@ -11,6 +11,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import RichText from './RichText'
+import AiCompose from './AiCompose'
 import { plainToHtml } from '@/lib/richtext'
 import { matchSiteAlias } from '@/lib/sitealias'
 import {
@@ -433,6 +434,8 @@ export default function EmailComposer({ leadId, leadEmail, leadName, siteId, sit
                   required aria-required="true" placeholder="What is this about?"
                   className="w-full bg-transparent border-0 px-0 py-0 text-sm font-semibold text-gray-900 placeholder:font-normal placeholder:text-gray-400 focus:outline-none" />
               </Row>
+
+              <AiCompose leadId={leadId} siteId={siteId} draftText={draft.body} onUse={(html, text) => set({ html, body: text })} />
 
               <RichText
                 html={draft.html}

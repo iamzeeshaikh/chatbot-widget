@@ -6,6 +6,9 @@ import {
   buildAskPrompts, greetingFor, headlineFor, askScope,
   ASK_MAX_QUESTION, ASK_FILE_TYPES, ASK_MAX_FILES, ASK_MAX_FILE_BYTES, ASK_MAX_TOTAL_BYTES,
 } from '@/lib/askops'
+import { guardLeadAccess } from '@/lib/leadrecord'
+import { loadLeadAsk, answerLeadAsk } from '@/lib/askleadload'
+import { buildLeadPrompts, leadHeadline } from '@/lib/askleadops'
 
 export const dynamic = 'force-dynamic'
 // Cold, the Opportunities loader alone can take ~15 s before the model call.
@@ -16,6 +19,8 @@ export const maxDuration = 120
 //        all built in code from their snapshot (no model call).
 // POST → one answer from the model, from that same scoped snapshot.
 // The feature is the workspace's, so it is refused here and not only hidden.
+// With `leadId` (query on GET, body on POST) both work on that ONE lead
+// (lib/askleadops.ts), behind the same per-lead guard every lead route runs.
 
 async function gate(req: NextRequest) {
   const member = await getMember(req)
@@ -26,9 +31,24 @@ async function gate(req: NextRequest) {
   return { member }
 }
 
+const LIMITS = { files: ASK_MAX_FILES, fileBytes: ASK_MAX_FILE_BYTES, totalBytes: ASK_MAX_TOTAL_BYTES, types: ASK_FILE_TYPES }
+
 export async function GET(req: NextRequest) {
   const g = await gate(req)
   if (!g.member) return g.res
+  const leadId = req.nextUrl.searchParams.get('leadId')
+  if (leadId) {
+    const access = await guardLeadAccess(g.member, leadId, 'askops')
+    if (!access.ok) return NextResponse.json({ error: 'You cannot open this lead.' }, { status: access.status })
+    try {
+      const l = await loadLeadAsk(g.member, leadId)
+      if (!l.ok) return NextResponse.json({ error: l.error }, { status: l.status })
+      return NextResponse.json({ greeting: 'Ask about this lead.', headline: leadHeadline(l.ctx), prompts: buildLeadPrompts(l.ctx), scope: askScope(g.member), limits: LIMITS })
+    } catch (e) {
+      console.error('[ask] lead context failed:', e)
+      return NextResponse.json({ error: 'Could not read this lead just now.' }, { status: 500 })
+    }
+  }
   try {
     const s = await loadAskSnapshot(g.member)
     return NextResponse.json({
@@ -75,6 +95,14 @@ export async function POST(req: NextRequest) {
   }
 
   try {
+    const leadId = typeof body?.leadId === 'string' ? body.leadId : ''
+    if (leadId) {
+      const access = await guardLeadAccess(g.member, leadId, 'askops')
+      if (!access.ok) return NextResponse.json({ error: 'You cannot open this lead.' }, { status: access.status })
+      const lr = await answerLeadAsk(g.member, leadId, question, history, files)
+      if (!lr.ok) return NextResponse.json({ error: lr.error }, { status: lr.status })
+      return NextResponse.json({ answer: lr.answer, usedLeads: [] })
+    }
     const r = await answerAsk(g.member, question, history, files)
     if (!r.ok) return NextResponse.json({ error: r.error }, { status: r.status })
     return NextResponse.json({ answer: r.answer, usedLeads: r.usedLeads ?? [] })

@@ -13,10 +13,11 @@ import { formatShortDateTime } from '@/lib/datetime'
 import { draftHtmlToText, draftTextToHtml } from '@/lib/draftrich'
 import { MAX_EMAIL_ATTACHMENT_BYTES, MAX_EMAIL_ATTACHMENTS, MAX_EMAIL_ATTACHMENTS_TOTAL, humanSize } from '@/lib/emailattach'
 import RichText from './RichText'
+import AiCompose from './AiCompose'
 
 interface Attached { key: string; name: string; size: number; mime: string; path: string | null; progress: boolean }
 
-export default function BotDraftCard({ leadId, draft, onDone }: { leadId: string; draft: BotDraft; onDone: () => void }) {
+export default function BotDraftCard({ leadId, siteId, draft, onDone }: { leadId: string; siteId: string; draft: BotDraft; onDone: () => void }) {
   const [html, setHtml] = useState(() => draftTextToHtml(draft.text))
   // Whether the agent has changed the message at all. Until then nothing but
   // the stored text is sent, so pressing Send on an untouched draft is what
@@ -109,6 +110,9 @@ export default function BotDraftCard({ leadId, draft, onDone }: { leadId: string
         </label>
         <div>
           <p className="text-[11px] font-semibold text-amber-900">Message</p>
+          <div className="mt-0.5 overflow-hidden rounded-md border border-amber-300">
+            <AiCompose leadId={leadId} siteId={siteId} draftText={text} tone="amber" onUse={(next) => { setHtml(next); setTouched(true) }} />
+          </div>
           <div className="bot-draft-editor mt-0.5 overflow-hidden rounded-md border border-amber-300 bg-white focus-within:ring-2 focus-within:ring-amber-400">
             <RichText html={html} placeholder="Write the reply…"
               onChange={(next) => { setHtml(next); setTouched(true) }}
