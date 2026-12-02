@@ -44,7 +44,7 @@ interface LinkState {
   savedAt: string
   lastSent: { by: string; at: string; channel: Channel } | null
 }
-interface Msg { ok: boolean; text: string }
+interface Msg { ok: boolean; text: string; debugId?: string | null; oneLine?: { inv: InvoiceDoc; total: number; currency: string } }
 type Ask = { kind: 'remove' } | { kind: 'discard' } | { kind: 'paypal'; inv: InvoiceDoc }
 
 const SECTION = 'text-[11px] font-semibold uppercase tracking-wide text-[#68737d]'
@@ -378,14 +378,18 @@ function Builder({ leadId, startId, contactsHidden, onClose, onList, onLinkChang
     setDeposit(''); setPayLink(null); setAsk({ kind: 'paypal', inv: saved })
   }
 
-  async function sendPaypal(saved: InvoiceDoc) {
+  async function sendPaypal(saved: InvoiceDoc, oneLine = false) {
     setBusy(true); setMsg(null)
     try {
-      const r = await fetch(`${api}/${encodeURIComponent(saved.id)}/paypal`, postJson({ deposit: Number(deposit.replace(/[^0-9.]/g, '')) || 0 }))
+      const r = await fetch(`${api}/${encodeURIComponent(saved.id)}/paypal`, postJson({ deposit: Number(deposit.replace(/[^0-9.]/g, '')) || 0, oneLine }))
       const j = await r.json().catch(() => ({}))
-      if (!r.ok) { setMsg({ ok: false, text: j.error ?? 'PayPal did not take the invoice.' }); return }
+      if (!r.ok) {
+        setMsg({ ok: false, text: j.error ?? 'PayPal did not take the invoice.', debugId: j.debugId ?? null, ...(j.canOneLine ? { oneLine: { inv: saved, total: Number(j.total) || 0, currency: String(j.currency || 'USD') } } : {}) })
+        return
+      }
       setAsk(null)
-      setMsg({ ok: true, text: `Sent through PayPal as invoice ${j.paypalNumber}. The payer link is saved on the lead; payment will be recorded by itself.` })
+      const how = j.oneLine ? ' as a one-line invoice' : j.simplified ? ` in a simplified layout (PayPal refused the original: ${j.refusal}); the total is the same` : ''
+      setMsg({ ok: true, text: `Sent through PayPal as invoice ${j.paypalNumber}${how}. The payer link is saved on the lead; payment will be recorded by itself.` })
       setPayLink({ number: String(j.paypalNumber ?? ''), url: typeof j.link === 'string' ? j.link : '' })
       onLinkChanged()
     } catch { setMsg({ ok: false, text: 'PayPal did not take the invoice.' }) } finally { setBusy(false) }
@@ -473,6 +477,15 @@ function Builder({ leadId, startId, contactsHidden, onClose, onList, onLinkChang
 
       <div className="space-y-3 mb-4 empty:hidden">
         {msg && <Notice text={msg.text} bad={!msg.ok} />}
+        {msg?.oneLine && (
+          <div className="flex flex-wrap items-center gap-2 text-[12px]">
+            <button type="button" disabled={busy} onClick={() => { const o = msg.oneLine!; void sendPaypal(o.inv, true) }} className={BTN_PRIMARY}>
+              <Send size={14} aria-hidden />Send a one-line invoice for {money(msg.oneLine.total, msg.oneLine.currency)}
+            </button>
+            <span className="text-[#68737d]">Same total and customer, the items listed in one line.</span>
+          </div>
+        )}
+        {msg?.debugId && <p className="text-[11px] text-[#87929d]">PayPal ref {msg.debugId}</p>}
 
         {ask?.kind === 'discard' && (
           <div className="rounded-lg border border-[#f1dfb4] bg-[#fff8e6] px-3 py-2.5 flex flex-wrap items-center gap-2">

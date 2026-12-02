@@ -1009,3 +1009,19 @@ mark wins on a merged card) and `/api/admin/tier-report` (admins; the
 site, with quoted / won / lost / open). Pure parts live in `lib/leadtiercore.ts`
 so client components never import server code. No behaviour hangs on a tier
 yet: the owner plans Tier 2 -> a junior agent and Tier 3 -> the bot later.
+
+### PayPal invoices never leave the team stuck (2026-12-02)
+
+`app/api/leads/[id]/invoices/[inv]/paypal` (ZeeOps and ZeeDesk) sends the normal
+layout first; if PayPal refuses it as malformed it retries ONCE in the safe
+layout from `lib/paypalinvoiceshape.ts` (every line one unit of its exact total,
+texts clipped to PayPal's limits, ship-to/due-date/bad deposit left out) and
+checks PayPal's total equals ours before sending; if both fail the agent sees
+the reason in plain English plus PayPal's debug id and a "Send a one-line invoice
+for <total>" button (`oneLine: true`). Every refusal, saved or not, is a
+`crm_paypal_fail` row on `zeeops-crm` and a push (`lib/paypalalert.ts`: the
+health-watch people for packaging, the ZeeDesk admins for ZeeDesk leads).
+`/api/crm/paypal-selftest` (cron 13:00 UTC) builds four edge-case DRAFTS in both
+shapes, checks totals and deletes them; never sends; `SELFTEST-…` numbers are
+ignored by `nextInvoiceNumber()`. Tests: `npm run test:paypalsafe`. Body changes
+go in `buildDraftBody`, never inline in `createDraft`.

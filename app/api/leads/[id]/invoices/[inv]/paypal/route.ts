@@ -4,7 +4,9 @@ import { guardLeadAccess, leadRecipient, loadLeadRecord, writeControlRow } from 
 import { listInvoices } from '@/lib/invoicestore'
 import { num, totals } from '@/lib/invoicedoc'
 import { CRM_NOTE_ROLE, type CrmNoteEntry } from '@/lib/crm'
-import { createDraft, sendInvoice, deleteDraft, nextInvoiceNumber, paypalConfigured } from '@/lib/paypalapi'
+import { createDraftResilient, sendInvoice, deleteDraft, nextInvoiceNumber, paypalConfigured, PaypalRefusalError, type NewPpInvoice } from '@/lib/paypalapi'
+import { explainPaypalError, oneLineInvoice } from '@/lib/paypalinvoiceshape'
+import { reportInvoiceFailure } from '@/lib/paypalalert'
 import { siteWorkspace, workspaceKind } from '@/lib/workspaces'
 
 export const dynamic = 'force-dynamic'
@@ -34,33 +36,55 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     .map((it) => ({ name: it.name.trim(), description: it.details.replace(/\n+/g, ', ').trim(), quantity: num(it.quantity), unitPrice: num(it.rate) }))
     .filter((it) => it.name && it.quantity > 0 && it.unitPrice > 0)
   if (!items.length) return NextResponse.json({ error: 'Add at least one item with a quantity and a price.' }, { status: 400 })
-  const body = await req.json().catch(() => ({})) as { deposit?: number }
+  const body = await req.json().catch(() => ({})) as { deposit?: number; oneLine?: boolean }
   const total = totals(doc).total
   const deposit = Number(body.deposit) > 0 && Number(body.deposit) < total ? Math.round(Number(body.deposit) * 100) / 100 : null
+  const currency = doc.currency || 'USD'
+  const oneLine = body.oneLine === true
 
+  // PayPal refusing an invoice at night used to leave the team stuck until the
+  // owner woke up (TCS-047, 1-2 Dec 2026). Now: the normal layout, then ONE
+  // retry in a safe layout with the same total (lib/paypalinvoiceshape.ts),
+  // then a readable reason with a one-line option. Every refusal is recorded
+  // and pushed to the admins (lib/paypalalert.ts).
   let draftId = ''
+  const failure = { kind: 'invoice' as const, siteId: access.siteId, leadId: id, agent: access.member.email, amount: total, currency, docNumber: doc.number }
   try {
     const number = await nextInvoiceNumber()
-    const draft = await createDraft({
-      number, currency: doc.currency || 'USD', date: doc.date, dueDate: doc.dueDate,
+    const base: NewPpInvoice = {
+      number, currency, date: doc.date, dueDate: doc.dueDate,
       recipient: { email: to, name: doc.billTo.name || record.contact.name, company: doc.billTo.company, address: doc.billTo.address, phone: doc.billTo.phone },
       shipTo: doc.shipSame ? null : { name: doc.shipTo.name, company: doc.shipTo.company, address: doc.shipTo.address },
       items, taxPercent: num(doc.taxPercent), note: doc.notes, terms: doc.terms,
       reference: `${doc.number}${doc.poNumber ? ` · ${doc.poNumber}` : ''}`, minimumDue: deposit,
-    })
+    }
+    const draft = await createDraftResilient(oneLine ? oneLineInvoice(base, doc.number) : base)
     draftId = draft.id
     const link = await sendInvoice(draft.id)
     const at = new Date().toISOString()
     await writeControlRow({ sessionId: id, siteId: access.siteId, role: 'crm_pay_link', message: JSON.stringify({ kind: 'link', url: link, by: access.member.email, at }) })
+    const changed = draft.simplified
+      ? ` PayPal refused the original layout (${draft.refusal?.reason ?? 'malformed'}); sent as a simplified invoice with the same total: ${draft.simplified.join('; ')}.`
+      : ''
     const note: CrmNoteEntry = {
       id: `n_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`, author: access.member.email, at,
-      body: `PayPal invoice ${draft.number} sent to ${to} for invoice ${doc.number} — ${doc.currency || 'USD'} ${total.toFixed(2)}${deposit ? ` (deposit allowed: ${deposit.toFixed(2)})` : ''}. Payer link: ${link}`,
+      body: `PayPal invoice ${draft.number} sent to ${to} for invoice ${doc.number} — ${currency} ${total.toFixed(2)}${deposit ? ` (deposit allowed: ${deposit.toFixed(2)})` : ''}${oneLine ? ' as a one-line invoice' : ''}. Payer link: ${link}${changed}`,
     }
     await writeControlRow({ sessionId: id, siteId: access.siteId, role: CRM_NOTE_ROLE, message: JSON.stringify(note) })
-    return NextResponse.json({ ok: true, paypalNumber: draft.number, paypalId: draft.id, link })
+    if (draft.refusal) await reportInvoiceFailure({ ...failure, first: draft.refusal, second: null, saved: true })
+    return NextResponse.json({ ok: true, paypalNumber: draft.number, paypalId: draft.id, link, simplified: draft.simplified, refusal: draft.refusal?.reason ?? null, oneLine })
   } catch (e) {
-    // A draft that could not be sent is removed, so PayPal keeps no stray copy.
+    // A draft that could not be sent is removed, so PayPal keeps no stray copy
+    // and its number is free again for the next try.
     if (draftId) await deleteDraft(draftId).catch(() => {})
-    return NextResponse.json({ error: e instanceof Error ? e.message : 'PayPal refused the invoice' }, { status: 502 })
+    const first = e instanceof PaypalRefusalError ? e.first : explainPaypalError(e instanceof Error ? e.message : String(e))
+    const second = e instanceof PaypalRefusalError ? e.second : null
+    const shown = second ?? first
+    await reportInvoiceFailure({ ...failure, first, second, saved: false, detail: oneLine ? 'one-line invoice' : undefined })
+    return NextResponse.json({
+      error: shown.reason, debugId: shown.debugId, firstReason: first.reason,
+      // The one-line invoice is offered once; it is itself the last resort.
+      canOneLine: !oneLine && items.length > 0, total, currency,
+    }, { status: 502 })
   }
 }

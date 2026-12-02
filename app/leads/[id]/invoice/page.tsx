@@ -41,7 +41,7 @@ export default function InvoicePage() {
   const [poTouched, setPoTouched] = useState(false)
   const [dirty, setDirty] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
+  const [msg, setMsg] = useState<{ ok: boolean; text: string; debugId?: string | null; oneLine?: { id: string; deposit: number; total: number; currency: string } } | null>(null)
   const [wordmark, setWordmark] = useState(false)
   const [logoOk, setLogoOk] = useState(true)
   const leadId = decodeURIComponent(id)
@@ -93,19 +93,30 @@ export default function InvoicePage() {
     if (saved) window.location.href = `${api}/${encodeURIComponent(saved.id)}/pdf`
   }
 
+  async function postPaypal(savedId: string, deposit: number, oneLine = false) {
+    setBusy(true); setMsg(null)
+    try {
+      const r = await fetch(`${api}/${encodeURIComponent(savedId)}/paypal`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ deposit, oneLine }) })
+      const j = await r.json().catch(() => ({}))
+      if (!r.ok) {
+        setMsg({
+          ok: false, text: j.error ?? 'PayPal did not take the invoice.', debugId: j.debugId ?? null,
+          ...(j.canOneLine ? { oneLine: { id: savedId, deposit, total: Number(j.total) || 0, currency: String(j.currency || 'USD') } } : {}),
+        })
+        return
+      }
+      const how = j.oneLine ? ' as a one-line invoice' : j.simplified ? ` in a simplified layout (PayPal refused the original: ${j.refusal}); the total is the same` : ''
+      setMsg({ ok: true, text: `Sent through PayPal as invoice ${j.paypalNumber}${how}. The payer link is saved on the lead; payment will be recorded by itself.` })
+    } catch { setMsg({ ok: false, text: 'PayPal did not take the invoice.' }) } finally { setBusy(false) }
+  }
+
   async function sendPaypal() {
     const saved = dirty || !doc.id ? await save() : doc
     if (!saved) return
     const total = totals(saved).total
     const dep = window.prompt(`Send invoice #${saved.number} (${money(total, saved.currency)}) to ${data?.lead.email || 'the customer'} through PayPal?\n\nPayPal will email it to the customer now.\nFor a deposit, type the minimum they may pay first (e.g. ${Math.round(total / 2)}). Leave empty for full payment.`, '')
     if (dep === null) return
-    setBusy(true); setMsg(null)
-    try {
-      const r = await fetch(`${api}/${encodeURIComponent(saved.id)}/paypal`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ deposit: Number(dep.replace(/[^0-9.]/g, '')) || 0 }) })
-      const j = await r.json().catch(() => ({}))
-      if (!r.ok) { setMsg({ ok: false, text: j.error ?? 'PayPal did not take the invoice.' }); return }
-      setMsg({ ok: true, text: `Sent through PayPal as invoice ${j.paypalNumber}. The payer link is saved on the lead; payment will be recorded by itself.` })
-    } catch { setMsg({ ok: false, text: 'PayPal did not take the invoice.' }) } finally { setBusy(false) }
+    await postPaypal(saved.id, Number(dep.replace(/[^0-9.]/g, '')) || 0)
   }
 
   async function remove() {
@@ -157,7 +168,18 @@ export default function InvoicePage() {
             </select>
           )}
           <div className="ml-auto flex items-center gap-2">
-            {msg && <span className={`text-xs ${msg.ok ? 'text-emerald-700' : 'text-red-700'}`}>{msg.text}</span>}
+            {msg && (
+              <span className={`text-xs ${msg.ok ? 'text-emerald-700' : 'text-red-700'}`}>
+                {msg.text}
+                {msg.oneLine && (
+                  <button type="button" disabled={busy} onClick={() => { const o = msg.oneLine!; void postPaypal(o.id, o.deposit, true) }}
+                    className="ml-2 rounded-md border border-red-300 bg-white px-2 py-0.5 font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50">
+                    Send a one-line invoice for {money(msg.oneLine.total, msg.oneLine.currency)}
+                  </button>
+                )}
+                {msg.debugId && <span className="ml-2 text-[10px] text-gray-500">PayPal ref {msg.debugId}</span>}
+              </span>
+            )}
             {doc.id && <button type="button" onClick={remove} title="Remove this invoice" className="rounded-lg border border-gray-300 p-1.5 text-gray-500 hover:text-red-700"><Trash2 size={14} aria-hidden /></button>}
             <button type="button" onClick={save} disabled={busy}
               className="inline-flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm font-semibold text-gray-700 hover:bg-gray-100 disabled:opacity-50">

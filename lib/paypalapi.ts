@@ -3,6 +3,8 @@
 // (an app with Invoicing + Transaction search, created 2026-10-26). Nothing
 // here creates, sends or changes anything in PayPal.
 
+import { buildDraftBody, expectedTotalCents, explainPaypalError, safeShapeChanges, type Shape, type PaypalRefusal } from './paypalinvoiceshape'
+
 const API = 'https://api-m.paypal.com'
 let tok: { value: string; until: number } | null = null
 
@@ -180,53 +182,8 @@ export async function cancelInvoice(id: string, note = 'Cancelled'): Promise<voi
 }
 
 /** Create a DRAFT invoice on the packaging PayPal account. Returns its id. */
-export async function createDraft(i: NewPpInvoice): Promise<{ id: string; number: string }> {
-  const [given, ...rest] = i.recipient.name.trim().split(/\s+/)
-  const lines = (a: string) => a.split(/\n+/).map((x) => x.trim()).filter(Boolean)
-  const addr = lines(i.recipient.address)
-  const body = {
-    detail: {
-      invoice_number: i.number || undefined,
-      reference: i.reference.slice(0, 120) || undefined,
-      invoice_date: i.date, currency_code: i.currency,
-      note: i.note.slice(0, 4000) || undefined, term: i.terms.slice(0, 4000) || undefined,
-      payment_term: i.dueDate && i.dueDate !== i.date ? { due_date: i.dueDate } : { term_type: 'DUE_ON_RECEIPT' },
-    },
-    primary_recipients: [{
-      billing_info: {
-        name: { given_name: given || i.recipient.name, surname: rest.join(' ') || undefined },
-        business_name: i.recipient.company || undefined,
-        email_address: i.recipient.email,
-        additional_info: addr.length ? addr.join(', ').slice(0, 400) : undefined,
-      },
-      ...(i.shipTo ? { shipping_info: { name: { given_name: i.shipTo.name || given }, business_name: i.shipTo.company || undefined } } : {}),
-    }],
-    items: i.items.map((it) => {
-      // PayPal keeps 2 decimals on a unit price and CUTS the rest: 7,000 at
-      // $0.248 became $0.24, and Amouage's $3,581 invoice came out $3,480
-      // (TPC-030, 2026-10-30). Such a line goes as ONE unit of its exact
-      // total, with the real quantity and rate written in the description.
-      // PayPal also refuses a quantity above 10,000.99999 (TCS-047: 35,500
-      // stickers, 400 "must be less than or equal to 10000.99999", 2 Dec 2026),
-      // so a big run goes the same way: one unit of its exact total.
-      const exact = Math.abs(Math.round(it.unitPrice * 100) - it.unitPrice * 100) < 1e-6 && it.quantity <= 10000
-      const total = Math.round(it.quantity * it.unitPrice * 100) / 100
-      const sym = ({ USD: '$', GBP: '£', EUR: '€', AUD: 'A$', CAD: 'C$' } as Record<string, string>)[i.currency] ?? `${i.currency} `
-      const rate = `${it.quantity.toLocaleString('en-US')} × ${sym}${it.unitPrice}`
-      return {
-        name: it.name.slice(0, 200),
-        description: (exact ? it.description : [rate, it.description].filter(Boolean).join('\n')).slice(0, 1000) || undefined,
-        quantity: exact ? String(it.quantity) : '1',
-        unit_amount: { currency_code: i.currency, value: (exact ? it.unitPrice : total).toFixed(2) },
-        ...(i.taxPercent > 0 ? { tax: { name: 'Tax', percent: String(i.taxPercent) } } : {}),
-        unit_of_measure: exact ? 'QUANTITY' : 'AMOUNT',
-      }
-    }),
-    configuration: {
-      allow_tip: false, tax_inclusive: false,
-      ...(i.minimumDue && i.minimumDue > 0 ? { partial_payment: { allow_partial_payment: true, minimum_amount_due: { currency_code: i.currency, value: i.minimumDue.toFixed(2) } } } : {}),
-    },
-  }
+export async function createDraft(i: NewPpInvoice, shape: Shape = 'normal'): Promise<{ id: string; number: string }> {
+  const body = buildDraftBody(i, shape)
   const r = await call<{ id?: string; href?: string; detail?: { invoice_number?: string } }>('POST', '/v2/invoicing/invoices', body)
   const id = r.json?.id ?? String(r.json?.href ?? r.location ?? '').split('/').pop() ?? ''
   if (!id) throw new Error('PayPal did not return an invoice id')
@@ -243,6 +200,60 @@ export async function sendInvoice(id: string): Promise<string> {
 /** Delete a DRAFT (tests, or an agent changing their mind before sending). */
 export async function deleteDraft(id: string): Promise<void> {
   await call('DELETE', `/v2/invoicing/invoices/${encodeURIComponent(id)}`)
+}
+
+/** The total PayPal holds for an invoice, in cents. */
+export async function draftTotalCents(id: string): Promise<number> {
+  const j = await get<{ amount?: { value?: string } }>(`/v2/invoicing/invoices/${encodeURIComponent(id)}`)
+  return Math.round(Number(j.amount?.value ?? 0) * 100)
+}
+
+export interface ResilientDraft {
+  id: string
+  number: string
+  /** null when the normal shape went through; else what the safe shape changed. */
+  simplified: string[] | null
+  /** PayPal's refusal of the normal shape, when there was one. */
+  refusal: PaypalRefusal | null
+}
+
+/**
+ * Create a draft, and when PayPal refuses the normal layout as malformed, try
+ * ONCE more in the safe shape (lib/paypalinvoiceshape.ts). The same invoice
+ * number is reused: a refused POST creates nothing, so no number is burnt. The
+ * safe draft's total is checked against the expected total; a mismatch deletes
+ * it and fails rather than send a different amount.
+ */
+export async function createDraftResilient(i: NewPpInvoice): Promise<ResilientDraft> {
+  try {
+    const d = await createDraft(i, 'normal')
+    return { ...d, simplified: null, refusal: null }
+  } catch (e) {
+    const refusal = explainPaypalError(e instanceof Error ? e.message : String(e))
+    if (!refusal.validation) throw new PaypalRefusalError(refusal, null)
+    let d: { id: string; number: string }
+    try {
+      d = await createDraft(i, 'safe')
+    } catch (e2) {
+      throw new PaypalRefusalError(refusal, explainPaypalError(e2 instanceof Error ? e2.message : String(e2)))
+    }
+    const want = expectedTotalCents(i)
+    const got = await draftTotalCents(d.id).catch(() => -1)
+    // PayPal rounds tax per line; a cent per line is the most that can differ.
+    if (got < 0 || Math.abs(got - want) > i.items.length) {
+      await deleteDraft(d.id).catch(() => {})
+      throw new PaypalRefusalError(refusal, { validation: false, status: 0, reason: `the simplified invoice came out at ${(got / 100).toFixed(2)} instead of ${(want / 100).toFixed(2)}, so it was not sent`, debugId: null })
+    }
+    return { ...d, simplified: safeShapeChanges(i), refusal }
+  }
+}
+
+/** Both shapes refused (or a non-validation refusal): carries the readable reasons. */
+export class PaypalRefusalError extends Error {
+  constructor(public first: PaypalRefusal, public second: PaypalRefusal | null) {
+    super((second ?? first).reason)
+    this.name = 'PaypalRefusalError'
+  }
 }
 
 /** Carrier from the number's shape — what PayPal's tracker needs. */

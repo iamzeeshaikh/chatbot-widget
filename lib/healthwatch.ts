@@ -37,7 +37,7 @@ const SWEEP_STALE_MS = 20 * 60_000
 /** Who hears about it: the mailbox the owner reads, and where it is sent from. */
 const ALERT_FROM = 'dev@zeecustomboxes.com'
 const ALERT_TO = ['dev@zeecustomboxes.com', 'shanimazhar82@gmail.com']
-const PUSH_TO = ['dev@zeecustomboxes.com', 'shanimazhar82@gmail.com', 'uzairzia19@gmail.com']
+export const PUSH_TO = ['dev@zeecustomboxes.com', 'shanimazhar82@gmail.com', 'uzairzia19@gmail.com']
 const PUBLIC_BASE = 'https://chat.zeeops.dev'
 const ZEEDESK_BASE = 'https://app.zeedesk.dev'
 
@@ -50,7 +50,7 @@ export interface Problem {
 
 /** The ZeeDesk team, read only once something that may concern it has been
  *  found: every member's address (to tell whose mailbox it is) and its admins. */
-async function zeedeskTeam(): Promise<{ members: Set<string>; admins: string[] }> {
+export async function zeedeskTeam(): Promise<{ members: Set<string>; admins: string[] }> {
   const builtIn = HARDCODED_ACCOUNTS.filter((a) => a.workspace === 'zeedesk').map((a) => a.email.toLowerCase())
   const members = new Set<string>(builtIn)
   const admins = new Set<string>(builtIn)

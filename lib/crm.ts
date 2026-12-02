@@ -95,6 +95,8 @@ export const CRM_ROLES = [
   // At-most-once claim on a bot draft before it is sent or discarded
   // (app/api/leads/[id]/bot-draft): the first live claim wins.
   'crm_bot_draft_claim',
+  // A PayPal invoice refusal (lib/paypalalert.ts), reserved site zeeops-crm.
+  'crm_paypal_fail',
   // What the quote bot learned from the team (lib/botlearn.ts) — reserved site.
   'crm_bot_lessons',
   // PayPal payments synced into the packaging ledger (lib/paypalsync.ts).
