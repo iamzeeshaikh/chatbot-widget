@@ -7,7 +7,7 @@ import type { NewPpInvoice } from '../lib/paypalapi.ts'
 let failed = 0
 const ok = (cond: boolean, what: string) => { if (!cond) { failed++; console.error('FAIL', what) } }
 
-const base: NewPpInvoice = {
+const base: Omit<NewPpInvoice, 'items'> = {
   number: '0099', currency: 'USD', date: '2026-12-01', dueDate: '2026-12-10',
   recipient: { email: 'test@example.com', name: 'Test Person', company: 'Co', address: 'a\nb', phone: '' },
   shipTo: { name: 'Ship Name', company: '', address: 'x' }, taxPercent: 0, note: 'n'.repeat(5000), terms: '', reference: 'R'.repeat(200), minimumDue: null,
