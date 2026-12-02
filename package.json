@@ -14,7 +14,9 @@
     "test:invoice": "node --import ./scripts/ts-resolve.mjs scripts/invoice.test.ts",
     "test:cc": "node --import ./scripts/ts-resolve.mjs scripts/customercc.test.ts",
     "test:intakesites": "node --import ./scripts/ts-resolve.mjs scripts/intakesites.test.ts",
-    "test:lostweekly": "node --import ./scripts/ts-resolve.mjs scripts/lostweekly.test.ts"
+    "test:lostweekly": "node --import ./scripts/ts-resolve.mjs scripts/lostweekly.test.ts",
+    "test:internalmoney": "node --import ./scripts/ts-resolve.mjs scripts/internalmoney.test.ts",
+    "test:pitchfilter": "node --import ./scripts/ts-resolve.mjs scripts/pitchfilter.test.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.108.0",

@@ -465,7 +465,13 @@ async function mirrorThreads(
       if (!lead) {
         // To, then Cc, then the delivery headers: a customer who puts us on Bcc
         // names the site address nowhere else, and the lead went to the fallback site.
-        const siteId = siteFromRecipients(`${first.to ?? ''} ${first.cc ?? ''} ${first.routedTo ?? ''}`, sites, mb.fallbackSite)
+        // To and Cc first. The delivery headers always carry the mirrored
+        // mailbox itself (info@thebaseballjerseys.com), which would win over a
+        // later sports site, so they are read only when To/Cc name no site,
+        // and without the mailbox's own address (reviewer, 2 Dec 2026).
+        const own = agent.toLowerCase()
+        const routed = String(first.routedTo ?? '').split(/[\s,]+/).filter((a) => a && !a.toLowerCase().includes(own)).join(' ')
+        const siteId = siteFromRecipients(`${first.to ?? ''} ${first.cc ?? ''}`, sites, '') || siteFromRecipients(routed, sites, mb.fallbackSite)
         const body = splitQuoted(first.bodyText ?? '').visible.trim().slice(0, 1500)
         // Factory / sourcing / SEO pitches mailed straight to a site inbox are
         // not leads. Recorded once as an intake drop (keyed on the thread) and

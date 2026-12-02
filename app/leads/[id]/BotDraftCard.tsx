@@ -23,6 +23,8 @@ export default function BotDraftCard({ leadId, siteId, draft, onDone }: { leadId
   // the stored text is sent, so pressing Send on an untouched draft is what
   // it always was.
   const [touched, setTouched] = useState(false)
+  // An AI suggestion was put in: the bot must not learn from this send.
+  const [aiUsed, setAiUsed] = useState(false)
   const [subject, setSubject] = useState(draft.subject)
   const [cc, setCc] = useState(draft.cc ?? '')
   const [files, setFiles] = useState<Attached[]>([])
@@ -32,6 +34,9 @@ export default function BotDraftCard({ leadId, siteId, draft, onDone }: { leadId
   // The page mounts this card with key={draft.id}, so a newer draft starts
   // from its own text rather than the previous one's edits.
   const fileInput = useRef<HTMLInputElement | null>(null)
+  // Files attached or still uploading, counted synchronously: two quick drops
+  // both read a stale files.length and got past the 10-file limit (2 Dec 2026).
+  const slots = useRef(0)
 
   const text = touched ? draftHtmlToText(html) : draft.text
   const totalBytes = files.reduce((n, f) => n + f.size, 0)
@@ -41,14 +46,13 @@ export default function BotDraftCard({ leadId, siteId, draft, onDone }: { leadId
   // the composer does it: Vercel would refuse a 10MB body through our route.
   const addFiles = useCallback(async (picked: File[]) => {
     setErr('')
-    let count = files.length
     for (const file of picked) {
-      if (count >= MAX_EMAIL_ATTACHMENTS) { setErr(`You can attach up to ${MAX_EMAIL_ATTACHMENTS} files.`); break }
+      if (slots.current >= MAX_EMAIL_ATTACHMENTS) { setErr(`You can attach up to ${MAX_EMAIL_ATTACHMENTS} files.`); break }
       if (file.size > MAX_EMAIL_ATTACHMENT_BYTES) {
         setErr(`"${file.name}" is ${humanSize(file.size)}. The limit is ${humanSize(MAX_EMAIL_ATTACHMENT_BYTES)} per file — send a download link instead.`)
         continue
       }
-      count++
+      slots.current++
       const key = `${file.name}:${file.size}:${Math.random().toString(36).slice(2, 7)}`
       const mime = file.type || 'application/octet-stream'
       setFiles((cur) => [...cur, { key, name: file.name, size: file.size, mime, path: null, progress: true }])
@@ -63,12 +67,12 @@ export default function BotDraftCard({ leadId, siteId, draft, onDone }: { leadId
         if (!put.ok) throw new Error('Upload failed.')
         setFiles((cur) => cur.map((f) => (f.key === key ? { ...f, path: j.path, progress: false } : f)))
       } catch (e) {
-        count--
+        slots.current = Math.max(0, slots.current - 1)
         setFiles((cur) => cur.filter((f) => f.key !== key))
         setErr(e instanceof Error ? e.message : 'That file could not be attached.')
       }
     }
-  }, [files.length, leadId])
+  }, [leadId])
 
   async function decide(action: 'send' | 'discard') {
     if (action === 'discard' && !window.confirm('Discard the bot\'s draft? The bot will not write to this customer again; you can still email them yourself.')) return
@@ -78,6 +82,7 @@ export default function BotDraftCard({ leadId, siteId, draft, onDone }: { leadId
       body: JSON.stringify({
         draftId: draft.id, action, text, subject, cc,
         ...(action === 'send' && touched ? { html } : {}),
+        ...(action === 'send' && aiUsed ? { aiUsed: true } : {}),
         ...(action === 'send' ? { attachments: files.filter((f) => f.path).map((f) => ({ path: f.path, name: f.name, mime: f.mime, size: f.size })) } : {}),
       }),
     })
@@ -111,7 +116,7 @@ export default function BotDraftCard({ leadId, siteId, draft, onDone }: { leadId
         <div>
           <p className="text-[11px] font-semibold text-amber-900">Message</p>
           <div className="mt-0.5 overflow-hidden rounded-md border border-amber-300">
-            <AiCompose leadId={leadId} siteId={siteId} draftText={text} tone="amber" onUse={(next) => { setHtml(next); setTouched(true) }} />
+            <AiCompose leadId={leadId} siteId={siteId} draftText={text} tone="amber" onUse={(next) => { setHtml(next); setTouched(true); setAiUsed(true) }} />
           </div>
           <div className="bot-draft-editor mt-0.5 overflow-hidden rounded-md border border-amber-300 bg-white focus-within:ring-2 focus-within:ring-amber-400">
             <RichText html={html} placeholder="Write the reply…"
@@ -130,7 +135,7 @@ export default function BotDraftCard({ leadId, siteId, draft, onDone }: { leadId
                     </span>
                     <span className="truncate font-medium text-gray-800">{f.name}</span>
                     <span className="shrink-0 tabular-nums text-gray-500">{humanSize(f.size)}</span>
-                    <button type="button" onClick={() => setFiles((cur) => cur.filter((x) => x.key !== f.key))}
+                    <button type="button" onClick={() => { slots.current = Math.max(0, slots.current - 1); setFiles((cur) => cur.filter((x) => x.key !== f.key)) }}
                       aria-label={`Remove ${f.name}`}
                       className="ml-auto shrink-0 rounded p-0.5 text-gray-500 hover:bg-gray-100 hover:text-red-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-400">
                       <X size={12} strokeWidth={2} aria-hidden />

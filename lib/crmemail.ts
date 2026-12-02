@@ -29,6 +29,8 @@ export const SNIPPET_LENGTH = 180
 export interface CrmEmailEntry {
   /** Our own id for the row. */
   id: string
+  /** The agent put an Ask ZeeOps suggestion in before sending: lib/botlearn.ts must not learn it as the team's own wording. */
+  aiUsed?: boolean
   /** Who clicked send (the dashboard member), which may differ from `from`. */
   sentBy: string
   /** The verified send-as alias it actually went out from. */

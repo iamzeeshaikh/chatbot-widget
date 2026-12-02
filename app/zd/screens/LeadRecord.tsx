@@ -2158,6 +2158,9 @@ function DraftCard({ leadId, draft, onDone }: { leadId: string; draft: NonNullab
   const [sure, setSure] = useState(false)
   const [err, setErr] = useState('')
   const fileInput = useRef<HTMLInputElement | null>(null)
+  // Files attached or still uploading, counted synchronously: two quick drops
+  // both read a stale files.length and got past the 10-file limit (2 Dec 2026).
+  const slots = useRef(0)
 
   const text = touched ? draftHtmlToText(html) : draft.text
   const totalBytes = files.reduce((n, f) => n + f.size, 0)
@@ -2167,14 +2170,13 @@ function DraftCard({ leadId, draft, onDone }: { leadId: string; draft: NonNullab
   // same way the email tab sends them.
   async function addFiles(picked: File[]) {
     setErr('')
-    let count = files.length
     for (const file of picked) {
-      if (count >= MAX_EMAIL_ATTACHMENTS) { setErr(`You can attach up to ${MAX_EMAIL_ATTACHMENTS} files.`); break }
+      if (slots.current >= MAX_EMAIL_ATTACHMENTS) { setErr(`You can attach up to ${MAX_EMAIL_ATTACHMENTS} files.`); break }
       if (file.size > MAX_EMAIL_ATTACHMENT_BYTES) {
         setErr(`"${file.name}" is ${humanSize(file.size)}. The limit is ${humanSize(MAX_EMAIL_ATTACHMENT_BYTES)} per file, so send a download link instead.`)
         continue
       }
-      count++
+      slots.current++
       const key = `${file.name}:${file.size}:${Math.random().toString(36).slice(2, 7)}`
       const mime = file.type || 'application/octet-stream'
       setFiles((cur) => [...cur, { key, name: file.name, size: file.size, mime, path: null, progress: true }])
@@ -2186,7 +2188,7 @@ function DraftCard({ leadId, draft, onDone }: { leadId: string; draft: NonNullab
         if (!put.ok) throw new Error(`"${file.name}" did not upload. Try attaching it again.`)
         setFiles((cur) => cur.map((f) => (f.key === key ? { ...f, path: j.path, progress: false } : f)))
       } catch (e) {
-        count--
+        slots.current = Math.max(0, slots.current - 1)
         setFiles((cur) => cur.filter((f) => f.key !== key))
         setErr(e instanceof Error && e.message ? e.message : `"${file.name}" could not be attached.`)
       }
@@ -2239,7 +2241,7 @@ function DraftCard({ leadId, draft, onDone }: { leadId: string; draft: NonNullab
                     {f.progress ? <Loader2 size={13} className="animate-spin text-[#68737d]" aria-label="Uploading" /> : f.mime.startsWith('image/') ? <ImageIcon size={13} className="text-[#68737d]" aria-hidden /> : <FileText size={13} className="text-[#68737d]" aria-hidden />}
                     <span className="truncate">{f.name}</span>
                     <span className="shrink-0 text-[#87929d] tabular-nums">{humanSize(f.size)}</span>
-                    <button type="button" onClick={() => setFiles((cur) => cur.filter((x) => x.key !== f.key))} className="ml-auto shrink-0 w-6 h-6 inline-flex items-center justify-center rounded text-[#68737d] hover:bg-[#e9ebed] outline-none focus-visible:ring-2 focus-visible:ring-[#1f73b7]/40" aria-label={`Remove ${f.name}`}><X size={13} /></button>
+                    <button type="button" onClick={() => { slots.current = Math.max(0, slots.current - 1); setFiles((cur) => cur.filter((x) => x.key !== f.key)) }} className="ml-auto shrink-0 w-6 h-6 inline-flex items-center justify-center rounded text-[#68737d] hover:bg-[#e9ebed] outline-none focus-visible:ring-2 focus-visible:ring-[#1f73b7]/40" aria-label={`Remove ${f.name}`}><X size={13} /></button>
                   </li>
                 ))}
                 <li className={`text-[11px] tabular-nums ${totalBytes > MAX_EMAIL_ATTACHMENTS_TOTAL ? 'text-[#cc3340]' : 'text-[#87929d]'}`}>{humanSize(totalBytes)} of {humanSize(MAX_EMAIL_ATTACHMENTS_TOTAL)} used</li>

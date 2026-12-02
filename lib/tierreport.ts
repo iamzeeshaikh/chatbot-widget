@@ -9,7 +9,9 @@
 // Left out: anything marked "not a lead", and leads whose stage is Duplicate or
 // Manufacturer (the same customer twice, or a supplier selling to us).
 
-import { supabase, fetchAllPages, warnIfCapped } from './supabase'
+import { supabase, fetchAllPages, warnIfCapped, type PageQuery } from './supabase'
+import { LEAD_STATUS_ROLE } from './leadstatus'
+import { foldStageRows } from './leadstate'
 import { CRM_STAGE_ROLE, isCrmStage, type CrmStage } from './crm'
 import { LEAD_CAPTURE_ROLE, parseLeadCapture } from './leadtracking'
 import { ASSIGNMENT_ROLE } from './assignment'
@@ -109,17 +111,16 @@ export async function buildTierReport(sites: string[], year: number, month: numb
   const [notLeads, { marks, capped: tierCapped }, stageRows, ownerRows] = await Promise.all([
     notALeadSessions(sites),
     tierBySession(sites),
-    chunked(allSessions, (ids) => supabase.from('chat_logs').select('session_id, message, created_at')
-      .in('session_id', ids).eq('role', CRM_STAGE_ROLE).order('created_at', { ascending: true })),
+    // crm_stage AND the legacy lead_status, folded like the pipeline
+    // (lib/leadstate.ts foldStageRows): a pre-CRM lead is not "open".
+    chunked<{ session_id: string; role: string; message: string; created_at: string }>(allSessions, (ids) => supabase.from('chat_logs').select('session_id, role, message, created_at')
+      .in('session_id', ids).in('role', [CRM_STAGE_ROLE, LEAD_STATUS_ROLE]).order('created_at', { ascending: true }).order('id', { ascending: true })),
     chunked(allSessions, (ids) => supabase.from('chat_logs').select('session_id, message, created_at')
       .in('session_id', ids).eq('role', ASSIGNMENT_ROLE).order('created_at', { ascending: true })),
   ])
   capped = capped || tierCapped
 
-  const stageOf = new Map<string, { stage: CrmStage; at: string }>()
-  for (const r of stageRows) {
-    try { const v = JSON.parse(r.message)?.stage; if (isCrmStage(v)) stageOf.set(r.session_id, { stage: v, at: String(r.created_at) }) } catch { /* skip */ }
-  }
+  const stageOf = foldStageRows(stageRows)
   const ownerOf = new Map<string, { email: string | null; at: string }>()
   for (const r of ownerRows) ownerOf.set(r.session_id, { email: (r.message ?? '').trim() || null, at: String(r.created_at) })
 
@@ -158,12 +159,15 @@ export async function buildTierReport(sites: string[], year: number, month: numb
 }
 
 // `.in()` with thousands of ids would overflow the URL; read in slices.
-async function chunked<T>(ids: string[], make: (ids: string[]) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>): Promise<T[]> {
+// Paged per slice: 100 busy leads carry far more than the 1,000 rows one
+// response returns, and oldest-first the rows left out would be the newest
+// (the current stage and owner). CLAUDE.md §6.
+async function chunked<T>(ids: string[], make: (ids: string[]) => PageQuery<T>): Promise<T[]> {
   const out: T[] = []
   for (let i = 0; i < ids.length; i += 100) {
-    const { data, error } = await make(ids.slice(i, i + 100))
-    if (error) throw new Error(error.message)
-    out.push(...(data ?? []))
+    const rows = await fetchAllPages<T>(() => make(ids.slice(i, i + 100)), 100000)
+    warnIfCapped('tier report rows', rows.length, 100000)
+    out.push(...rows)
   }
   return out
 }

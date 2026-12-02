@@ -41,6 +41,8 @@ export interface BotDraft {
    *  or attached files (names only) before pressing Send. */
   edited?: boolean
   formatted?: boolean
+  /** An Ask ZeeOps suggestion went into it (lib/botlearn.ts skips such drafts). */
+  aiUsed?: boolean
   attachments?: string[]
 }
 

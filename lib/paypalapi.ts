@@ -211,7 +211,8 @@ export async function createDraft(i: NewPpInvoice): Promise<{ id: string; number
       // so a big run goes the same way: one unit of its exact total.
       const exact = Math.abs(Math.round(it.unitPrice * 100) - it.unitPrice * 100) < 1e-6 && it.quantity <= 10000
       const total = Math.round(it.quantity * it.unitPrice * 100) / 100
-      const rate = `${it.quantity.toLocaleString('en-US')} × $${it.unitPrice}`
+      const sym = ({ USD: '$', GBP: '£', EUR: '€', AUD: 'A$', CAD: 'C$' } as Record<string, string>)[i.currency] ?? `${i.currency} `
+      const rate = `${it.quantity.toLocaleString('en-US')} × ${sym}${it.unitPrice}`
       return {
         name: it.name.slice(0, 200),
         description: (exact ? it.description : [rate, it.description].filter(Boolean).join('\n')).slice(0, 1000) || undefined,

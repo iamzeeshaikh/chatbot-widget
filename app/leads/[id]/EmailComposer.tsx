@@ -39,7 +39,7 @@ export interface GmailStatus {
   rateLimited?: boolean
 }
 
-interface Draft { from: string; to: string; cc: string; subject: string; body: string; html: string }
+interface Draft { from: string; to: string; cc: string; subject: string; body: string; html: string; aiUsed?: boolean }
 
 /** Set when the composer was opened by Reply on an inbound message. */
 export interface ReplyTo { replyToGmailId: string; to: string; subject: string }
@@ -435,7 +435,7 @@ export default function EmailComposer({ leadId, leadEmail, leadName, siteId, sit
                   className="w-full bg-transparent border-0 px-0 py-0 text-sm font-semibold text-gray-900 placeholder:font-normal placeholder:text-gray-400 focus:outline-none" />
               </Row>
 
-              <AiCompose leadId={leadId} siteId={siteId} draftText={draft.body} onUse={(html, text) => set({ html, body: text })} />
+              <AiCompose leadId={leadId} siteId={siteId} draftText={draft.body} onUse={(html, text) => set({ html, body: text, aiUsed: true })} />
 
               <RichText
                 html={draft.html}

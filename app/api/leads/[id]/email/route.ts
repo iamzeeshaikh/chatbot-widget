@@ -206,6 +206,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   // ── 2. only now, the timeline row ──────────────────────────────────────────
   const entry: CrmEmailEntry = {
     id: emailId,
+    ...(body.aiUsed === true ? { aiUsed: true } : {}),
     sentBy: access.member.email,
     from,
     to: toList.list.join(', '),

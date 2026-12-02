@@ -40,7 +40,7 @@ export const supabase = new Proxy({} as SupabaseClient, {
 // ordering is what makes .range() pagination correct.
 const SUPA_PAGE_ROWS = 1000
 
-interface PageQuery<T> {
+export interface PageQuery<T> {
   range(from: number, to: number): PromiseLike<{ data: T[] | null; error: { message: string } | null }>
 }
 

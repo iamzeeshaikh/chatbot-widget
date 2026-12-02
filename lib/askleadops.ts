@@ -20,6 +20,7 @@
 // Pure: no I/O. The loading and the model call are lib/askleadload.ts.
 
 import type { LeadRecord, TimelineEvent } from './leadrecord'
+import { stripInternalMoney } from './internalmoney'
 import { scrubText } from './pii'
 
 export interface LeadThreadItem {
@@ -55,6 +56,9 @@ export interface LeadAskContext {
   botDraftWaiting: boolean
 }
 
+// System-written notes are dropped and internal money scrubbed (lib/internalmoney.ts).
+const SYSTEM_NOTE_AUTHOR = /^(paypal-sync|paypal-auto|zeeops-bot|system|auto-|cron|bot)/i
+
 const THREAD_BUDGET = 22_000
 const ITEM_MAX = 1_800
 
@@ -73,6 +77,7 @@ function threadItem(e: TimelineEvent): LeadThreadItem | null {
 
 export function buildLeadContext(r: LeadRecord, extra: { tier: string | null; owner: string; siteDomain: string | null; payment: LeadAskContext['payment'] }): LeadAskContext {
   const all = r.timeline.map(threadItem).filter((x): x is LeadThreadItem => !!x && !!x.text)
+    .map((x) => (x.who === 'customer' ? x : { ...x, text: stripInternalMoney(x.text, { costs: false }) }))
     .sort((a, b) => a.at.localeCompare(b.at))
   // Keep the newest messages within the budget; say when older ones were cut.
   const kept: LeadThreadItem[] = []
@@ -99,8 +104,9 @@ export function buildLeadContext(r: LeadRecord, extra: { tier: string | null; ow
     enquiry: String(r.quoteMessage ?? '').replace(/^\[[^\]]+\]\s*/, '').trim().slice(0, 4000),
     thread: kept,
     threadTrimmed: kept.length < all.length,
-    notes: r.notes.slice(-10).map((n) => ({ at: n.at, text: String(n.body ?? '').slice(0, 500) })),
-    openTasks: r.openTasks.slice(0, 10).map((t) => ({ title: t.title, type: t.type, due: t.due_at })),
+    notes: r.notes.filter((n) => !SYSTEM_NOTE_AUTHOR.test(String(n.author ?? ''))).slice(-10)
+      .map((n) => ({ at: n.at, text: stripInternalMoney(String(n.body ?? '')).slice(0, 500) })).filter((n) => n.text),
+    openTasks: r.openTasks.slice(0, 10).map((t) => ({ title: stripInternalMoney(t.title), type: t.type, due: t.due_at })),
     payment: extra.payment,
     botDraftWaiting: !!r.botDraft,
   }

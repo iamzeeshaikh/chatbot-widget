@@ -18,6 +18,7 @@
 // Packaging only. The sports forms arrive in a different mailbox.
 
 import { readFileSync } from 'node:fs'
+import { looksLikeFormBody } from './formbody'
 import path from 'node:path'
 import vm from 'node:vm'
 import { NextRequest } from 'next/server'
@@ -192,8 +193,15 @@ export async function runIntakePull(origin: string, opts: { dryRun?: boolean; da
         const sender = (`${m.replyTo} ${m.from}`.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/) ?? [''])[0]
         const sid = siteIdFromQuoteCode(code)
         const domain = sid ? SITE_DOMAINS[sid] : undefined
-        const formLines = m.bodyText.split('\n').filter((l) => /^\s*(full name|name|e-?mail|email address|phone|product|quantity|size|length|width|height|unit|material|print(ing)?|company|message|wall|finish|page url)\s*:/i.test(l)).length
-        if (domain && formLines < 2 && sender && !ours(sender) && !automatedSender(sender) && !m.bulk && !m.labelIds.includes('SENT') && m.bodyText.trim().length > 20) {
+        // A form notification is never a direct email, whatever its Reply-To:
+        // it comes FROM one of our own addresses (only the info-all group relay
+        // of a customer's mail does too), and its body has field lines, which
+        // several templates write without a colon ("Name Cassie Dye",
+        // "*Name* Amanda", "*Name*" with the value on the next line). Filing
+        // those as direct emails lost the phone and product (reviewer, 2 Dec 2026).
+        const fromAddr = (m.from.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/) ?? [''])[0].toLowerCase()
+        const fromOurForm = !!fromAddr && ours(fromAddr) && !/^info-all@/i.test(fromAddr)
+        if (domain && !fromOurForm && !looksLikeFormBody(m.bodyText) && sender && !ours(sender) && !automatedSender(sender) && !m.bulk && !m.labelIds.includes('SENT') && m.bodyText.trim().length > 20) {
           direct = { domain }
         }
       }

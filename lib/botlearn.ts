@@ -115,6 +115,7 @@ export async function gatherSignals(hours = 26, endMs = Date.now(), team: Lesson
     try {
       const o = JSON.parse(r.message)
       if (o?.direction === 'outbound') {
+        if (o.aiUsed) continue
         const e = parseCrmEmail(r.message)
         if (e) item = { at: e.at || r.created_at, out: true, bot: !!(o.bot), text: e.body, sentBy: e.sentBy }
       } else if (o && (o.body || o.text)) {
@@ -133,7 +134,9 @@ export async function gatherSignals(hours = 26, endMs = Date.now(), team: Lesson
     if (d.lastAt < since) continue
     if (d.last.status === 'sent') {
       draftSent.add(`${d.session}|${clip(d.last.text, 80)}`)
-      if (norm(d.first.text) !== norm(d.last.text)) out.edited.push({ bot: clip(d.first.text, 1200), agent: clip(d.last.text, 1200) })
+      // An AI suggestion is not the team's wording: learning from it would feed
+      // the model's own phrasing back into its lessons (reviewer, 2 Dec 2026).
+      if (!d.last.aiUsed && norm(d.first.text) !== norm(d.last.text)) out.edited.push({ bot: clip(d.first.text, 1200), agent: clip(d.last.text, 1200) })
     } else if (d.last.status === 'discarded') {
       const after = (sessionEmails.get(d.session) ?? []).find((e) => e.out && !e.bot && e.at >= (d.last.decidedAt ?? d.lastAt))
       if (after) out.discarded.push({ bot: clip(d.first.text, 1200), agent: clip(visible(after.text), 1200), why: d.last.why })

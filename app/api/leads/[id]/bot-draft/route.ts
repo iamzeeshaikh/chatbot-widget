@@ -16,6 +16,8 @@ import { newTaskId, type CrmTaskEntry } from '@/lib/tasks'
 import { sendPushToMember } from '@/lib/push'
 import { supabase } from '@/lib/supabase'
 import { CRM_BOT_DRAFT_ROLE, foldDrafts, type BotDraft } from '@/lib/botdraft'
+
+const DRAFT_CLAIM_ROLE = 'crm_bot_draft_claim'
 import { sanitizeHtml } from '@/lib/richtext'
 import { draftHtmlToText, hasFormatting } from '@/lib/draftrich'
 import {
@@ -56,6 +58,36 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   if (!draft) return NextResponse.json({ error: 'That draft is not on this lead.' }, { status: 404 })
   if (draft.status !== 'pending') return NextResponse.json({ error: `That draft was already ${draft.status}.` }, { status: 409 })
   const siteId = rows[0].site_id
+
+  // At most once. Two agents (or two tabs) pressing Send together both pass
+  // the pending check above; the attachment read-back and the Gmail call that
+  // follow take seconds, so both used to send (reviewer, 2 Dec 2026). Each
+  // request writes a claim, reads the claims back, and goes on only if its own
+  // is the first live one. A claim is released when the request fails, and
+  // one older than ten minutes (past maxDuration) counts as dead.
+  const token = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+  await writeControlRow({ sessionId: id, siteId, role: DRAFT_CLAIM_ROLE, message: JSON.stringify({ draftId, token, by: access.member.email, at: new Date().toISOString() }) })
+  const { data: claimRows } = await supabase.from('chat_logs').select('id, message, created_at')
+    .eq('session_id', id).eq('role', DRAFT_CLAIM_ROLE).order('created_at', { ascending: true }).order('id', { ascending: true }).limit(500)
+  const claims = (claimRows ?? []).map((r) => { try { return JSON.parse(r.message) as { draftId?: string; token?: string; at?: string; released?: boolean } } catch { return null } })
+    .filter((c): c is { draftId: string; token: string; at: string; released?: boolean } => !!c && c.draftId === draftId && typeof c.token === 'string')
+  const released = new Set(claims.filter((c) => c.released).map((c) => c.token))
+  const firstLive = claims.find((c) => !c.released && !released.has(c.token) && Date.now() - Date.parse(c.at) < 10 * 60_000)
+  if (firstLive?.token !== token) {
+    await writeControlRow({ sessionId: id, siteId, role: DRAFT_CLAIM_ROLE, message: JSON.stringify({ draftId, token, released: true, at: new Date().toISOString() }) })
+    return NextResponse.json({ error: 'Someone is already sending or discarding this draft. Reload to see it.' }, { status: 409 })
+  }
+  let finished = false
+  try {
+    const res = await decide()
+    finished = finished || res.ok
+    return res
+  } finally {
+    if (!finished) await writeControlRow({ sessionId: id, siteId, role: DRAFT_CLAIM_ROLE, message: JSON.stringify({ draftId, token, released: true, at: new Date().toISOString() }) })
+  }
+
+  async function decide(): Promise<NextResponse> {
+  if (!draft || !access.ok) return NextResponse.json({ error: 'That draft is not on this lead.' }, { status: 404 })
   // The lead's own team: its workspace for the signature and the push, and
   // its public host for the logo and the open pixel (lib/quotebot.ts).
   const team = botTeamFor(siteId)
@@ -78,6 +110,12 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   const cleanHtml = String(body.html ?? '').trim() ? sanitizeHtml(String(body.html)) : ''
   const htmlText = cleanHtml ? draftHtmlToText(cleanHtml) : ''
   const useHtml = !!htmlText && (sees || !htmlText.includes('••••••'))
+  // An agent who may not see contacts changed the message but it still holds
+  // the mask: sending the stored text instead would silently throw their edit
+  // away (reviewer, 2 Dec 2026). Say so and let them fix it.
+  if (!sees && htmlText && htmlText.includes('••••••')) {
+    return NextResponse.json({ error: 'Your edited message still contains a hidden contact (••••••). Remove that part, or undo your changes to send the original draft.' }, { status: 409 })
+  }
   const posted = useHtml ? htmlText : String(body.text ?? '').trim()
   // Anything still carrying the mask placeholder is the scrubbed copy coming
   // back; send the stored text instead of "••••••".
@@ -139,6 +177,9 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     const why = e instanceof GmailAuthError ? `${sender.agent}'s Gmail needs reconnecting` : (e instanceof Error ? e.message : 'Gmail rejected the message')
     return NextResponse.json({ error: why }, { status: 502 })
   }
+  // From here on the email has gone: whatever happens below, the claim must
+  // never be released, or a retry would send it a second time.
+  finished = true
 
   const at = new Date().toISOString()
   // bot:true keeps the follow-up chain alive (a human email would stop it);
@@ -148,6 +189,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     body: finalText, html: finalHtml, snippet: makeSnippet(text), at,
     gmailId: sent.id, threadId: sent.threadId, messageId: sent.messageId,
     direction: 'outbound', bot: true,
+    ...(body.aiUsed === true ? { aiUsed: true } : {}),
     attachments: attachments.length ? attachments : undefined,
   }
   // reviewedBy: a person read and sent it — Opportunities counts it as a human reply.
@@ -164,7 +206,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     // Unreworded: keep the bot's own text on the revision, so a draft that was
     // only formatted (and had its list markers redrawn) never reads as edited.
     status: 'sent', by, decidedAt: at, sentEmailId: emailId, text: reworded ? text : draft.text, subject, cc: cc || undefined,
-    edited: reworded || undefined, formatted: formatted || undefined,
+    edited: reworded || undefined, formatted: formatted || undefined, aiUsed: body.aiUsed === true || undefined,
     attachments: attachments.length ? attachments.map((a) => a.name) : undefined,
   })
   // On the timeline, in both front ends, without a new kind of row: a note
@@ -199,4 +241,5 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     }
   }
   return NextResponse.json({ ok: true, status: 'sent', emailId })
+  }
 }

@@ -20,6 +20,7 @@
 // against real data without a model call. The loading is lib/askopsload.ts.
 
 import type { Member } from './auth'
+import { stripInternalMoney } from './internalmoney'
 import { pktPartsOf, pktDayKey } from './datetime'
 import { scrubText } from './pii'
 
@@ -218,7 +219,7 @@ export function buildAskSnapshot(i: AskInputs): AskSnapshot {
     .sort((a, b) => a.due_at.localeCompare(b.due_at))
   const tasks: AskTask[] = scopedTasks
     .slice(0, 40)
-    .map((t) => ({ title: short(clean(t.title), 120), type: t.type, due: day(t.due_at), when: t.bucket, assignee: i.nameOf(t.assignee), leadId: t.leadId, leadName: clean(t.leadName), site: t.siteName }))
+    .map((t) => ({ title: short(stripInternalMoney(clean(t.title)), 120), type: t.type, due: day(t.due_at), when: t.bucket, assignee: i.nameOf(t.assignee), leadId: t.leadId, leadName: clean(t.leadName), site: t.siteName }))
 
   const pay = (s: string): AskSale['payment'] => (s === 'paid' ? 'paid' : s === 'partial' ? 'partly paid' : s === 'refunded' ? 'refunded' : s === 'cancelled' ? 'cancelled' : 'unpaid')
   const sales: AskSale[] = i.sales

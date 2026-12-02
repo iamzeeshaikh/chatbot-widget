@@ -58,3 +58,27 @@ export async function currentStateForIds(ids: string[]): Promise<Map<string, Lea
   }
   return out
 }
+
+/**
+ * The current stage per session from ascending crm_stage + lead_status rows,
+ * with the moment it was set: the same fold as currentStateForIds and the
+ * pipeline (legacy lead_status fallback; the lead_status mirror written in
+ * the same instant as a crm_stage row is ignored). For callers that already
+ * hold the rows, such as the tier report and billing, so the rule exists once.
+ */
+export function foldStageRows(rows: { session_id: string; role: string; message: string; created_at: string }[]): Map<string, { stage: CrmStage; at: string }> {
+  const stagePairAt = new Set<string>()
+  for (const r of rows) if (r.role === CRM_STAGE_ROLE) stagePairAt.add(`${r.session_id}|${r.created_at}`)
+  const out = new Map<string, { stage: CrmStage; at: string }>()
+  for (const r of rows) {
+    if (r.role === CRM_STAGE_ROLE) {
+      const s = parseCrmStage(r.message)
+      if (s && isCrmStage(s.stage)) out.set(r.session_id, { stage: s.stage, at: String(r.created_at) })
+    } else if (r.role === LEAD_STATUS_ROLE) {
+      if (stagePairAt.has(`${r.session_id}|${r.created_at}`)) continue
+      const mapped = stageFromLeadStatus(parseLeadStatus(r.message)?.status)
+      if (mapped) out.set(r.session_id, { stage: mapped, at: String(r.created_at) })
+    }
+  }
+  return out
+}

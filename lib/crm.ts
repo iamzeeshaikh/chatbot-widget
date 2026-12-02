@@ -92,6 +92,9 @@ export const CRM_ROLES = [
   CRM_EMAIL_IN_ROLE, CRM_EMAIL_READ_ROLE, CRM_EMAIL_SWEEP_ROLE,
   CRM_MEMBER_NAME_ROLE, CRM_WA_IN_ROLE, CRM_WA_OUT_ROLE, CRM_CALL_ROLE, CRM_WA_LOOKUP_ROLE,
   CRM_NOT_A_LEAD_ROLE, CRM_LOST_ROLE, CRM_TIER_ROLE,
+  // At-most-once claim on a bot draft before it is sent or discarded
+  // (app/api/leads/[id]/bot-draft): the first live claim wins.
+  'crm_bot_draft_claim',
   // What the quote bot learned from the team (lib/botlearn.ts) — reserved site.
   'crm_bot_lessons',
   // PayPal payments synced into the packaging ledger (lib/paypalsync.ts).

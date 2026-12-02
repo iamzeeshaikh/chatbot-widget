@@ -67,8 +67,12 @@ export async function loadAskSnapshot(member: Member, opts: { fresh?: boolean } 
   const sales: RawSale[] = recent.map((s) => {
     const f = figures(s, null)
     const sp = (s.salesPerson ?? '').trim()
+    // The lead's owner stands in only when nobody is named. A name that matches
+    // no member is nobody's: falling back to the owner would show Steve's sale
+    // to Mark as Mark's (reviewer, 2 Dec 2026); only "sees all" members see it.
     const ownerKey = sp.includes('@') ? agentKeyOf(sp)
-      : (keyByName.get(sp.toLowerCase()) ?? (s.leadId && ownerOfLead[s.leadId] ? agentKeyOf(ownerOfLead[s.leadId]) : null))
+      : sp ? (keyByName.get(sp.toLowerCase()) ?? null)
+        : (s.leadId && ownerOfLead[s.leadId] ? agentKeyOf(ownerOfLead[s.leadId]) : null)
     return {
       customer: s.customer, orderDate: s.orderDate, orderAmount: s.orderAmount, currency: s.currency,
       received: f.received, status: f.status, production: s.production ?? null, tracking: s.tracking ?? '',

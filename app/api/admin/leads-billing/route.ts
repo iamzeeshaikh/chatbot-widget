@@ -11,6 +11,7 @@ import { QUOTE_TAG, CHECKOUT_TAG, stripQuoteTag, quoteSessionId } from '@/lib/qu
 import { billableKey } from '@/lib/billablekey'
 import { isOwnLeadsOnly, ownedSessions } from '@/lib/ownleads'
 import { CRM_STAGE_ROLE } from '@/lib/crm'
+import { foldStageRows } from '@/lib/leadstate'
 
 export const dynamic = 'force-dynamic'
 
@@ -132,15 +133,14 @@ export async function GET(req: NextRequest) {
   // rule below cannot see) and "Manufacturer" is a supplier pitching us. Neither
   // is something to charge for (owner, 30 Nov 2026: 25 customers marked
   // duplicate were still in November's billable count).
-  const stageRes = await inChunks(sessionIds, (ids) => supabase.from('chat_logs').select('session_id, message, created_at')
-    .eq('role', CRM_STAGE_ROLE).in('session_id', ids).order('created_at', { ascending: true }))
+  // Folded like the pipeline (lib/leadstate.ts foldStageRows): the Billing
+  // tab's own status dropdown writes only lead_status, so a newer unpaired
+  // lead_status row overrides an older Duplicate mark (reviewer, 2 Dec 2026).
+  const stageRes = await inChunks(sessionIds, (ids) => supabase.from('chat_logs').select('session_id, role, message, created_at')
+    .in('role', [CRM_STAGE_ROLE, LEAD_STATUS_ROLE]).in('session_id', ids).order('created_at', { ascending: true }).order('id', { ascending: true }))
   const markedOutBySession = new Map<string, 'duplicate' | 'manufacturer'>()
-  for (const r of stageRes?.data ?? []) {
-    try {
-      const v = JSON.parse(r.message)?.stage
-      if (v === 'duplicate' || v === 'manufacturer') markedOutBySession.set(r.session_id, v)
-      else if (typeof v === 'string') markedOutBySession.delete(r.session_id) // ascending → the last stage wins
-    } catch { /* not a stage row we understand */ }
+  for (const [sid, st] of foldStageRows((stageRes?.data ?? []) as { session_id: string; role: string; message: string; created_at: string }[])) {
+    if (st.stage === 'duplicate' || st.stage === 'manufacturer') markedOutBySession.set(sid, st.stage)
   }
   // Agent = most replies in the session (ties go to the later replier).
   const agentBySession = new Map<string, string>()
@@ -277,13 +277,19 @@ export async function GET(req: NextRequest) {
   // earlier period (an earlier one means the customer was already counted).
   const suspects = leads.filter((l) => l.source === 'chat' && l.email && markedOutBySession.get(l.session_id) === 'duplicate')
   if (suspects.length) {
-    const variants = Array.from(new Set(suspects.flatMap((l) => [String(l.email), String(l.email).toLowerCase()])))
-    const sibRes = await inChunks(variants, (ids) => supabase.from('leads').select('id, site_id, email, created_at').in('email', ids))
-    const sibs = (sibRes?.data ?? []) as { id: string; site_id: string; email: string | null; created_at: string }[]
-    const sibStageRes = await inChunks(sibs.map((x) => quoteSessionId(x.id)), (ids) => supabase.from('chat_logs').select('session_id, message, created_at')
-      .eq('role', CRM_STAGE_ROLE).in('session_id', ids).order('created_at', { ascending: true }))
+    // Case-insensitive: the record may hold "Jane@Shop.com" where the chat
+    // captured "jane@shop.com". One small query per suspect (a few dozen a month).
+    const esc = (v: string) => v.replace(/[\\%_]/g, (c) => `\\${c}`)
+    const emails = Array.from(new Set(suspects.map((l) => String(l.email).trim().toLowerCase())))
+    const sibs: { id: string; site_id: string; email: string | null; created_at: string }[] = []
+    for (let i = 0; i < emails.length; i += 10) {
+      const got = await Promise.all(emails.slice(i, i + 10).map((e) => supabase.from('leads').select('id, site_id, email, created_at').ilike('email', esc(e)).limit(50)))
+      for (const g of got) sibs.push(...((g.data ?? []) as typeof sibs))
+    }
+    const sibStageRes = await inChunks(sibs.map((x) => quoteSessionId(x.id)), (ids) => supabase.from('chat_logs').select('session_id, role, message, created_at')
+      .in('role', [CRM_STAGE_ROLE, LEAD_STATUS_ROLE]).in('session_id', ids).order('created_at', { ascending: true }).order('id', { ascending: true }))
     const sibStage = new Map<string, string>()
-    for (const r of sibStageRes?.data ?? []) { try { const v = JSON.parse(r.message)?.stage; if (typeof v === 'string') sibStage.set(r.session_id, v) } catch { /* skip */ } }
+    for (const [sid, st] of foldStageRows((sibStageRes?.data ?? []) as { session_id: string; role: string; message: string; created_at: string }[])) sibStage.set(sid, st.stage)
     const fromMs = new Date(from).getTime()
     for (const l of suspects) {
       const mine = sibs.filter((x) => x.site_id === l.site_id && (x.email ?? '').toLowerCase() === String(l.email).toLowerCase())

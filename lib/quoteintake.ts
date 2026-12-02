@@ -323,7 +323,10 @@ const MARKETING_PITCH_RE = /when people search for|top keywords|what kind of rea
 //
 // Checked against all 1,429 stored leads on 1 Sep 2026: matches that one
 // submission and nothing else.
-const SUPPLIER_PITCH_RE = /cut out the (domestic )?middle ?man|factory[- ]direct|we manufacture\b|zero hidden customs|move production to us|low moqs\b|true factory pricing|starting at \$\d+(\.\d+)?\s*\/?\s*(piece|pc|unit)\b|we('re| are) an? (leading |premier |top )?(manufacturer|supplier|exporter|factory)\b|our (own )?(factory|production facility|manufacturing unit)|why (us|our) [a-z ]{0,24}(partners|clients) (choose|move|switch)|scaling your (custom )?(apparel|uniform|garment) orders/i
+// "we manufacture", "we are a leading manufacturer" and "our factory" moved to
+// SELF_SELLER_RE (they need an offer too): brands that make their own product
+// say exactly that when they ask us for boxes (reviewer, 2 Dec 2026).
+const SUPPLIER_PITCH_RE = /cut out the (domestic )?middle ?man|factory[- ]direct|zero hidden customs|move production to us|low moqs\b|true factory pricing|starting at \$\d+(\.\d+)?\s*\/?\s*(piece|pc|unit)\b|why (us|our) [a-z ]{0,24}(partners|clients) (choose|move|switch)|scaling your (custom )?(apparel|uniform|garment) orders/i
 
 // The same bot network generates a fake "phone number" as a single literal
 // digit 8 followed by exactly 10 more digits (e.g. "86717731828") — seen
@@ -468,7 +471,7 @@ const NOT_A_CUSTOMER_RE = new RegExp([
   // Each pattern needs the factory to be OURS-to-be ("we are … factory in
   // China", "your sourcing dept") so a customer who mentions their own
   // supplier still gets through.
-  String.raw`\bwe(?:'re| are) (?:a |an |the )?(?:leading |professional |direct |reliable |experienced )?[a-z &/,-]{0,60}(?:factory|manufacturer|supplier)\b[a-z0-9 &/,-]{0,60}\bin china\b|\bdirect factory in china\b|\bfactory in china\b[^.\n]{0,80}\b(?:sourcing|supplier|catalog(?:ue)?|samples?)\b`,
+  String.raw`\bwe(?:'re| are) (?:a |an |the )?(?:leading |professional |direct |reliable |experienced )?(?:(?!\b(?:our|my)\b)[a-z &/,-]){0,60}(?:factory|manufacturer|supplier)\b(?:(?!\b(?:our|my)\b)[a-z0-9 &/,-]){0,60}\bin china\b|\bdirect factory in china\b|\bfactory in china\b[^.\n]{0,80}\b(?:sourcing|supplier|catalog(?:ue)?|samples?)\b`,
   String.raw`\byour sourcing (?:dept|department|team)\b|right person for supplier partnerships|supplier partnership|paid member (?:in|of|on) alibaba|\.en\.alibaba\.com\b`,
   String.raw`negative reviews? (?:removed|removal)|(?:remove|removing|delete|deleting|get rid of) (?:your |the |those |all )?(?:negative|bad|1[- ]star|one[- ]star) reviews|reviews? removed from your (?:trustpilot|google|yelp)`,
   // Owner, 2026-10-28 (audit of October's billable leads): SEO ranking offers,
@@ -492,19 +495,45 @@ const NOT_A_CUSTOMER_RE = new RegExp([
   // SEO and ads cold pitches, buy-out approaches, and Trustpilot's own mail.
   String.raw`thanks for using trustpilot|trustpilot\.com/evaluate-link`,
   String.raw`\bDA\s*\d{2}\s*\|\s*DR\s*\d{2}|websites from our (?:current )?inventory|collaborating on contextual links|quality publishers to partner with|contextual mentions and their pricing|secure similar placements|external partners for similar placements|databases of publishers|brand mentions on trusted sites`,
-  // The supplier must be speaking of ITSELF ("We are … factory in Cixi"): a customer who writes "our manufacturer is from China" is a customer (Sam Tilley, 3 Nov).
-  String.raw`\b(?:we are|we're|i am|i'm|i represent|this is)\b[^.\n]{0,110}\b(?:manufacturer|factory|supplier|sourcing partner)\b[^.\n]{0,70}\b(?:in|based in|from)\s+(?:shenzhen|sialkot|yiwu|zhejiang|shandong|guangdong|guangzhou|dongguan|ningbo|hangzhou|cixi|qingdao|xiamen|china|pakistan)\b|\bproduction bases? in (?:zhejiang|shandong|guangdong|china)\b|\bchinese manufacturer specializ|greetings from [^\n]{0,40}\bchina\b|\b(?:in|from) sialkot\b|leading manufacturer specializing|vet chinese manufacturers`,
-  String.raw`\bpaid for your invoice number \d+|\bi own [a-z0-9-]+\.com\b[^\n]{0,60}\b(?:domain|available)\b`,
-  String.raw`\boem manufacturing partner|become your (?:reliable )?(?:oem|manufacturing|supply) partner|introduce my company|introduce ourselves as manufacturers|we are self manufactured|leading manufacturer (?:&|and) supplier|i am a supplier of|interested in seeking cooperation|original factory that produces|trustworthy peptides manufacturer`,
-  String.raw`let you know about our new [a-z]|up to \d{2}% off \+ |shop now\s*(?:→|->)|discounts of up to \d{2}%|\bbundlepalace\b|\bpromocode\b`,
-  String.raw`keyword-based advertising system|listed on top of search results|pulled your site up in ahrefs|sorry for using your contact form|add \d+ to \d+ new clients per quarter|this is my last email on this`,
+  // Pitches that need TWO signals live in pitchWithOffer() below: describing
+  // yourself as a manufacturer, or mentioning a new product, is something
+  // customers do too (reviewer, 2 Dec 2026: "we are a skincare brand and our
+  // manufacturer is based in China"). Only the one-signal giveaways stay here.
+  String.raw`\bpaid for your invoice number \d+`,
+  String.raw`up to \d{2}% off \+ |shop now\s*(?:→|->)|discounts of up to \d{2}%|\bbundlepalace\b|\bpromocode\b`,
+  String.raw`keyword-based advertising system|listed on top of search results|pulled your site up in ahrefs|sorry for using your contact form|add \d+ to \d+ new clients per quarter|vet chinese manufacturers`,
   String.raw`\bm&a advisory firm|considered a sale, could we talk|conversation we could have about backing you`,
   String.raw`reply "?unsubscribe"? if not interested|try (it )?free for \d+ days|no credit card\.? no commitment|\bfor woocommerce (retailers|merchants|stores)|amplify your product discovery|\bcatalogpilot\b`,
 ].join('|'), 'im')
 
+// A seller describing ITSELF and, in the same message, OFFERING to supply us.
+// Either half alone is ordinary customer talk ("we are a peptide brand and our
+// factory is in Hangzhou", "we are looking for an OEM manufacturing partner"),
+// so both are required. Never-drop-a-lead: when unsure, it is a lead.
+const SELF_SELLER_RE = /\b(?:we are|we['’]re|i am|i['’]m|i represent|this is|greetings from|we have|as an?|i run|i work for)\b[\s\S]{0,160}?\b(?:manufacturers?|factory|factories|suppliers?|producers?|exporters?|sourcing (?:partner|agent|company)|production bases?)\b|\bwe manufacture\b|\bour (?:own )?(?:factory|production facility|manufacturing unit)\b|\bwe make [^.\n]{0,60}\bin[- ]house\b|\bself[- ]manufactured\b/i
+const OFFER_TO_US_RE = /\bwe can (?:supply|produce|manufacture|make|offer|provide)\b[^.\n]{0,40}\b(?:for you|to you|for your|your (?:brand|company|business|store|shop))\b|\bbecom(?:e|ing) your\b|\byour (?:reliable|trusted|long[- ]term|oem|one[- ]stop|preferred|dependable|new)\s+(?:(?:oem|manufacturing|supply|sourcing|packaging)\s+)?(?:partner|supplier|vendor|manufacturer)\b|\b(?:seeking|seek|explore|establish)\s+(?:a\s+)?(?:business\s+)?(?:cooperation|partnership)\b|\bcooperat(?:e|ion) with (?:you|your)\b|\b(?:for|to) (?:dealers|brands|companies|businesses|clubs|retailers|shops) like (?:yours|you)\b|\bneeds of your (?:company|business|brand)\b|\b(?:attached|please find|sharing|share) (?:our|the) (?:catalog(?:ue)?|brochure|price list|company profile)\b|\bour (?:one[- ]stop )?services? includes?\b|\bwe work (?:closely )?with (?:oem|private[- ]label|brands)\b|\bhappy to (?:send|share) (?:you )?(?:our )?(?:catalog(?:ue)?|price list|samples)\b|\b(?:present|presenting) (?:a|our) (?:special )?(?:export )?offer\b|\bspecial export offer\b|\bcooperations? on\b|\b(?:works|factory)[- ]direct pricing\b|\bif you(?: are|['’]re)? (?:interested|in need)\b[^.\n]{0,60}\b(?:contact|reach|let me know|reply)\b/i
+// A product advertised through our own quote form: an announcement AND a push.
+const ADVERT_OPEN_RE = /\blet you know about our new\b|\bintroducing our new\b|\bcheck out our new\b|\bwe(?:'ve| have) just (?:launched|released)\b|\bjust released\b/i
+const ADVERT_PUSH_RE = /\bshop now\b|\border now\b|\bbuy now\b|\b\d{2}% off\b|\bfree shipping\b|\blifetime warranty\b|\blimited[- ]time\b|\bwould love it\b|\bcheck (?:it|them) out\b/i
+// A final chaser from a content / link seller, and a domain offered for sale.
+const LAST_CHASER_RE = /\bthis is my last email\b/i
+const CHASER_TOPIC_RE = /\bcontent or pr\b|\bguest posts?\b|\bbacklinks?\b|\blink building\b|\bseo\b|\bthe list\b/i
+const DOMAIN_SALE_RE = /\bi own [a-z0-9-]+\.(?:com|net|io|co|org)\b[^\n]{0,160}\b(?:for sale|acquire|make (?:me )?an offer|selling it|it['’]?s available)\b/i
+
+function pitchWithOffer(text: string): string | null {
+  if (SELF_SELLER_RE.test(text) && OFFER_TO_US_RE.test(text)) return 'supplier offering to supply us'
+  if (ADVERT_OPEN_RE.test(text) && ADVERT_PUSH_RE.test(text)) return 'product advert through the form'
+  if (LAST_CHASER_RE.test(text) && CHASER_TOPIC_RE.test(text)) return 'content / link seller chaser'
+  if (DOMAIN_SALE_RE.test(text)) return 'domain for sale'
+  return null
+}
+
 export function notACustomerReason(bodyText: string): string | null {
-  const m = NOT_A_CUSTOMER_RE.exec(String(bodyText || ''))
-  return m ? `not a customer: "${m[0].slice(0, 60)}"` : null
+  const t = String(bodyText || '')
+  const m = NOT_A_CUSTOMER_RE.exec(t)
+  if (m) return `not a customer: "${m[0].slice(0, 60)}"`
+  const p = pitchWithOffer(t)
+  return p ? `not a customer: ${p}` : null
 }
 
 export function isLikelySpamQuote(bodyText: string, phone?: string | null): boolean {
@@ -516,7 +545,7 @@ export function isLikelySpamQuote(bodyText: string, phone?: string | null): bool
   if (RESERVED_EMAIL_DOMAIN_RE.test(bodyText) || EXPLOIT_ATTACHMENT_RE.test(bodyText)) return true
   return SPAM_SIGNATURE_RE.test(bodyText) || SELLER_PITCH_RE.test(bodyText)
     || MARKETING_PITCH_RE.test(bodyText) || SUPPLIER_PITCH_RE.test(bodyText)
-    || NOT_A_CUSTOMER_RE.test(bodyText)
+    || NOT_A_CUSTOMER_RE.test(bodyText) || !!pitchWithOffer(String(bodyText || ''))
 }
 
 // Strip the QUOTE_TAG, any forwarded-message header block, and the

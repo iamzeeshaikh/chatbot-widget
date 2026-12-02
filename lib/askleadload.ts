@@ -130,6 +130,10 @@ export interface ComposeResult { ok: boolean; status: number; html?: string; tex
  * wrong with the first; a suggestion that still breaks a rule comes back WITH
  * the problem, and the UI will not let it be used as-is.
  */
+// Both compose tries together, leaving ~20s of the route's 120s for loading
+// the lead and logging.
+const COMPOSE_BUDGET_MS = 95_000
+
 export async function composeForLead(member: Member, id: string, action: ComposeAction, instruction: string, draftText: string): Promise<ComposeResult> {
   if (await capped(member)) return { ok: false, status: 429, error: CAP_MSG }
   const started = Date.now()
@@ -138,11 +142,19 @@ export async function composeForLead(member: Member, id: string, action: Compose
   const system = composeSystem(l.ctx, await lessonsBlock('packaging'))
   const customer = customerWords(l.ctx)
   let text = '', problem: string | null = null, model = ''
+  // One time budget for both tries, inside the route's maxDuration (120s) with
+  // a margin: two 75s tries could run 150s and Vercel killed the function with
+  // a bare 504, unlogged and uncharged (reviewer, 2 Dec 2026).
+  const deadline = started + COMPOSE_BUDGET_MS
+  let outOfTime = false
   for (let attempt = 0; attempt < 2; attempt++) {
+    const left = deadline - Date.now()
+    if (left < 15_000) { outOfTime = attempt > 0 || left <= 0; break }
     const r = await llmComplete({
       system, messages: [{ role: 'user', content: composeUserBlock(l.ctx, l.facts, action, instruction, draftText, problem ?? undefined) }],
-      model: ASK_OPS_MODEL, maxTokens: 4000, effort: 'low', noFallback: true, serverFallback: true, timeoutMs: 75_000,
+      model: ASK_OPS_MODEL, maxTokens: 4000, effort: 'low', noFallback: true, serverFallback: true, timeoutMs: Math.min(75_000, left),
     })
+    if (Date.now() >= deadline) outOfTime = !r.text.trim()
     model = r.model
     if (r.error || !r.text.trim()) {
       if (r.stopReason === 'refusal') { problem = 'the assistant declined to write this one'; break }
@@ -154,7 +166,7 @@ export async function composeForLead(member: Member, id: string, action: Compose
   }
   const out: ComposeResult = text
     ? { ok: true, status: 200, text: l.contacts ? text : (finishLeadAnswer(text, false)), html: sanitizeHtml(draftTextToHtml(l.contacts ? text : finishLeadAnswer(text, false))), problem }
-    : { ok: false, status: 503, error: 'The assistant is not available right now. Please try again in a minute.' }
+    : { ok: false, status: outOfTime ? 504 : 503, error: outOfTime ? 'The assistant took too long this time. Please try again.' : 'The assistant is not available right now. Please try again in a minute.' }
   await log(member, {
     mode: 'compose', leadId: id, action, q: instruction.slice(0, 600), a: (out.text ?? out.error ?? '').slice(0, 1500),
     problem, ms: Date.now() - started, model, ok: out.ok,
