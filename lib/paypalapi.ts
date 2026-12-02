@@ -250,9 +250,13 @@ export async function createDraftResilient(i: NewPpInvoice): Promise<ResilientDr
 
 /** Both shapes refused (or a non-validation refusal): carries the readable reasons. */
 export class PaypalRefusalError extends Error {
-  constructor(public first: PaypalRefusal, public second: PaypalRefusal | null) {
+  first: PaypalRefusal
+  second: PaypalRefusal | null
+  constructor(first: PaypalRefusal, second: PaypalRefusal | null) {
     super((second ?? first).reason)
     this.name = 'PaypalRefusalError'
+    this.first = first
+    this.second = second
   }
 }
 

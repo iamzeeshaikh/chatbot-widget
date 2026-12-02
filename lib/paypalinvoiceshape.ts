@@ -154,7 +154,6 @@ const FIELD_WORDS: [RegExp, string][] = [
   [/billing_info/i, 'PayPal did not accept the bill-to details'],
   [/payment_term|due_date/i, 'PayPal did not accept the due date'],
   [/invoice_date/i, 'PayPal did not accept the invoice date'],
-  [/invoice_number/i, 'PayPal says this invoice number is already used'],
   [/partial_payment|minimum_amount_due/i, 'PayPal did not accept the deposit amount'],
   [/currency/i, 'PayPal did not accept the currency'],
   [/note|term|reference/i, 'a note on the invoice is too long for PayPal'],
@@ -172,7 +171,9 @@ export function explainPaypalError(text: string): PaypalRefusal {
   const field = details[0]?.field ?? /"field":"([^"]+)"/.exec(text)?.[1] ?? ''
   const issue = details[0]?.issue ?? details[0]?.description ?? /"issue":"([^"]+)"/.exec(text)?.[1] ?? ''
   const validation = (status === 400 || status === 422) && /INVALID_REQUEST|UNPROCESSABLE_ENTITY|VALIDATION|MALFORMED/i.test(name || text)
-  const mapped = FIELD_WORDS.find(([re]) => re.test(field))?.[1]
+  const mapped = /invoice_number/i.test(field)
+    ? (/DUPLICATE|ALREADY|EXIST/i.test(issue + name) ? 'PayPal says this invoice number is already used' : 'PayPal did not accept the invoice number')
+    : FIELD_WORDS.find(([re]) => re.test(field))?.[1]
   const reason = mapped
     ? `${mapped}${issue && !/10,000/.test(mapped) ? ` (${issue})` : ''}`
     : status === 401 || status === 403
