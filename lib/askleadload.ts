@@ -17,12 +17,13 @@ import { lessonsBlock } from './botlearn'
 import { sanitizeHtml } from './richtext'
 import { draftTextToHtml } from './draftrich'
 import { REMINDER_SITE } from './reminders'
+import { productName } from './workspaces'
 import { formatDateTime } from './datetime'
 import { llmComplete } from './llm'
-import { askScope, agentKeyOf, ASK_OPS_MODEL, CRM_ASK_ROLE, ASK_DAILY_CAP } from './askops'
+import { askScope, agentKeyOf, deskSafe, ASK_OPS_MODEL, CRM_ASK_ROLE, ASK_DAILY_CAP } from './askops'
 import { askSession, askCountToday, type AskFile, type AskTurn } from './askopsload'
 import {
-  buildLeadContext, customerWords, LEAD_ASK_SYSTEM, leadContextBlock, finishLeadAnswer,
+  buildLeadContext, customerWords, leadAskSystem, leadContextBlock, finishLeadAnswer,
   composeSystem, composeUserBlock, tidyCompose, composeProblem,
   type LeadAskContext, type ComposeAction,
 } from './askleadops'
@@ -104,7 +105,7 @@ export async function answerLeadAsk(member: Member, id: string, question: string
     { role: 'user', content: [...attach, { type: 'text', text: `Now: ${formatDateTime(new Date().toISOString())} (Pakistan time).${files.length ? ` ${files.length} file(s) attached above.` : ''}\n\nQuestion: ${question}` }] },
   ]
   const r = await llmComplete({
-    system: LEAD_ASK_SYSTEM, messages: [{ role: 'user', content: question }], anthropicMessages: messages,
+    system: leadAskSystem(productName(member.workspace)), messages: [{ role: 'user', content: question }], anthropicMessages: messages,
     model: ASK_OPS_MODEL, maxTokens: 4000, effort: 'low', noFallback: true, serverFallback: true, timeoutMs: 75_000,
   })
   let out: LeadAskResult
@@ -113,7 +114,7 @@ export async function answerLeadAsk(member: Member, id: string, question: string
       ? { ok: true, status: 200, answer: 'I cannot help with that question here.' }
       : { ok: false, status: 503, error: 'The assistant is not available right now. Please try again in a minute.' }
   } else {
-    out = { ok: true, status: 200, answer: finishLeadAnswer(r.text, l.contacts) + (r.stopReason === 'max_tokens' ? '\n\n(The answer was cut short. Ask for the rest.)' : '') }
+    out = { ok: true, status: 200, answer: deskSafe(finishLeadAnswer(r.text, l.contacts), productName(member.workspace)) + (r.stopReason === 'max_tokens' ? '\n\n(The answer was cut short. Ask for the rest.)' : '') }
   }
   await log(member, {
     mode: 'lead', leadId: id, q: question.slice(0, 600), a: (out.answer ?? out.error ?? '').slice(0, 1500),
@@ -139,7 +140,7 @@ export async function composeForLead(member: Member, id: string, action: Compose
   const started = Date.now()
   const l = await loadLeadAsk(member, id)
   if (!l.ok) return { ok: false, status: l.status, error: l.error }
-  const system = composeSystem(l.ctx, await lessonsBlock('packaging'))
+  const system = composeSystem(l.ctx, await lessonsBlock(member.workspace === 'zeedesk' ? 'zeedesk' : 'packaging'))
   const customer = customerWords(l.ctx)
   let text = '', problem: string | null = null, model = ''
   // One time budget for both tries, inside the route's maxDuration (120s) with

@@ -3,7 +3,7 @@ import { getMember } from '@/lib/auth'
 import { isOwnLeadsOnly, ownLeadsRefusal } from '@/lib/ownleads'
 import { readSales, suggestedRates } from '@/lib/sales'
 import { figures } from '@/lib/salescore'
-import { canUseCosting, costingBucket, costingItem, cleanShipping } from '@/lib/costing'
+import { canUseCosting, costingBucket, costingItem, costingStream, cleanShipping } from '@/lib/costing'
 import { applySaleShipping } from '@/lib/saleshipping'
 
 export const dynamic = 'force-dynamic'
@@ -22,8 +22,8 @@ export async function POST(req: NextRequest) {
   if (!canUseCosting(member)) return NextResponse.json({ error: 'Costing is not open to this account.' }, { status: 403 })
   const body = await req.json().catch(() => ({}))
   const saleId = String(body?.saleId ?? '').trim()
-  const sale = (await readSales('packaging')).find((s) => s.id === saleId)
-  if (!sale || sale.stream !== 'pk_direct') return NextResponse.json({ error: 'Order not found.' }, { status: 404 })
+  const sale = (await readSales(member.workspace)).find((s) => s.id === saleId)
+  if (!sale || sale.stream !== costingStream(member.workspace)) return NextResponse.json({ error: 'Order not found.' }, { status: 404 })
   if (sale.statusOverride) return NextResponse.json({ error: 'This order is refunded or cancelled.' }, { status: 409 })
   const { production, tracking } = cleanShipping(body)
   if (!production) return NextResponse.json({ error: 'Choose In production, Shipped or Delivered.' }, { status: 400 })

@@ -11,15 +11,31 @@
 // Client-safe module: the page and the API share these shapes.
 
 import type { Member } from './auth'
-import { hasFeature } from './workspaces'
-import type { ProductionStatus, Sale, SaleCost, SaleFigures } from './salescore'
+import { hasFeature, type Workspace } from './workspaces'
+import type { ProductionStatus, Sale, SaleCost, SaleFigures, SalesStream } from './salescore'
 
 /** Who is asked for costs. Shazzy's ZeeOps login is samirkhan@ (owner, 2026-10-26). */
 export const COSTING_MEMBERS = ['samirkhan@shopcardboardboxes.com']
 
+// The teams that keep a Costing page, each over its OWN direct-sales stream
+// and with its own costing people. ZeeDesk has the page since 2026-12-03 with
+// nobody named yet: the owner decides who enters costs once its orders start
+// (a CSR, a sales person, whoever is handed the costing), so until then its
+// admins are the only ones let in. Add the address to `people` when he names one.
+const COSTING_TEAMS: Partial<Record<Workspace, { stream: SalesStream; people: readonly string[] }>> = {
+  packaging: { stream: 'pk_direct', people: COSTING_MEMBERS },
+  zeedesk: { stream: 'zd_direct', people: [] },
+}
+
+/** The stream this workspace's Costing page lists, or null when it has no such page. */
+export function costingStream(ws: Workspace | null | undefined): SalesStream | null {
+  return (ws && COSTING_TEAMS[ws]?.stream) || null
+}
+
 export function canUseCosting(m: Pick<Member, 'role' | 'workspace' | 'email'> | null | undefined): boolean {
-  if (!m || m.workspace !== 'packaging' || !hasFeature(m.workspace, 'sales')) return false
-  return m.role === 'admin' || COSTING_MEMBERS.includes(String(m.email).trim().toLowerCase())
+  const team = m ? COSTING_TEAMS[m.workspace] : undefined
+  if (!m || !team || !hasFeature(m.workspace, 'sales')) return false
+  return m.role === 'admin' || team.people.includes(String(m.email).trim().toLowerCase())
 }
 
 export const COST_LABELS = [
@@ -58,12 +74,13 @@ export interface CostingItem {
 }
 
 /**
- * Which list a sale belongs on. Only Model Town's direct packaging sales: the
- * partner stream is costed by the partner. Closed (refunded/cancelled) sales
- * and ones whose profit the deal already fixed need nothing.
+ * Which list a sale belongs on. Only a team's own direct sales (Model Town's
+ * pk_direct, ZeeDesk's zd_direct): the partner stream is costed by the
+ * partner. Closed (refunded/cancelled) sales and ones whose profit the deal
+ * already fixed need nothing.
  */
 export function costingBucket(s: Sale, f: SaleFigures): CostingBucket | null {
-  if (s.workspace !== 'packaging' || s.stream !== 'pk_direct' || s.deleted) return null
+  if (s.deleted || s.stream !== costingStream(s.workspace)) return null
   if (f.closed || s.agreedProfit) return null
   if (s.costs.length > 0) return 'done'
   return f.received > 0 ? 'needs' : 'unpaid'

@@ -164,6 +164,11 @@ Language
 
 ${NEVER}`
 
+/** The same instructions under the caller's own desk name (lib/askops.ts askSystem). */
+export function leadAskSystem(desk: string): string {
+  return desk === 'ZeeOps' ? LEAD_ASK_SYSTEM : LEAD_ASK_SYSTEM.replace(/ZeeOps/g, desk)
+}
+
 export function leadContextBlock(c: LeadAskContext, facts: string, askedBy: string): string {
   return `Asked by: ${askedBy}. This is the record of one lead (id ${c.id}).
 

@@ -26,7 +26,7 @@ async function gate(req: NextRequest) {
   const member = await getMember(req)
   if (!member) return { res: NextResponse.json({ error: 'Unauthorized' }, { status: 401 }) }
   if (!hasFeature(member.workspace, 'askops')) {
-    return { res: NextResponse.json({ error: 'Ask ZeeOps is not available for this workspace.' }, { status: 403 }) }
+    return { res: NextResponse.json({ error: 'The assistant is not available for this workspace.' }, { status: 403 }) }
   }
   return { member }
 }

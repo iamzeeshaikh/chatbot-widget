@@ -16,6 +16,8 @@ import {
 import { dateDividerLabel, formatDateTime, formatDueLabel, formatShortDateTime, formatTime, timeAgo } from '@/lib/datetime'
 import { hasFeature, type Workspace } from '@/lib/workspaces'
 import LeadJobs from './LeadJobs'
+import AskBox from '../AskBox'
+import AiHelp from '../AiHelp'
 import {
   CRM_CURRENCIES, CRM_STAGE_LABEL, CURRENCY_SYMBOL, formatMoney, isDeadStage, stagesForWorkspace,
   type CrmCurrency, type CrmStage,
@@ -133,6 +135,7 @@ function RecordView({ me, openLead, openChat, id, onBack }: ZdScreenProps & { id
   const canWa = hasFeature(ws, 'whatsapp')
   const canCall = hasFeature(ws, 'calls')
   const canTier = hasFeature(ws, 'leadtier')
+  const canAsk = hasFeature(ws, 'askops')
   const [calling, setCalling] = useState(false)
   const [callNote, setCallNote] = useState<{ text: string; bad: boolean } | null>(null)
   // Whether this tab can carry the call itself. Watched, because the phone
@@ -715,8 +718,9 @@ function RecordView({ me, openLead, openChat, id, onBack }: ZdScreenProps & { id
 
         {/* ── Center: history and reply ── */}
         <section aria-label="Conversation and history" className="order-first min-[1100px]:order-none min-w-0 flex flex-col min-[1100px]:flex-1 min-[1100px]:min-h-0 border-b min-[1100px]:border-b-0 border-[#d8dcde]">
+          {canAsk && <AskBox key={record.id} leadId={record.id} openLead={openLead} />}
           {record.botDraft && canEmail && (
-            <DraftCard key={record.botDraft.id} leadId={record.id} draft={record.botDraft} onDone={() => { void load() }} />
+            <DraftCard key={record.botDraft.id} leadId={record.id} draft={record.botDraft} aiHelp={canAsk} onDone={() => { void load() }} />
           )}
           <HistoryPane
             paneRef={pane} events={record.timeline} filter={filter} onFilter={setFilter} leadId={record.id} customer={name}
@@ -763,7 +767,7 @@ function RecordView({ me, openLead, openChat, id, onBack }: ZdScreenProps & { id
               <div id="zd-panel-email" role="tabpanel" aria-labelledby="zd-tab-email" hidden={tab !== 'email'} className="px-5 pb-3 pt-2">
                 <EmailBox leadId={record.id} leadEmail={record.contact.email} siteId={record.siteId} siteName={record.siteName}
                   contactsHidden={!!record.contactsHidden} recipientLocked={!!record.recipientLocked} replyWarned={hasSentEmail}
-                  gmail={gmail} connectHref={connectHref} replyTo={replyTo} onCancelReply={() => setReplyTo(null)} onSent={emailSent} />
+                  aiHelp={canAsk} gmail={gmail} connectHref={connectHref} replyTo={replyTo} onCancelReply={() => setReplyTo(null)} onSent={emailSent} />
               </div>
             )}
           </div>
@@ -1785,8 +1789,10 @@ function readDraft(leadId: string): Partial<EmailDraft> {
   } catch { return {} }
 }
 
-function EmailBox({ leadId, leadEmail, siteId, siteName, contactsHidden, recipientLocked, replyWarned, gmail, connectHref, replyTo, onCancelReply, onSent }: {
+function EmailBox({ leadId, leadEmail, siteId, siteName, contactsHidden, recipientLocked, replyWarned, aiHelp, gmail, connectHref, replyTo, onCancelReply, onSent }: {
   leadId: string; leadEmail: string; siteId: string; siteName: string; contactsHidden: boolean; recipientLocked: boolean
+  /** Offer the assistant's help with writing (the team's Ask feature). */
+  aiHelp: boolean
   /** The history above already says replies cannot be read, so the box does not repeat it. */
   replyWarned: boolean
   gmail: GmailStatus | null; connectHref: string; replyTo: ReplyTo | null; onCancelReply: () => void; onSent: () => void
@@ -1985,6 +1991,7 @@ function EmailBox({ leadId, leadEmail, siteId, siteName, contactsHidden, recipie
           <label htmlFor="zd-mail-subject" className={ROW_LABEL}>Subject</label>
           <input id="zd-mail-subject" value={draft.subject} maxLength={300} required placeholder="What is this about?" onChange={(e) => set({ subject: e.target.value })} className={`${ROW_INPUT} font-medium`} />
         </div>
+        {aiHelp && <AiHelp leadId={leadId} draftText={draft.body} onUse={(html, text) => set({ html, body: text })} />}
         <RichEditor html={draft.html} placeholder="Write your message. Your signature is added when it sends."
           onChange={(html, text) => set({ html, body: text })} onDropFiles={(f) => void addFiles(f)} onDragStateChange={setDragging} />
         {files.length > 0 && (
@@ -2195,7 +2202,7 @@ function TaskRow({ task, people, me, isAdmin, busy, onToggle, onReassign, onDele
 // once the agent has touched the message, so an untouched draft goes out
 // exactly as it was written.
 
-function DraftCard({ leadId, draft, onDone }: { leadId: string; draft: NonNullable<LeadData['botDraft']>; onDone: () => void }) {
+function DraftCard({ leadId, draft, aiHelp, onDone }: { leadId: string; draft: NonNullable<LeadData['botDraft']>; aiHelp: boolean; onDone: () => void }) {
   const [html, setHtml] = useState(() => draftTextToHtml(draft.text))
   const [touched, setTouched] = useState(false)
   const [subject, setSubject] = useState(draft.subject)
@@ -2280,6 +2287,7 @@ function DraftCard({ leadId, draft, onDone }: { leadId: string; draft: NonNullab
         <div>
           <p className={LABEL}>Message</p>
           <div className={`rounded-md border bg-white overflow-hidden ${dragging ? 'border-[#1f73b7]' : 'border-[#d8dcde]'}`}>
+            {aiHelp && <AiHelp leadId={leadId} draftText={text} onUse={(next) => { setHtml(next); setTouched(true) }} />}
             <RichEditor html={html} placeholder="Write the reply. Your signature is added when it sends."
               onChange={(next) => { setHtml(next); setTouched(true) }} onDropFiles={(f) => void addFiles(f)} onDragStateChange={setDragging} />
             {files.length > 0 && (

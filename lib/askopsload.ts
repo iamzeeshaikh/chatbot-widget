@@ -12,7 +12,8 @@ import { loadOpportunities } from './opportunityload'
 import { loadPipeline } from './pipeline'
 import { loadMemberTasks } from './taskquery'
 import { readSales } from './sales'
-import { figures } from './salescore'
+import { figures, directStream } from './salescore'
+import { productName } from './workspaces'
 import { storedMemberNames } from './membername'
 import { agentDisplayName } from './agentname'
 import { ASSIGNMENT_ROLE, deriveAssignments } from './assignment'
@@ -20,8 +21,8 @@ import { REMINDER_SITE } from './reminders'
 import { formatDateTime, pktDateTimeToUtc, pktDayKey } from './datetime'
 import { llmComplete } from './llm'
 import {
-  buildAskSnapshot, agentKeyOf, askScope, finishAnswer, askContextBlock, askQuestionBlock,
-  ASK_SYSTEM, ASK_OPS_MODEL, CRM_ASK_ROLE, ASK_DAILY_CAP,
+  buildAskSnapshot, agentKeyOf, askScope, finishAnswer, askContextBlock, askQuestionBlock, deskSafe,
+  askSystem, ASK_OPS_MODEL, CRM_ASK_ROLE, ASK_DAILY_CAP,
   type AskSnapshot, type RawSale, type RawCard,
 } from './askops'
 
@@ -57,7 +58,7 @@ export async function loadAskSnapshot(member: Member, opts: { fresh?: boolean } 
   // The agent's own direct sales only: the partner stream is another
   // arrangement and no agent's to ask about.
   const since = pktDayKey(new Date(now.getTime() - SALES_WINDOW_DAYS * 86_400_000))
-  const recent = allSales.filter((s) => s.stream === 'pk_direct' && s.orderDate >= since)
+  const recent = allSales.filter((s) => s.stream === directStream(member.workspace) && s.orderDate >= since)
   const leadIds = [...new Set(recent.map((s) => s.leadId).filter((x): x is string => !!x))]
   const assignRes = leadIds.length
     ? await inChunks(leadIds, (ids) => supabase.from('chat_logs').select('session_id, role, message, created_at')
@@ -131,7 +132,7 @@ export async function answerAsk(member: Member, question: string, history: AskTu
   ]
 
   const r = await llmComplete({
-    system: ASK_SYSTEM, messages: [{ role: 'user', content: question }], anthropicMessages: messages,
+    system: askSystem(productName(member.workspace)), messages: [{ role: 'user', content: question }], anthropicMessages: messages,
     model: ASK_OPS_MODEL, maxTokens: 4000, effort: 'low', noFallback: true, serverFallback: true, timeoutMs: 75_000,
   })
   const ms = Date.now() - started
@@ -142,7 +143,7 @@ export async function answerAsk(member: Member, question: string, history: AskTu
       : { ok: false, status: 503, error: 'The assistant is not available right now. Please try again in a minute.' }
   } else {
     const fin = finishAnswer(r.text, snapshot, contacts)
-    out = { ok: true, status: 200, answer: fin.answer + (r.stopReason === 'max_tokens' ? '\n\n(The answer was cut short. Ask for the rest.)' : ''), usedLeads: fin.usedLeads }
+    out = { ok: true, status: 200, answer: deskSafe(fin.answer, productName(member.workspace)) + (r.stopReason === 'max_tokens' ? '\n\n(The answer was cut short. Ask for the rest.)' : ''), usedLeads: fin.usedLeads }
   }
 
   // Logged whatever happened, so a failing assistant is visible and the daily

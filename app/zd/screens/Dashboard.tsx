@@ -14,6 +14,7 @@ import { hasFeature } from '@/lib/workspaces'
 import { PageHead, Chip, Empty, type ZdScreenProps } from '../ui'
 import TrafficChart from '../TrafficChart'
 import LeadsList, { type LeadsPreset } from '../LeadsList'
+import AskBox from '../AskBox'
 
 interface Site { site_id: string; name: string; primary_color: string | null }
 interface Visit { session_id: string; site_id: string; created_at: string; last_seen: string; has_chat?: boolean }
@@ -109,6 +110,7 @@ export default function Dashboard({ me, openLead, openChat, waiting, goTo, openL
     <main className="flex-1 min-w-0 overflow-y-auto bg-[#f8f9f9]">
       <PageHead title="Dashboard" sub={`${rows.length} websites · visitors over the last 7 days`} />
       <div className="px-6 pb-10 space-y-6">
+        {hasFeature(me.workspace as Parameters<typeof hasFeature>[0], 'askops') && <AskBox openLead={openLead} />}
         {/* Every tile opens what it counts. */}
         <section className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3" aria-label="Totals">
           <Stat icon={<Radio size={16} />} label="On your sites now" value={total.live} accent onClick={() => goTo('visitors')} title="Open the visitors who are on your sites now" />

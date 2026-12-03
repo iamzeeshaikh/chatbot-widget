@@ -933,12 +933,24 @@ A new packaging screen or control needs its ZeeDesk counterpart in the same
 change, and a new server route must take its sites, ledger and roster from the
 caller's workspace, never from `'packaging'`.
 
+**Costing and the Ask box joined on 2026-12-03 (owner).** Costing is
+`app/zd/screens/Costing.tsx` (`#costing`): `lib/costing.ts` keeps one entry per
+team in `COSTING_TEAMS` (its direct stream and its costing people), and both
+costing routes read the caller's own ledger. ZeeDesk's `people` list is empty on
+purpose, so only its admins get in: the owner names who enters costs once
+ZeeDesk's orders start, and that address goes in that list. The daily costing
+ask (`lib/costingsweep.ts`) stays packaging-only until then. The Ask box is
+`app/zd/AskBox.tsx` (Dashboard and the top of a lead's history) and
+`app/zd/AiHelp.tsx` ("Help me write" above the composer and the drafted
+reply); ZeeDesk carries `'askops'`, the prompts take the desk's name from
+`productName(ws)` (`askSystem`, `leadAskSystem`) and `deskSafe` keeps the other
+desk's name out of an answer. Its sales come from `directStream(ws)` and its
+compose lessons from its own lesson list.
+
 Still packaging-only, each waiting on something from the owner: growth (needs
-ZeeDesk's own monthly target), the costing page and its daily ask (needs a
-named costing person; ZeeDesk admins enter costs in the Sales editor), the
-Ask box (its prompts name the packaging product and rules), the opportunity
-alerts sweep, the sales sheet, JSON backups and the WhatsApp number check
-(Twilio Lookup).
+ZeeDesk's own monthly target), the daily costing ask (needs a named costing
+person), the opportunity alerts sweep, the sales sheet, JSON backups and the
+WhatsApp number check (Twilio Lookup).
 
 **Detail pass on the record (same day).** The payment link now goes by
 WhatsApp for ZeeDesk too: `/api/leads/[id]/payment-link` and `.../send` offer

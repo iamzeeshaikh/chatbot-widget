@@ -19,7 +19,7 @@ function uiWorkspace(value: string | undefined): string {
 
 // The other team's page for a screen ZeeDesk has too, and the ZeeDesk screen it
 // lands on. WhatsApp lives inside ZeeDesk's Inbox.
-const ZD_SCREENS: Record<string, string> = { '/pipeline': 'pipeline', '/tasks': 'tasks', '/inbox': 'inbox', '/whatsapp': 'inbox', '/reports': 'reports', '/sales': 'sales', '/members': 'team', '/lost': 'lost', '/followups': 'followups', '/bot-lessons': 'lessons', '/opportunities': 'opportunities', '/jobs': 'jobs' }
+const ZD_SCREENS: Record<string, string> = { '/pipeline': 'pipeline', '/tasks': 'tasks', '/inbox': 'inbox', '/whatsapp': 'inbox', '/reports': 'reports', '/sales': 'sales', '/members': 'team', '/lost': 'lost', '/followups': 'followups', '/bot-lessons': 'lessons', '/opportunities': 'opportunities', '/jobs': 'jobs', '/costing': 'costing' }
 
 // Pages matched below ONLY so a ZeeDesk member can be turned away from them.
 // For everybody else they are untouched by this file, exactly as they were

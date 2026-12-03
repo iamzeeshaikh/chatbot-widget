@@ -15,10 +15,11 @@ import {
   LayoutDashboard, MessageSquare, Users, Inbox, KanbanSquare, CheckSquare, BarChart3, UserCog, LogOut, Volume2, VolumeX, Bell, BellOff,
   Paperclip, Send, Search, UserRound, Globe, Monitor, MapPin, Clock, FileText, X, ChevronRight, Contact, CircleDollarSign, Undo2,
   Bot, BotOff, UserCheck, Network, LogIn, Eye,
-  Tally5, MailCheck, GraduationCap, Target, Hammer,
+  Tally5, MailCheck, GraduationCap, Target, Hammer, Calculator,
 } from 'lucide-react'
 import { parseAttachment, isImageMime } from '@/lib/attachment'
 import { hasFeature } from '@/lib/workspaces'
+import { canUseCosting } from '@/lib/costing'
 import { dateDividerLabel, formatDateTime, formatTime, timeAgo } from '@/lib/datetime'
 import { chatDing, replyDing, visitorDing, unlockSound } from './sound'
 import { readPushState, enablePush, disablePush, mirrorSoundToWorker, type PushState } from './push'
@@ -41,6 +42,7 @@ import Lessons from './screens/Lessons'
 import Followups from './screens/Followups'
 import Opportunities from './screens/Opportunities'
 import Jobs from './screens/Jobs'
+import Costing from './screens/Costing'
 import JobDetail from './screens/JobDetail'
 import { parseJobHash } from './jobhash'
 
@@ -59,9 +61,9 @@ interface VisitorDetail {
 
 interface TeamAgent { email: string; online: boolean; lastSeen: string | null }
 
-type Section = 'home' | 'chats' | 'visitors' | 'leads' | 'inbox' | 'pipeline' | 'tasks' | 'lost' | 'reports' | 'sales' | 'opportunities' | 'jobs' | 'job' | 'leadcount' | 'followups' | 'lessons' | 'team' | 'lead'
+type Section = 'home' | 'chats' | 'visitors' | 'leads' | 'inbox' | 'pipeline' | 'tasks' | 'lost' | 'reports' | 'sales' | 'opportunities' | 'jobs' | 'job' | 'leadcount' | 'followups' | 'lessons' | 'costing' | 'team' | 'lead'
 type View = 'unassigned' | 'mine' | 'all' | 'live'
-const SECTIONS: readonly Section[] = ['home', 'chats', 'visitors', 'leads', 'inbox', 'pipeline', 'tasks', 'lost', 'reports', 'sales', 'opportunities', 'jobs', 'leadcount', 'followups', 'lessons', 'team']
+const SECTIONS: readonly Section[] = ['home', 'chats', 'visitors', 'leads', 'inbox', 'pipeline', 'tasks', 'lost', 'reports', 'sales', 'opportunities', 'jobs', 'leadcount', 'followups', 'lessons', 'costing', 'team']
 
 /** The site's own icon beside its name; nothing at all when it will not load. */
 function SiteIcon({ siteId }: { siteId: string }) {
@@ -673,6 +675,8 @@ export default function ZdApp() {
   if (!me) return <div className="h-screen flex items-center justify-center text-sm text-[#68737d]">Loading your workspace…</div>
 
   const ws = me.workspace as Parameters<typeof hasFeature>[0]
+  // The server decides again on every request; this only hides the button.
+  const mayCost = canUseCosting({ role: me.role === 'admin' ? 'admin' : 'standard', workspace: ws, email: me.email })
   const screen = { me, openLead, openChat: openChatFromScreen }
   const openPage = open ? visitors.find((v) => v.session_id === open.session_id)?.page_title : null
   const openIp = detail?.technical.ip ?? null
@@ -727,6 +731,7 @@ export default function ZdApp() {
         {me.role === 'admin' && <RailButton href="#sales" icon={<CircleDollarSign size={20} />} label="Sales" text="Sales" active={section === 'sales'} onClick={() => setSection('sales')} />}
         {hasFeature(ws, 'opportunities') && !me.ownLeadsOnly && <RailButton href="#opportunities" icon={<Target size={20} />} label="Opportunities: who is waiting, what can close this month" text="Deals" active={section === 'opportunities'} onClick={() => setSection('opportunities')} />}
         {hasFeature(ws, 'jobs') && <RailButton href="#jobs" icon={<Hammer size={20} />} label="Jobs: design, estimation and production work" text="Jobs" active={section === 'jobs' || section === 'job'} onClick={() => setSection('jobs')} />}
+        {mayCost && <RailButton href="#costing" icon={<Calculator size={20} />} label="Costing: what each order cost to make, and its shipping status" text="Costing" active={section === 'costing'} onClick={() => setSection('costing')} />}
         {me.role === 'admin' && <RailButton href="#leadcount" icon={<Tally5 size={20} />} label="Lead count: the month's leads by site" text="Count" active={section === 'leadcount'} onClick={() => setSection('leadcount')} />}
         {me.role === 'admin' && hasFeature(ws, 'followups') && <RailButton href="#followups" icon={<MailCheck size={20} />} label="Daily follow-ups" text="Follow-ups" active={section === 'followups'} onClick={() => setSection('followups')} />}
         {me.role === 'admin' && hasFeature(ws, 'botlessons') && <RailButton href="#lessons" icon={<GraduationCap size={20} />} label="Assistant lessons" text="Lessons" active={section === 'lessons'} onClick={() => setSection('lessons')} />}
@@ -1100,6 +1105,7 @@ export default function ZdApp() {
       {section === 'opportunities' && hasFeature(ws, 'opportunities') && <Opportunities {...screen} />}
       {section === 'jobs' && hasFeature(ws, 'jobs') && <Jobs {...screen} />}
       {section === 'job' && jobId && hasFeature(ws, 'jobs') && <JobDetail key={jobId} {...screen} jobId={jobId} />}
+      {section === 'costing' && mayCost && <Costing {...screen} />}
       {section === 'leadcount' && <Billing {...screen} />}
       {section === 'followups' && hasFeature(ws, 'followups') && <Followups {...screen} />}
       {section === 'lessons' && hasFeature(ws, 'botlessons') && <Lessons {...screen} />}

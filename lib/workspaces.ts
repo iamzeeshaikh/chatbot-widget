@@ -308,7 +308,10 @@ const WORKSPACE_FEATURES: Record<Workspace, ReadonlySet<WorkspaceFeature>> = {
     'leadtier', 'followups', 'botlessons', 'firstreply',
     // Jobs and Opportunities read the caller's own ledger, roster and sites
     // since lib/oppteam.ts and the workspace-scoped job store (2026-12-03).
-    'jobs', 'opportunities']),
+    'jobs', 'opportunities',
+    // The Ask box (owner, 2026-12-03): the snapshot is built by loaders that
+    // already read the caller's own workspace, and the prompts name ZeeDesk.
+    'askops']),
 }
 
 export function hasFeature(ws: Workspace, feature: WorkspaceFeature): boolean {
