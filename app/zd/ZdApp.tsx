@@ -157,7 +157,7 @@ function readHash(): { section: Section; leadId: string; chatId: string; jobId?:
 // Ctrl/Cmd/Shift-click, a middle click and "open in new tab" are left to the
 // browser, so any screen can be opened beside the one being worked in.
 function RailButton({ icon, label, text, active, badge, badgeTone, badge2, onClick, href, expanded }: { icon: React.ReactNode; label: string; text: string; active?: boolean; badge?: number; badgeTone?: 'alert' | 'warn'; badge2?: number; onClick?: () => void; href?: string; expanded?: boolean }) {
-  const cls = `relative w-[72px] shrink-0 py-1 [@media(min-height:1000px)]:py-2 flex flex-col items-center gap-0.5 [@media(min-height:1000px)]:gap-1 rounded-md transition-colors outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${active ? 'bg-[#17494d] text-white' : 'text-[#c3d6d7] hover:bg-[#17494d] hover:text-white'}`
+  const cls = `relative w-[72px] shrink-0 py-[3px] [@media(min-height:1000px)]:py-2 flex flex-col items-center gap-0.5 [@media(min-height:1000px)]:gap-1 rounded-md transition-colors outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${active ? 'bg-[#17494d] text-white' : 'text-[#c3d6d7] hover:bg-[#17494d] hover:text-white'}`
   const inner = (
     <>
       {icon}
