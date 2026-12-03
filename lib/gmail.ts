@@ -863,6 +863,10 @@ export interface InboundMessage {
   bulk: boolean
   subject: string
   bodyText: string
+  /** The raw HTML part, only when the caller asked fetchThread for it. The
+   *  text above drops every link, and PayPal's payment mail carries its
+   *  invoice code nowhere but in one (lib/paypalpaid.ts). */
+  bodyHtml?: string
   at: string
   /** Gmail labels — used only to skip our own copy in SENT. */
   labelIds: string[]
@@ -1014,7 +1018,7 @@ export async function searchCustomerMail(agentEmail: string, cfg: GoogleConfig, 
 }
 
 /** Every message in one thread we started. Throws rather than returning []. */
-export async function fetchThread(agentEmail: string, cfg: GoogleConfig, threadId: string): Promise<InboundMessage[]> {
+export async function fetchThread(agentEmail: string, cfg: GoogleConfig, threadId: string, opts: { withHtml?: boolean } = {}): Promise<InboundMessage[]> {
   const token = await accessTokenFor(agentEmail, cfg)
   const { res, json: j } = await gapi(`${API}/threads/${encodeURIComponent(threadId)}?format=full`, {
     headers: { Authorization: `Bearer ${token}` },
@@ -1055,6 +1059,7 @@ export async function fetchThread(agentEmail: string, cfg: GoogleConfig, threadI
       bulk: !!headerOf(headers, 'List-Unsubscribe') || /bulk|list|junk/i.test(headerOf(headers, 'Precedence')),
       subject: headerOf(headers, 'Subject'),
       bodyText: extractBody(m.payload),
+      ...(opts.withHtml ? { bodyHtml: findPart(m.payload, 'text/html') ?? '' } : {}),
       at: m.internalDate ? new Date(Number(m.internalDate)).toISOString() : '',
       labelIds: m.labelIds ?? [],
       attachments: findAttachments(m.payload),

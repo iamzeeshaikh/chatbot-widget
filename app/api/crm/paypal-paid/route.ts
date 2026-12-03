@@ -8,7 +8,8 @@ export const maxDuration = 120
 // PayPal "paid for your invoice" mails → the sports lead, the Sales ledger and
 // a notification (lib/paypalpaid.ts). SPORTS ONLY. Vercel Cron every 10
 // minutes with CRON_SECRET, or a sports admin by hand; ?dryRun=1 reports what
-// would be matched without writing anything.
+// would be matched without writing anything; ?retry=1 tries the payments no
+// lead matched again now instead of at the top of the hour.
 export async function GET(req: NextRequest) {
   const secret = process.env.CRON_SECRET
   const cron = !!secret && (req.headers.get('authorization') === `Bearer ${secret}` || req.headers.get('x-cron-secret') === secret)
@@ -19,7 +20,8 @@ export async function GET(req: NextRequest) {
     }
   }
   try {
-    const result = await runPaypalPaid(req.nextUrl.origin, { dryRun: req.nextUrl.searchParams.get('dryRun') === '1' })
+    const q = req.nextUrl.searchParams
+    const result = await runPaypalPaid(req.nextUrl.origin, { dryRun: q.get('dryRun') === '1', retry: q.get('retry') === '1' })
     if (result.errors.length) console.error('[paypal-paid]', result.errors.slice(0, 5))
     return NextResponse.json(result)
   } catch (e) {

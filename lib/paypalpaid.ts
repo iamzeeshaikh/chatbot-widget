@@ -17,6 +17,15 @@
 //   4. adds the payment to the sports Sales ledger (sp_direct): onto the sale
 //      linked to that lead, or a new sale when there is none,
 //   5. pushes a notification to the sports dashboard.
+// The team is told twice: the dashboard push, and an email into the sports
+// team's own mailbox (and to the sports admins), because one phone with
+// notifications on is not "the agents were told" (3 Dec 2026: Emma Gilani's
+// $1,495 for invoice 0669 sat unannounced overnight — the mail's invoice code
+// is only inside a link, which the text reader dropped; the lead's saved link
+// was the short payer form, which the index did not read; and the lead had no
+// name for the fallback. All three are read now, and a payment that still
+// matches nothing is tried again every hour, so linking the invoice to the
+// lead later is enough).
 // Every mail is recorded once in a `crm_paypal_paid` row (matched or not) on
 // the reserved zeeops-crm site, keyed by Gmail's message id — so a run late,
 // twice, or after a miss never pays twice. An unmatched payment is recorded
@@ -27,8 +36,8 @@
 
 import { supabase, fetchAllPagesSerial, warnIfCapped } from './supabase'
 import { REMINDER_SITE } from './reminders'
-import { SPORTS_SITES } from './workspaces'
-import { googleConfig, searchPaypalPaidMail, fetchThread, connectionFor } from './gmail'
+import { SPORTS_SITES, WORKSPACE_HOME } from './workspaces'
+import { googleConfig, searchPaypalPaidMail, fetchThread, connectionFor, sendEmail, type GoogleConfig } from './gmail'
 import { readSales, writeSale } from './sales'
 import { cleanSale, newId, type Sale } from './salescore'
 import { applyStageChange } from './stagechange'
@@ -57,16 +66,23 @@ export interface PaypalPaid {
 }
 
 const INV_CODE = /INV2(?:-[A-Z0-9]{4}){4}/gi
+// The link a customer pays on carries the same code without "INV2" and the
+// dashes: paypal.com/invoice/p/#KUKE66PMH8N2MULW is INV2-KUKE-66PM-H8N2-MULW.
+// That short form is what a lead's saved payment link holds.
+const PAYER_LINK = /paypal\.com\/invoice\/p\/?#([A-Z0-9]{16})\b/gi
 
+/** Every PayPal invoice code in the text, long or short form, as INV2-XXXX-XXXX-XXXX-XXXX. */
 export function invoiceCodes(text: string): string[] {
-  return [...new Set((text.match(INV_CODE) ?? []).map((c) => c.toUpperCase()))]
+  const out = new Set((text.match(INV_CODE) ?? []).map((c) => c.toUpperCase()))
+  for (const m of text.matchAll(PAYER_LINK)) out.add(`INV2-${m[1].toUpperCase().match(/.{4}/g)!.join('-')}`)
+  return [...out]
 }
 
 /**
  * Is this PayPal's "paid for your invoice" mail, and what does it say?
  * Works on the original and on a forward ("Fwd: …", quoted headers above).
  */
-export function parsePaypalPaid(subject: string, body: string): PaypalPaid | null {
+export function parsePaypalPaid(subject: string, body: string, html = ''): PaypalPaid | null {
   const subj = (subject || '').replace(/^\s*(fwd?|fw|re)\s*:\s*/gi, '').trim()
   const text = `${subj}\n${body || ''}`
   const head = subj.match(/^(.+?)\s+(?:has\s+)?paid\s+(?:for\s+)?your\s+invoice(?:\s+(?:number|no\.?|#))?\s*#?\s*([A-Z0-9-]+)?/i)
@@ -78,7 +94,9 @@ export function parsePaypalPaid(subject: string, body: string): PaypalPaid | nul
     ?? text.match(/([\d,]+\.\d{2})\s*(USD|GBP|EUR|CAD|AUD)/i)
   const amount = m ? Number(m[1].replace(/,/g, '')) : null
   const currency = (m?.[2] || 'USD').toUpperCase()
-  return { payer, invoiceNumber, amount: amount && Number.isFinite(amount) ? amount : null, currency, codes: invoiceCodes(text) }
+  // The mail's only copy of the code is the "View Your Invoice" link, so the
+  // HTML is searched too — the plain text has no links in it.
+  return { payer, invoiceNumber, amount: amount && Number.isFinite(amount) ? amount : null, currency, codes: invoiceCodes(`${text}\n${html}`) }
 }
 
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim()
@@ -94,17 +112,24 @@ export function sameName(a: string, b: string): boolean {
 
 export interface LeadRef { leadId: string; siteId: string; name: string; amounts: number[] }
 
-export type MatchHow = 'invoice link' | 'name + amount'
+export type MatchHow = 'invoice link' | 'invoice number' | 'name + amount'
 
 /**
- * Which lead this payment belongs to. The invoice code is decisive; the
- * name + amount fallback needs exactly one candidate, or it matches nothing.
+ * Which lead this payment belongs to. The invoice code is decisive; then the
+ * invoice number written on exactly one lead ("PayPal invoice 0669 …" in its
+ * notes); the name + amount fallback also needs exactly one candidate, or it
+ * matches nothing.
  */
-export function matchPayment(p: PaypalPaid, byCode: Map<string, { leadId: string; siteId: string }>, leads: LeadRef[]):
+export function matchPayment(p: PaypalPaid, byCode: Map<string, { leadId: string; siteId: string }>, leads: LeadRef[],
+  byNumber: Map<string, { leadId: string; siteId: string }[]> = new Map()):
   { leadId: string; siteId: string; how: MatchHow } | null {
   for (const c of p.codes) {
     const hit = byCode.get(c)
     if (hit) return { ...hit, how: 'invoice link' }
+  }
+  if (p.invoiceNumber) {
+    const named = byNumber.get(p.invoiceNumber) ?? []
+    if (new Set(named.map((n) => n.leadId)).size === 1) return { ...named[0], how: 'invoice number' }
   }
   if (!p.payer || p.amount === null) return null
   const hits = leads.filter((l) => sameName(l.name, p.payer) && l.amounts.some((a) => Math.abs(a - (p.amount as number)) <= 1))
@@ -121,7 +146,9 @@ export interface PaypalRunItem {
   leadId: string | null
   how: MatchHow | null
   saleId?: string | null
-  action: 'applied' | 'unmatched' | 'not a payment mail' | 'would apply' | 'would record unmatched' | 'error'
+  action: 'applied' | 'unmatched' | 'still unmatched' | 'not a payment mail' | 'would apply' | 'would record unmatched' | 'error'
+  /** Who was emailed about it, and any address the email could not reach. */
+  emailed?: string[]
   error?: string
 }
 
@@ -135,15 +162,50 @@ export interface PaypalRunResult {
   errors: string[]
 }
 
-async function processedIds(): Promise<Set<string>> {
+/**
+ * Mails already dealt with. `done` are finished for good (applied to a lead,
+ * or not a payment mail). `unmatched` were announced once with no lead found:
+ * they are tried again, quietly, in case the invoice has been linked since.
+ */
+async function processedIds(): Promise<{ done: Set<string>; unmatched: Set<string> }> {
   // Paged (here and below): the database returns 1,000 rows at most whatever
   // .limit() asks for. A handled mail missing from this set is paid in twice.
   const data = await fetchAllPagesSerial<{ message: string }>(() => supabase.from('chat_logs').select('message')
     .eq('site_id', REMINDER_SITE).eq('session_id', LEDGER_SESSION).eq('role', CRM_PAYPAL_PAID_ROLE)
     .order('created_at', { ascending: false }).order('id', { ascending: true }), 50000)
   warnIfCapped('paypal paid ledger', data.length, 50000)
-  const out = new Set<string>()
-  for (const r of data) { try { const o = JSON.parse(r.message); if (o?.gmailId) out.add(o.gmailId) } catch { /* skip */ } }
+  const done = new Set<string>(), unmatched = new Set<string>()
+  for (const r of data) {
+    try {
+      const o = JSON.parse(r.message)
+      if (!o?.gmailId) continue
+      if (o.matched || o.note === 'not a payment mail') done.add(o.gmailId)
+      else unmatched.add(o.gmailId)
+    } catch { /* skip */ }
+  }
+  for (const id of done) unmatched.delete(id)
+  return { done, unmatched }
+}
+
+/** "PayPal invoice 0669 …" written in a sports lead's notes → that lead. */
+export function invoiceNumbersIn(text: string): string[] {
+  return [...new Set([...text.matchAll(/paypal\s+invoice\s+(?:number\s+|no\.?\s*|#\s*)?(\d{3,6})\b/gi)].map((m) => m[1]))]
+}
+
+export async function numberIndex(): Promise<Map<string, { leadId: string; siteId: string }[]>> {
+  const out = new Map<string, { leadId: string; siteId: string }[]>()
+  type Row = { session_id: string; site_id: string; message: string }
+  const rows = await fetchAllPagesSerial<Row>(() => supabase.from('chat_logs').select('session_id, site_id, message')
+    .eq('role', CRM_NOTE_ROLE).in('site_id', SPORTS_SITES).ilike('message', '%paypal invoice%')
+    .order('created_at', { ascending: true }).order('id', { ascending: true }), 20000)
+  warnIfCapped('paypal paid: invoice numbers', rows.length, 20000)
+  for (const r of rows) {
+    let body = ''
+    // Our own "Payment received …" notes name no invoice this way, but skip
+    // them outright: a note this job wrote must never be its own evidence.
+    try { const o = JSON.parse(r.message); if (o?.author === ACTOR) continue; body = String(o?.body ?? '') } catch { continue }
+    for (const n of invoiceNumbersIn(body)) out.set(n, [...(out.get(n) ?? []), { leadId: r.session_id, siteId: r.site_id }])
+  }
   return out
 }
 
@@ -156,7 +218,7 @@ export async function codeIndex(): Promise<Map<string, { leadId: string; siteId:
     .order('created_at', { ascending: true }).order('id', { ascending: true }), 20000)
   // A link an agent pasted straight into an email or a WhatsApp counts too.
   const sent = await fetchAllPagesSerial<CodeRow>(() => supabase.from('chat_logs').select('session_id, site_id, message')
-    .in('role', ['crm_email', 'crm_wa_out']).in('site_id', SPORTS_SITES).ilike('message', '%INV2-%')
+    .in('role', ['crm_email', 'crm_wa_out']).in('site_id', SPORTS_SITES).or('message.ilike.%INV2-%,message.ilike.%paypal.com/invoice/p/%')
     .order('created_at', { ascending: true }).order('id', { ascending: true }), 20000)
   warnIfCapped('paypal paid: pay links', links.length, 20000)
   warnIfCapped('paypal paid: sent links', sent.length, 20000)
@@ -259,7 +321,42 @@ async function recordInLedger(p: PaypalPaid, leadId: string, paidOn: string, gma
   return { saleId: made.sale.id, error: err }
 }
 
-export async function runPaypalPaid(origin: string, opts: { dryRun?: boolean } = {}): Promise<PaypalRunResult> {
+/** The sports team's own mailbox plus the sports admins with a real inbox. */
+async function teamInboxes(): Promise<string[]> {
+  const out = new Set<string>([PAYPAL_MAILBOX])
+  try {
+    const { data } = await supabase.from('members').select('email, role, workspace').eq('workspace', 'sports')
+    for (const m of data ?? []) {
+      const e = String(m.email ?? '').trim().toLowerCase()
+      // @zeeops.dev logins are dashboard accounts, not mailboxes.
+      if (e && !e.endsWith('@zeeops.dev')) out.add(e)
+    }
+  } catch { /* the team mailbox alone is still an announcement */ }
+  return [...out]
+}
+
+/**
+ * Tell the team: the dashboard push and an email. The email is sent from the
+ * team mailbox to itself and to the sports admins, and carries the payer's
+ * name, the amount, the invoice number and the dashboard link — never an
+ * address or a phone number. Neither half can fail the run.
+ */
+async function tellTeam(cfg: GoogleConfig, n: { title: string; body: string; path: string; tag: string }): Promise<{ emailed: string[]; error: string | null }> {
+  await sendPushToWorkspace('sports', { title: n.title, body: n.body, url: n.path, tag: n.tag, sticky: true })
+  const to = await teamInboxes()
+  try {
+    await sendEmail(PAYPAL_MAILBOX, cfg, {
+      from: PAYPAL_MAILBOX, to: to.join(', '),
+      subject: n.title,
+      body: `${n.body}\n\nOpen it in the dashboard: ${WORKSPACE_HOME.sports}${n.path}\n\nThis message was sent automatically when PayPal reported the payment.`,
+    })
+    return { emailed: to, error: null }
+  } catch (e) {
+    return { emailed: [], error: `team email failed: ${e instanceof Error ? e.message : String(e)}` }
+  }
+}
+
+export async function runPaypalPaid(origin: string, opts: { dryRun?: boolean; retry?: boolean } = {}): Promise<PaypalRunResult> {
   const result: PaypalRunResult = { mailbox: PAYPAL_MAILBOX, connected: false, canRead: false, searched: 0, alreadyDone: 0, items: [], errors: [] }
   const conn = await connectionFor(PAYPAL_MAILBOX)
   result.connected = !!conn && !conn.revoked
@@ -270,37 +367,44 @@ export async function runPaypalPaid(origin: string, opts: { dryRun?: boolean } =
 
   const hits = await searchPaypalPaidMail(PAYPAL_MAILBOX, cfg)
   result.searched = hits.length
-  const done = await processedIds()
-  const todo = hits.filter((h) => !done.has(h.id))
+  const { done, unmatched } = await processedIds()
+  // A payment no lead matched is tried again once an hour (and on a dry run or
+  // ?retry=1): the invoice may have been linked to its lead since. The other
+  // runs leave it alone, so the lead tables are not re-read every ten minutes.
+  const retryNow = !!opts.dryRun || !!opts.retry || new Date().getUTCMinutes() < 10
+  const todo = hits.filter((h) => !done.has(h.id) && (retryNow || !unmatched.has(h.id)))
   result.alreadyDone = hits.length - todo.length
   if (todo.length === 0) return result
 
-  const [byCode, refs] = await Promise.all([codeIndex(), leadRefs()])
+  const [byCode, refs, byNumber] = await Promise.all([codeIndex(), leadRefs(), numberIndex()])
   const threads = new Map<string, Awaited<ReturnType<typeof fetchThread>>>()
 
   for (const h of todo.slice(0, PER_RUN)) {
     try {
       let msgs = threads.get(h.threadId)
-      if (!msgs) { msgs = await fetchThread(PAYPAL_MAILBOX, cfg, h.threadId); threads.set(h.threadId, msgs) }
+      if (!msgs) { msgs = await fetchThread(PAYPAL_MAILBOX, cfg, h.threadId, { withHtml: true }); threads.set(h.threadId, msgs) }
       const m = msgs.find((x) => x.gmailId === h.id)
       if (!m) continue
-      const parsed = parsePaypalPaid(m.subject, m.bodyText)
+      const parsed = parsePaypalPaid(m.subject, m.bodyText, m.bodyHtml ?? '')
       const base: PaypalRunItem = { gmailId: h.id, subject: m.subject, parsed, leadId: null, how: null, action: 'not a payment mail' }
       if (!parsed) {
         if (!opts.dryRun) await writeLedger({ gmailId: h.id, subject: m.subject, matched: null, note: 'not a payment mail' })
         result.items.push(base); continue
       }
-      const hit = matchPayment(parsed, byCode, refs)
+      const hit = matchPayment(parsed, byCode, refs, byNumber)
       const paidOn = (m.at || new Date().toISOString()).slice(0, 10)
       if (!hit) {
-        result.items.push({ ...base, action: opts.dryRun ? 'would record unmatched' : 'unmatched' })
-        if (opts.dryRun) continue
+        // Announced once; the hourly retries after that stay silent.
+        if (unmatched.has(h.id)) { result.items.push({ ...base, action: 'still unmatched' }); continue }
+        if (opts.dryRun) { result.items.push({ ...base, action: 'would record unmatched' }); continue }
         await writeLedger({ gmailId: h.id, subject: m.subject, matched: null, payer: parsed.payer, amount: parsed.amount, invoice: parsed.invoiceNumber, codes: parsed.codes })
-        await sendPushToWorkspace('sports', {
-          title: 'PayPal payment — no lead matched',
-          body: `${parsed.payer} paid ${money(parsed.amount, parsed.currency)}${parsed.invoiceNumber ? ` (invoice ${parsed.invoiceNumber})` : ''}. Find the lead and record it in Sales.`,
-          url: '/sales', tag: `paypal-${h.id}`, sticky: true,
+        const told = await tellTeam(cfg, {
+          title: `Payment received — ${money(parsed.amount, parsed.currency)} from ${parsed.payer}${parsed.invoiceNumber ? ` (invoice ${parsed.invoiceNumber})` : ''}`,
+          body: `PayPal confirms ${parsed.payer} paid ${money(parsed.amount, parsed.currency)}${parsed.invoiceNumber ? ` for invoice ${parsed.invoiceNumber}` : ''} on ${paidOn}. The money is received.\n\nThe dashboard could not tell which lead this is, so it is not on a lead or in Sales yet. Open the customer's lead and save the PayPal payment link on it; the payment is then recorded within the hour.`,
+          path: '/', tag: `paypal-${h.id}`,
         })
+        if (told.error) result.errors.push(`${h.id}: ${told.error}`)
+        result.items.push({ ...base, action: 'unmatched', emailed: told.emailed })
         continue
       }
       if (opts.dryRun) { result.items.push({ ...base, leadId: hit.leadId, how: hit.how, action: 'would apply' }); continue }
@@ -320,12 +424,13 @@ export async function runPaypalPaid(origin: string, opts: { dryRun?: boolean } =
       if (ledger.error) result.errors.push(`${h.id}: ${ledger.error}`)
       // 4. Remember, then 5. tell the team.
       await writeLedger({ gmailId: h.id, subject: m.subject, matched: hit.leadId, how: hit.how, payer: parsed.payer, amount: parsed.amount, invoice: parsed.invoiceNumber, codes: parsed.codes, saleId: ledger.saleId })
-      await sendPushToWorkspace('sports', {
-        title: `Payment received — ${money(parsed.amount, parsed.currency)}`,
-        body: `${parsed.payer} paid${parsed.invoiceNumber ? ` invoice ${parsed.invoiceNumber}` : ''}. Lead moved to Won and added to Sales.`,
-        url: `/leads/${encodeURIComponent(hit.leadId)}`, tag: `paypal-${h.id}`, sticky: true,
+      const told = await tellTeam(cfg, {
+        title: `Payment received — ${money(parsed.amount, parsed.currency)} from ${parsed.payer}${parsed.invoiceNumber ? ` (invoice ${parsed.invoiceNumber})` : ''}`,
+        body: `PayPal confirms ${parsed.payer} paid ${money(parsed.amount, parsed.currency)}${parsed.invoiceNumber ? ` for invoice ${parsed.invoiceNumber}` : ''} on ${paidOn}. The money is received.\n\nThe lead is moved to Won and the payment is in Sales. You can confirm it to the customer and go ahead with the order.`,
+        path: `/leads/${encodeURIComponent(hit.leadId)}`, tag: `paypal-${h.id}`,
       })
-      result.items.push({ ...base, leadId: hit.leadId, how: hit.how, saleId: ledger.saleId, action: 'applied' })
+      if (told.error) result.errors.push(`${h.id}: ${told.error}`)
+      result.items.push({ ...base, leadId: hit.leadId, how: hit.how, saleId: ledger.saleId, action: 'applied', emailed: told.emailed })
     } catch (e) {
       result.errors.push(`${h.id}: ${e instanceof Error ? e.message : String(e)}`)
       result.items.push({ gmailId: h.id, subject: '', parsed: null, leadId: null, how: null, action: 'error', error: e instanceof Error ? e.message : String(e) })
