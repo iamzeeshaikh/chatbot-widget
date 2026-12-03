@@ -92,9 +92,13 @@ const quoteGapDays = (sentSoFar: number) => (sentSoFar === 0 ? QUOTE_FIRST_FU_DA
 /** Team lead with dev@ access: owner of leads that reached the CRM late. */
 const LATE_LEAD_OWNER = 'samirkhan@shopcardboardboxes.com'
 
+// Mark Taylor joined on 2026-12-03 (Saifullah: "Mark Taylor ko bhi automatic
+// leads assign honi chahiye, he is live"): new leads are now split three ways,
+// each day within one lead of each other (weeklyLoad).
 export const BOT_AGENTS = [
   'samirkhan@shopcardboardboxes.com',
   'stevehayes@shopcardboardboxes.com',
+  'marktaylor@shopcardboardboxes.com',
 ] as const
 
 /**
