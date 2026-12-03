@@ -6,14 +6,14 @@
 // /api/admin/sites, /api/admin/visitors-history (7 days), /api/visitor/active
 // and /api/admin/leads-list. Nothing here decides whose data is shown.
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowUpRight, Eye, MessageSquare, Contact, Radio } from 'lucide-react'
 import { SITE_DOMAINS } from '@/lib/sitedomains'
-import { timeAgo, formatDateTime, pktDayKey, pktDayKeyOffset } from '@/lib/datetime'
+import { timeAgo, pktDayKey, pktDayKeyOffset } from '@/lib/datetime'
 import { hasFeature } from '@/lib/workspaces'
 import { PageHead, Chip, Empty, type ZdScreenProps } from '../ui'
 import TrafficChart from '../TrafficChart'
-import type { LeadsPreset } from '../LeadsList'
+import LeadsList, { type LeadsPreset } from '../LeadsList'
 
 interface Site { site_id: string; name: string; primary_color: string | null }
 interface Visit { session_id: string; site_id: string; created_at: string; last_seen: string; has_chat?: boolean }
@@ -38,6 +38,15 @@ export default function Dashboard({ me, openLead, openChat, waiting, goTo, openL
   // The clock the 'today' and '7 days' figures are measured against; moved on
   // with each refresh, never read during render.
   const [now, setNow] = useState(0)
+  // The leads table at the foot of this page. A count or a website selected
+  // above filters it in place and brings it into view, the way the tiles and
+  // site cards of the other dashboard do; the Leads screen is one link away.
+  const [table, setTable] = useState<{ n: number; preset: LeadsPreset }>({ n: 0, preset: {} })
+  const tableRef = useRef<HTMLDivElement>(null)
+  const showLeads = (preset: LeadsPreset) => {
+    setTable((t) => ({ n: t.n + 1, preset }))
+    setTimeout(() => tableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 0)
+  }
 
   useEffect(() => {
     const get = (u: string) => fetch(u).then((r) => (r.ok ? r.json() : null)).catch(() => null)
@@ -95,7 +104,6 @@ export default function Dashboard({ me, openLead, openChat, waiting, goTo, openL
   }
   const leadsPerDay = days.map((d) => leadDays.filter((x) => x === d).length)
   const leadsMax = Math.max(1, ...leadsPerDay)
-  const recent = [...leads].sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 6)
 
   return (
     <main className="flex-1 min-w-0 overflow-y-auto bg-[#f8f9f9]">
@@ -106,23 +114,40 @@ export default function Dashboard({ me, openLead, openChat, waiting, goTo, openL
           <Stat icon={<Radio size={16} />} label="On your sites now" value={total.live} accent onClick={() => goTo('visitors')} title="Open the visitors who are on your sites now" />
           <Stat icon={<Eye size={16} />} label="Visitors today" value={total.today} hint={`${total.visitors7.toLocaleString()} in 7 days`} onClick={() => goTo('visitors')} title="Open Visitors" />
           <Stat icon={<MessageSquare size={16} />} label="Chats waiting" value={waiting.length} warn={waiting.length > 0} onClick={() => goTo('chats')} title="Open the chats waiting for a reply" />
-          <Stat icon={<Contact size={16} />} label="Leads today" value={total.leadsToday} onClick={() => openLeads({ date: 'today' })} title="Open today's leads" />
-          <Stat icon={<Contact size={16} />} label="Leads this week" value={total.leadsWeek} hint={`${leads.length.toLocaleString()} in total`} onClick={() => openLeads({ date: 'week' })} title="Open this week's leads" />
+          <Stat icon={<Contact size={16} />} label="Leads today" value={total.leadsToday} onClick={() => showLeads({ date: 'today' })} title="Show today's leads in the table below" />
+          <Stat icon={<Contact size={16} />} label="Leads this week" value={total.leadsWeek} hint={`${leads.length.toLocaleString()} in total`} onClick={() => showLeads({ date: 'week' })} title="Open this week's leads" />
         </section>
+
+        {waiting.length > 0 && (
+          <section aria-label="Chats waiting" className="rounded-xl border border-[#d8dcde] bg-white">
+            <div className="px-4 pt-4 pb-2 flex items-baseline gap-2">
+              <h2 className="text-[13px] font-semibold uppercase tracking-wide text-[#68737d]">Chats waiting for a reply</h2>
+              <button type="button" onClick={() => goTo('chats')} className="ml-auto text-[12px] font-medium text-[#1f73b7] hover:text-[#144a75]">Open Chats</button>
+            </div>
+            <ul>{waiting.slice(0, 6).map((c) => (
+              <li key={c.session_id}>
+                <button type="button" onClick={() => openChat(c.session_id)} className="w-full border-t border-[#e9ebed] px-4 py-3 text-left hover:bg-[#f8f9f9]">
+                  <span className="flex items-center gap-2"><span className="font-medium">{c.name}</span><span className="text-[12px] text-[#87929d]">{c.site_name} · {timeAgo(c.last_at)}</span></span>
+                  <span className="block truncate text-[13px] text-[#49545c]">{c.preview}</span>
+                </button>
+              </li>
+            ))}</ul>
+          </section>
+        )}
 
         <div className="grid grid-cols-1 gap-3 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
           <TrafficChart canDrill={hasFeature(me.workspace as Parameters<typeof hasFeature>[0], 'trafficdetail')} />
           <section aria-label="Leads, last 7 days" className="rounded-xl border border-[#d8dcde] bg-white p-4 flex flex-col">
             <div className="flex items-baseline gap-2">
               <h2 className="text-[13px] font-semibold uppercase tracking-wide text-[#68737d]">Leads, last 7 days</h2>
-              <button type="button" onClick={() => openLeads({})} className="ml-auto text-[12px] font-medium text-[#1f73b7] hover:text-[#144a75]">All {leads.length.toLocaleString()} leads</button>
+              <button type="button" onClick={() => showLeads({})} className="ml-auto text-[12px] font-medium text-[#1f73b7] hover:text-[#144a75]">All {leads.length.toLocaleString()} leads</button>
             </div>
             <div className="mt-4 flex flex-1 items-end gap-2 min-h-[120px]">
               {days.map((d, i) => {
                 const n = leadsPerDay[i]
                 const name = new Date(`${d}T00:00:00Z`).toLocaleDateString('en', { weekday: 'short', timeZone: 'UTC' })
                 return (
-                  <button key={d} type="button" onClick={() => openLeads({ date: 'custom', from: d, to: d })} title={`${n} lead${n === 1 ? '' : 's'} on ${name}. Select to open them.`}
+                  <button key={d} type="button" onClick={() => showLeads({ date: 'custom', from: d, to: d })} title={`${n} lead${n === 1 ? '' : 's'} on ${name}. Select to open them.`}
                     className="flex-1 h-full flex flex-col items-center justify-end gap-1 rounded hover:bg-[#f8f9f9] outline-none focus-visible:bg-[#edf7ff]">
                     <span className="text-[11px] tabular-nums text-[#68737d]">{n || ''}</span>
                     <span className="w-full rounded-t-sm" style={{ height: `${n ? Math.max(8, (n / leadsMax) * 70) : 2}%`, backgroundColor: i === 6 ? '#1f73b7' : n ? '#c5e0f6' : '#e9ebed' }} />
@@ -139,44 +164,14 @@ export default function Dashboard({ me, openLead, openChat, waiting, goTo, openL
           <h2 className="mb-3 text-[13px] font-semibold uppercase tracking-wide text-[#68737d]">Your websites</h2>
           {sites === null ? <p className="text-[13px] text-[#68737d]">Loading…</p> : rows.length === 0 ? <Empty text="No websites are set up for this team yet." /> : (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
-              {rows.map((r) => <SiteCard key={r.site.site_id} r={r} now={now} loading={visits === null} openLeads={openLeads} goTo={goTo} />)}
+              {rows.map((r) => <SiteCard key={r.site.site_id} r={r} now={now} loading={visits === null} openLeads={showLeads} goTo={goTo} />)}
             </div>
           )}
         </section>
 
-        <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
-          <section aria-label="Chats waiting" className="rounded-xl border border-[#d8dcde] bg-white">
-            <div className="px-4 pt-4 pb-2 flex items-baseline gap-2">
-              <h2 className="text-[13px] font-semibold uppercase tracking-wide text-[#68737d]">Chats waiting for a reply</h2>
-              <button type="button" onClick={() => goTo('chats')} className="ml-auto text-[12px] font-medium text-[#1f73b7] hover:text-[#144a75]">Open Chats</button>
-            </div>
-            {waiting.length === 0 ? <p className="px-4 pb-4 text-[13px] text-[#68737d]">None right now.</p> : (
-              <ul>{waiting.slice(0, 6).map((c) => (
-                <li key={c.session_id}>
-                  <button type="button" onClick={() => openChat(c.session_id)} className="w-full border-t border-[#e9ebed] px-4 py-3 text-left hover:bg-[#f8f9f9]">
-                    <span className="flex items-center gap-2"><span className="font-medium">{c.name}</span><span className="text-[12px] text-[#87929d]">{c.site_name} · {timeAgo(c.last_at)}</span></span>
-                    <span className="block truncate text-[13px] text-[#49545c]">{c.preview}</span>
-                  </button>
-                </li>
-              ))}</ul>
-            )}
-          </section>
-          <section aria-label="Latest leads" className="rounded-xl border border-[#d8dcde] bg-white">
-            <div className="px-4 pt-4 pb-2 flex items-baseline gap-2">
-              <h2 className="text-[13px] font-semibold uppercase tracking-wide text-[#68737d]">Latest leads</h2>
-              <button type="button" onClick={() => openLeads({})} className="ml-auto text-[12px] font-medium text-[#1f73b7] hover:text-[#144a75]">Open Leads</button>
-            </div>
-            {recent.length === 0 ? <p className="px-4 pb-4 text-[13px] text-[#68737d]">No leads yet.</p> : (
-              <ul>{recent.map((l) => (
-                <li key={l.id}>
-                  <button type="button" onClick={() => openLead(l.session_id || `quote-${l.id}`)} className="w-full border-t border-[#e9ebed] px-4 py-3 text-left hover:bg-[#f8f9f9]">
-                    <span className="flex items-center gap-2"><span className="font-medium">{l.name || l.email || l.phone || 'No name given'}</span><span className="text-[12px] text-[#87929d]">{(sites ?? []).find((x) => x.site_id === l.site_id)?.name || l.site_id} · {formatDateTime(l.created_at)}</span></span>
-                    <span className="block truncate text-[13px] text-[#49545c]">{l.product || (l.message ?? '').replace(/^\[[^\]]+\]\s*/, '').replace(/\s+/g, ' ').slice(0, 90) || 'Not stated'}</span>
-                  </button>
-                </li>
-              ))}</ul>
-            )}
-          </section>
+        {/* Every lead, with the filters and the row controls of the Leads screen. */}
+        <div ref={tableRef} className="scroll-mt-4">
+          <LeadsList key={table.n} embedded me={me} openLead={openLead} openChat={openChat} preset={table.preset} onOpenFull={() => openLeads(table.preset)} />
         </div>
       </div>
     </main>
@@ -233,7 +228,7 @@ function SiteCard({ r, now, loading, openLeads, goTo }: { r: Row; now: number; l
         <Fig label="Leads 7d" value={r.leads7} strong={r.leads7 > 0} />
       </dl>
       <p className="text-[12px] text-[#87929d]">{loading ? 'Loading visits…' : r.last ? `Last visit ${timeAgo(new Date(r.last).toISOString())}` : 'No visit in 7 days'}{r.chats7 ? ` · ${r.chats7} chat${r.chats7 === 1 ? '' : 's'}` : ''}</p>
-      <button type="button" onClick={() => openLeads({ site: r.site.site_id })} title={`Open ${r.site.name}'s leads`}
+      <button type="button" onClick={() => openLeads({ site: r.site.site_id })} title={`Show ${r.site.name}'s leads in the table below`}
         className="-mt-1 self-start text-[12px] font-medium text-[#1f73b7] hover:text-[#144a75] outline-none focus-visible:underline">
         {r.leadsAll.toLocaleString()} lead{r.leadsAll === 1 ? '' : 's'}{r.leadsToday ? ` · ${r.leadsToday} today` : ''}
       </button>

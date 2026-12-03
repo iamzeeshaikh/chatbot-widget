@@ -51,12 +51,17 @@ function askedFor(l: LeadRow): { product: string; quantity: string } {
 }
 const plainMessage = (l: LeadRow) => (l.message ?? '').replace(/^\[[^\]]+\]\s*/, '').replace(/\s+/g, ' ').trim()
 
-export default function LeadsList({ me, openLead, openChat, preset }: {
+export default function LeadsList({ me, openLead, openChat, preset, embedded, onOpenFull }: {
   me: Me
   openLead: (recordId: string) => void
   /** Open the conversation a chat lead came out of. */
   openChat: (sessionId: string, hint?: { site_id: string; site_name: string; last_at: string }) => void
   preset?: LeadsPreset
+  /** On the Dashboard, under the websites: the same list, filters and row
+   *  controls, as a section of that page instead of a screen of its own. */
+  embedded?: boolean
+  /** Embedded only: open the Leads screen itself. */
+  onOpenFull?: () => void
 }) {
   const [leads, setLeads] = useState<LeadRow[] | null>(null)
   const [failed, setFailed] = useState(false)
@@ -186,15 +191,24 @@ export default function LeadsList({ me, openLead, openChat, preset }: {
   const clear = () => { setQ(''); setDate('all'); setFrom(''); setTo(''); setType('all'); setSite(''); setOwner(''); setStage(''); setPage(0) }
   const visibleTotal = all.length - hiddenCount
 
+  const Shell = embedded ? 'section' : 'main'
+  const sub = !leads ? (failed ? 'Could not load' : 'Loading…') : type === 'excluded' ? `${shown.length} marked not a lead` : `${shown.length}${filtered ? ` of ${visibleTotal}` : ' in total'}`
+  const actions = <>
+    <input value={q} onChange={(e) => pick(setQ)(e.target.value)} placeholder="Search name, email, phone or product" aria-label="Search leads" className={`${INPUT} !w-[280px] max-w-full`} />
+    {me.role === 'admin' && <ExportMenu />}
+  </>
+
   return (
-    <main className="flex-1 min-w-0 overflow-y-auto">
-      <PageHead title="Leads"
-        sub={!leads ? (failed ? 'Could not load' : 'Loading…') : type === 'excluded' ? `${shown.length} marked not a lead` : `${shown.length}${filtered ? ` of ${visibleTotal}` : ' in total'}`}
-        actions={<>
-          <input value={q} onChange={(e) => pick(setQ)(e.target.value)} placeholder="Search name, email, phone or product" aria-label="Search leads" className={`${INPUT} !w-[280px]`} />
-          {me.role === 'admin' && <ExportMenu />}
-        </>} />
-      <div className="px-6 pb-8">
+    <Shell className={embedded ? 'min-w-0' : 'flex-1 min-w-0 overflow-y-auto'} aria-label={embedded ? 'Leads' : undefined}>
+      {embedded ? (
+        <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2">
+          <h2 className="text-[13px] font-semibold uppercase tracking-wide text-[#68737d]">Leads</h2>
+          <span className="text-[12px] text-[#87929d]">{sub}</span>
+          {onOpenFull && <button type="button" onClick={onOpenFull} className="text-[12px] font-medium text-[#1f73b7] hover:text-[#144a75]">Open the Leads screen</button>}
+          <span className="ml-auto flex flex-wrap items-center gap-2">{actions}</span>
+        </div>
+      ) : <PageHead title="Leads" sub={sub} actions={actions} />}
+      <div className={embedded ? '' : 'px-6 pb-8'}>
         <div className="mb-3 flex flex-wrap items-center gap-2">
           <select value={date} aria-label="When the lead came in" className={SELECT}
             onChange={(e) => { const v = e.target.value as DateKey; if (v === 'custom' && !from && !to) { const t = pktDayKey(new Date()); setFrom(t); setTo(t) } pick(setDate)(v) }}>
@@ -360,7 +374,7 @@ export default function LeadsList({ me, openLead, openChat, preset }: {
             onDeleted={() => { setPeekId(null); setLeads((prev) => (prev ? prev.filter((l) => l.id !== lead.id) : prev)) }} />
         )
       })()}
-    </main>
+    </Shell>
   )
 }
 
