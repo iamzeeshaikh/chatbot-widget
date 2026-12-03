@@ -17,12 +17,22 @@ import { LOST_REASONS, MAX_LOST_NOTE, type LostReason } from '@/lib/lostreasons'
 import { formatDateTime, pktDayKey, pktDayKeyOffset } from '@/lib/datetime'
 import { hasFeature, isWorkspace } from '@/lib/workspaces'
 import { BTN_DANGER, BTN_PLAIN, BTN_PRIMARY, Chip, Drawer, Empty, INPUT, LABEL, Notice, PageHead, Pager, SELECT, Table, Td, TEXTAREA, postJson, saveFromApi, short, type Me } from './ui'
+import { TierChip } from './LeadTier'
+import { serverText } from './serverText'
 
 interface LeadRow {
   id: string; site_id: string; name: string | null; email: string | null; phone: string | null; message: string | null; created_at: string
   product?: string | null; quantity?: string | null; session_id?: string | null; owner?: string | null; stage?: string; notALead?: boolean; waWaiting?: boolean
   /** Chat leads: 'bot' when no agent ever replied in that conversation. */
   handledBy?: 'bot' | 'agent' | null
+  /** Who answered this lead first and how fast. Sent only where the server
+   *  works it out, and only for recent leads: null means nobody has answered
+   *  yet, and a row without the field is older than the server looks back. */
+  firstResponse?: { by: string; name: string; at: string; minutes: number; via: 'email' | 'whatsapp' | 'call' | 'chat' } | null
+  /** Minutes since it arrived, when nobody has answered yet. */
+  waitingMinutes?: number
+  /** The sales person's quality mark, where the workspace carries lead quality. */
+  tier?: 1 | 2 | 3
 }
 /** What the Leads screen opens filtered to, when it is opened from a count elsewhere. */
 export interface LeadsPreset { date?: 'all' | 'today' | 'yesterday' | 'week' | 'month' | 'custom'; from?: string; to?: string; site?: string }
@@ -50,6 +60,35 @@ function askedFor(l: LeadRow): { product: string; quantity: string } {
   return { product: (l.product ?? lines.product ?? '').trim(), quantity: String(l.quantity ?? lines.quantity ?? '').trim() }
 }
 const plainMessage = (l: LeadRow) => (l.message ?? '').replace(/^\[[^\]]+\]\s*/, '').replace(/\s+/g, ' ').trim()
+
+/** A wait in minutes as "12 min", "2 h 10 min" or "3 days". */
+function waitText(m: number): string {
+  if (m < 60) return `${m} min`
+  if (m < 1440) return `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`
+  const d = Math.floor(m / 1440)
+  return `${d} day${d === 1 ? '' : 's'}`
+}
+const VIA_LABEL = { email: 'email', whatsapp: 'WhatsApp', call: 'a call', chat: 'chat' } as const
+
+/** How long the lead waited for its first answer, and who gave it. */
+function FirstResponse({ lead }: { lead: LeadRow }) {
+  const f = lead.firstResponse
+  if (f === undefined) return <span className="text-[#87929d]" title="Worked out for leads of the last two weeks only">Not tracked</span>
+  if (!f) {
+    return (
+      <span className="tabular-nums text-[#49545c]" title="Nobody has emailed, messaged, called or chatted with this lead since it arrived">
+        No reply yet · {waitText(lead.waitingMinutes ?? 0)}
+      </span>
+    )
+  }
+  // The assistant's own id is never printed; a person is shown the way owners are.
+  const who = f.by.includes('@') ? short(f.by) : 'Assistant'
+  return (
+    <span title={`${who} answered first by ${VIA_LABEL[f.via] ?? 'message'}, ${waitText(f.minutes)} after the lead arrived (${formatDateTime(f.at)})`}>
+      <Chip tone={f.minutes <= 5 ? 'green' : f.minutes <= 60 ? 'amber' : 'red'}>{who} · {waitText(f.minutes)}</Chip>
+    </span>
+  )
+}
 
 export default function LeadsList({ me, openLead, openChat, preset, embedded, onOpenFull }: {
   me: Me
@@ -98,6 +137,7 @@ export default function LeadsList({ me, openLead, openChat, preset, embedded, on
   // stage set here and one set there are one act with one history.
   const ws = isWorkspace(me.workspace) ? me.workspace : null
   const asksLostReason = !!ws && hasFeature(ws, 'lost')
+  const showTier = !!ws && hasFeature(ws, 'leadtier')
   const [staging, setStaging] = useState<string | null>(null)
   const [rowError, setRowError] = useState<{ id: string; text: string } | null>(null)
   const [lostAsk, setLostAsk] = useState<{ lead: LeadRow; reason: LostReason | ''; note: string; busy: boolean; error: string } | null>(null)
@@ -145,6 +185,8 @@ export default function LeadsList({ me, openLead, openChat, preset, embedded, on
 
   const all = useMemo(() => leads ?? [], [leads])
   const hiddenCount = useMemo(() => all.filter((l) => l.notALead).length, [all])
+  // The column appears once the server sends the figure on any row.
+  const showFirst = useMemo(() => all.some((l) => l.firstResponse !== undefined), [all])
   const siteOptions = useMemo(() => [...new Set(all.map((l) => l.site_id))].map((id) => ({ id, name: siteNames[id] || id })).sort((a, b) => a.name.localeCompare(b.name)), [all, siteNames])
   const ownerOptions = useMemo(() => [...new Set(all.map((l) => (l.owner ?? '').toLowerCase()).filter(Boolean))].sort(), [all])
   const stageOptions = useMemo(() => {
@@ -257,7 +299,7 @@ export default function LeadsList({ me, openLead, openChat, preset, embedded, on
           <Empty text={filtered ? 'No lead matches those filters.' : 'No leads yet. A lead appears here when a visitor leaves their details in a chat or sends a quote form.'} />
         ) : (
           <>
-            <Table head={['Done', 'Name', 'Email', 'Phone', 'Asked for', 'Details', 'Source', 'Site', 'Stage', 'Owner', 'Received', 'Actions']}>
+            <Table head={['Done', 'Name', 'Email', 'Phone', 'Asked for', 'Details', 'Source', 'Site', 'Stage', ...(showFirst ? ['First response'] : []), 'Owner', 'Received', 'Actions']}>
               {rows.map((l) => {
                 const recordId = recordIdOf(l)
                 const source = leadSource(l.message)
@@ -282,6 +324,7 @@ export default function LeadsList({ me, openLead, openChat, preset, embedded, on
                     <Td strong>
                       {/* A real link, so the record can be opened in a new tab. */}
                       <a href={`#lead/${encodeURIComponent(recordId)}`} onClick={stop} className="hover:underline">{l.name || (l.email ? l.email.split('@')[0] : l.phone) || 'No name given'}</a>
+                      {showTier && l.tier && <span className="ml-2"><TierChip tier={l.tier} /></span>}
                       {l.waWaiting && <span className="ml-2" title="The customer's WhatsApp message is the latest one and nobody has replied"><Chip tone="green">{source === 'whatsapp' ? 'Unanswered' : 'WhatsApp waiting'}</Chip></span>}
                       {l.notALead && <span className="ml-2" title="Marked as not a lead: left out of every count"><Chip tone="amber">Not a lead</Chip></span>}
                     </Td>
@@ -307,6 +350,7 @@ export default function LeadsList({ me, openLead, openChat, preset, embedded, on
                       </select>
                       {rowError?.id === l.id && <p role="alert" className="mt-1 max-w-[180px] whitespace-normal text-[12px] text-[#cc3340]">{rowError.text}</p>}
                     </td>
+                    {showFirst && <td className="px-4 py-2.5 whitespace-nowrap"><FirstResponse lead={l} /></td>}
                     <Td>{short(l.owner) || 'Unassigned'}</Td>
                     <Td>{formatDateTime(l.created_at)}</Td>
                     <td className="px-4 py-2" onClick={stop}>
@@ -363,7 +407,7 @@ export default function LeadsList({ me, openLead, openChat, preset, embedded, on
         const lead = at === -1 ? all.find((l) => l.id === peekId) : shown[at]
         if (!lead) return null
         return (
-          <LeadPeek key={lead.id} me={me} lead={lead} siteName={siteNames[lead.site_id] || lead.site_id} agents={agents}
+          <LeadPeek key={lead.id} me={me} lead={lead} siteName={siteNames[lead.site_id] || lead.site_id} agents={agents} showTier={showTier}
             position={at === -1 ? '' : `${at + 1} of ${shown.length}`}
             onPrev={at > 0 ? () => setPeekId(shown[at - 1].id) : undefined}
             onNext={at !== -1 && at < shown.length - 1 ? () => setPeekId(shown[at + 1].id) : undefined}
@@ -381,8 +425,8 @@ export default function LeadsList({ me, openLead, openChat, preset, embedded, on
 /** One lead read in place: the whole enquiry, who to hand it to, and (for an
  *  admin) its contact details and its removal. Previous and Next walk the list
  *  as it is filtered on screen. */
-function LeadPeek({ me, lead, siteName, agents, position, onPrev, onNext, onClose, onOpenRecord, onOpenChat, onChanged, onDeleted }: {
-  me: Me; lead: LeadRow; siteName: string; agents: string[]; position: string
+function LeadPeek({ me, lead, siteName, agents, showTier, position, onPrev, onNext, onClose, onOpenRecord, onOpenChat, onChanged, onDeleted }: {
+  me: Me; lead: LeadRow; siteName: string; agents: string[]; showTier: boolean; position: string
   onPrev?: () => void; onNext?: () => void; onClose: () => void; onOpenRecord: () => void; onOpenChat?: () => void
   onChanged: (change: Partial<LeadRow>) => void; onDeleted: () => void
 }) {
@@ -394,7 +438,11 @@ function LeadPeek({ me, lead, siteName, agents, position, onPrev, onNext, onClos
   const [busy, setBusy] = useState<'' | 'assign' | 'save' | 'delete'>('')
   const [note, setNote] = useState<{ text: string; bad: boolean }>({ text: '', bad: false })
   const [editing, setEditing] = useState(false)
-  const [form, setForm] = useState({ name: lead.name ?? '', email: lead.email ?? '', phone: lead.phone ?? '' })
+  // The enquiry is edited without the marker in front of it that says how the
+  // lead arrived ("[Custom Quote] " and the like); the marker is put back on save.
+  const enquiry = stripQuoteTag(lead.message ?? '')
+  const sourceTag = (lead.message ?? '').slice(0, (lead.message ?? '').length - enquiry.length)
+  const [form, setForm] = useState({ name: lead.name ?? '', email: lead.email ?? '', phone: lead.phone ?? '', message: enquiry })
   const [confirmDelete, setConfirmDelete] = useState(false)
   const owner = (lead.owner ?? '').toLowerCase()
   const options = [...new Set([...agents, ...(lead.owner ? [lead.owner] : [])])]
@@ -411,13 +459,23 @@ function LeadPeek({ me, lead, siteName, agents, position, onPrev, onNext, onClos
   }
   async function save() {
     if (busy) return
+    // An enquiry left as it was is sent back exactly as it is stored. An edited
+    // one gets its marker back, and is refused here if the result would no
+    // longer read as the same kind of lead (the marker lost with an emptied
+    // text, or the fixed opening words of a call or WhatsApp lead changed).
+    const edited = form.message !== enquiry
+    const message = edited ? `${sourceTag}${form.message}` : lead.message ?? ''
+    if (edited && leadSource(message.trim() || null) !== leadSource(lead.message)) {
+      setNote({ text: 'That change would lose how this lead arrived. Keep the opening words and do not leave the enquiry empty.', bad: true })
+      return
+    }
     setBusy('save'); setNote({ text: '', bad: false })
-    // The enquiry text is sent back exactly as it is: only the contact is edited here.
-    const res = await fetch('/api/admin/edit-lead', postJson({ id: lead.id, name: form.name, email: form.email, phone: form.phone, message: lead.message ?? '' }, 'PATCH')).catch(() => null)
+    const res = await fetch('/api/admin/edit-lead', postJson({ id: lead.id, name: form.name, email: form.email, phone: form.phone, message }, 'PATCH')).catch(() => null)
     const body = res ? await res.json().catch(() => null) : null
     setBusy('')
-    if (!res || !res.ok) { setNote({ text: res?.status === 403 ? 'Only an admin can edit a lead.' : (body && typeof body.error === 'string' && body.error) || 'That did not save. Try again.', bad: true }); return }
-    onChanged({ name: form.name.trim() || null, email: form.email.trim() || null, phone: form.phone.trim() || null })
+    if (!res || !res.ok) { setNote({ text: res?.status === 403 ? 'Only an admin can edit a lead.' : serverText(body?.error, 'That did not save. Try again.'), bad: true }); return }
+    // What the server stored: it trims each value and keeps an empty one as nothing.
+    onChanged({ name: form.name.trim() || null, email: form.email.trim() || null, phone: form.phone.trim() || null, message: message.trim() || null })
     setEditing(false)
     setNote({ text: 'Saved.', bad: false })
   }
@@ -444,6 +502,7 @@ function LeadPeek({ me, lead, siteName, agents, position, onPrev, onNext, onClos
       <div className="flex items-center gap-2">
         <Chip tone="blue">{SOURCE_LABEL[leadSource(lead.message)]}</Chip>
         {lead.notALead && <Chip tone="amber">Not a lead</Chip>}
+        {showTier && <TierChip tier={lead.tier} />}
         <span className="ml-auto flex items-center gap-1.5 text-[12px] text-[#68737d]">
           <span className="tabular-nums">{position}</span>
           <button type="button" className={`${BTN_PLAIN} !px-2`} disabled={!onPrev} onClick={onPrev} aria-label="Previous lead" title="Previous lead"><ChevronLeft size={14} aria-hidden /></button>
@@ -459,6 +518,11 @@ function LeadPeek({ me, lead, siteName, agents, position, onPrev, onNext, onClos
               <input type={k === 'email' ? 'email' : k === 'phone' ? 'tel' : 'text'} value={form[k]} disabled={busy === 'save'} onChange={(e) => setForm((f) => ({ ...f, [k]: e.target.value }))} className={INPUT} />
             </label>
           ))}
+          <label className="block">
+            <span className={LABEL}>Enquiry</span>
+            <textarea value={form.message} rows={6} disabled={busy === 'save'} onChange={(e) => setForm((f) => ({ ...f, message: e.target.value }))} className={`${TEXTAREA} resize-y`} />
+            <span className="mt-1 block text-[11px] text-[#87929d]">What the customer asked for, as it is kept on the lead. Changing it changes the lead itself, for everyone.</span>
+          </label>
           <div className="flex gap-2">
             <button type="submit" className={BTN_PRIMARY} disabled={busy === 'save'}>{busy === 'save' ? 'Saving…' : 'Save'}</button>
             <button type="button" className={BTN_PLAIN} disabled={busy === 'save'} onClick={() => setEditing(false)}>Cancel</button>
@@ -483,12 +547,16 @@ function LeadPeek({ me, lead, siteName, agents, position, onPrev, onNext, onClos
       </label>
       {note.text && <div className="mt-2"><Notice text={note.text} bad={note.bad} /></div>}
 
-      <h3 className={`${LABEL} mt-5`}>Enquiry</h3>
-      <p className="rounded-lg border border-[#d8dcde] bg-[#f8f9f9] px-3 py-2.5 text-[13px] leading-5 text-[#2f3941] whitespace-pre-wrap break-words">{text || 'No message text.'}</p>
+      {!editing && (
+        <>
+          <h3 className={`${LABEL} mt-5`}>Enquiry</h3>
+          <p className="rounded-lg border border-[#d8dcde] bg-[#f8f9f9] px-3 py-2.5 text-[13px] leading-5 text-[#2f3941] whitespace-pre-wrap break-words">{text || 'No message text.'}</p>
+        </>
+      )}
 
       {admin && !editing && (
         <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-[#e9ebed] pt-4">
-          {canEdit && <button type="button" className={BTN_PLAIN} onClick={() => { setForm({ name: lead.name ?? '', email: lead.email ?? '', phone: lead.phone ?? '' }); setNote({ text: '', bad: false }); setEditing(true) }}>Edit contact</button>}
+          {canEdit && <button type="button" className={BTN_PLAIN} onClick={() => { setForm({ name: lead.name ?? '', email: lead.email ?? '', phone: lead.phone ?? '', message: enquiry }); setNote({ text: '', bad: false }); setEditing(true) }}>Edit contact and enquiry</button>}
           {confirmDelete ? (
             <>
               <span className="text-[13px] text-[#2f3941]">Delete this lead and its whole history? This cannot be undone.</span>

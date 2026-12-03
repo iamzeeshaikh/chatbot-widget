@@ -1,14 +1,17 @@
 // Follow-up results for the team (owner, 2026-10-28: "team dekh k motivate
 // ho"). What the quote bot's follow-ups did: how many went out, how many
 // customers wrote back afterwards, and what they said — per agent, with every
-// reply listed and linked to its lead. Packaging only, read-only.
+// reply listed and linked to its lead. Read-only. One workspace at a time: the
+// caller says whose (FollowUpScope); with no scope it is the Model Town team's,
+// exactly as it was before the scope existed.
 //
 // A follow-up is a `crm_bot` ledger row, step 'followup' (asking for details)
 // or 'quote_fu' (after the price), state 'sent'. A reply is a `crm_email_in`
 // on the same lead after that lead's first follow-up; bounces are not replies.
 
 import { supabase, fetchAllPages, fetchAllPagesSerial, warnIfCapped } from './supabase'
-import { workspaceSites } from './workspaces'
+import { workspaceSites, type Workspace } from './workspaces'
+import { scrubText } from './pii'
 
 export type ReplyMood = 'interested' | 'later' | 'no'
 
@@ -50,9 +53,25 @@ export function moodOf(text: string): ReplyMood {
 
 const ownText = (body: string) => String(body || '').split(/\n--\s*\n|\nOn .{5,200}wrote:|\nLe .{5,200}écrit|\n>/)[0].replace(/\s+/g, ' ').trim()
 
-export async function loadFollowUpStats(days = 30): Promise<FollowUpStats> {
+/** Whose follow-ups to count. Every field is optional and the defaults are the
+ *  Model Town team's whole workspace with nothing masked, which is what this
+ *  loader returned before it took a scope. */
+export interface FollowUpScope {
+  /** The workspace asking. Rows of any other workspace are never read. */
+  workspace?: Workspace
+  /** Only these sites of that workspace (a member's own site list). A site of
+   *  another workspace in the list is dropped, never read. */
+  sites?: string[]
+  /** The person asking may not see customer emails or phone numbers (lib/pii.ts):
+   *  they are taken out of the name and of what the customer wrote. */
+  hideContacts?: boolean
+}
+
+export async function loadFollowUpStats(days = 30, scope: FollowUpScope = {}): Promise<FollowUpStats> {
   const since = new Date(Date.now() - days * 864e5).toISOString()
-  const sites = workspaceSites('packaging')
+  const own = workspaceSites(scope.workspace ?? 'packaging')
+  const sites = scope.sites ? own.filter((s) => scope.sites!.includes(s)) : own
+  if (sites.length === 0) return { days, sent: 0, leads: 0, replied: 0, interested: 0, later: 0, no: 0, byAgent: [], replies: [] }
   const rows = await fetchAllPages<{ session_id: string; site_id: string; message: string }>(() => supabase.from('chat_logs')
     .select('session_id, site_id, message').eq('role', 'crm_bot').in('site_id', sites).gte('created_at', since)
     .like('message', '%"state":"sent"%').order('created_at', { ascending: true }), 50000)
@@ -109,8 +128,11 @@ export async function loadFollowUpStats(days = 30): Promise<FollowUpStats> {
     if (id.startsWith('quote-') && !names.has(id)) continue
     const l = lead.get(id)!
     const said = ownText(r.body)
-    replies.push({ leadId: id, siteId: l.siteId, siteName: siteName.get(l.siteId) ?? l.siteId, name: names.get(id) ?? 'Customer',
-      agent: l.agent, followUps: l.n, firstFollowUpAt: l.first, repliedAt: r.at, mood: moodOf(said), said: said.slice(0, 280) })
+    const name = names.get(id) ?? 'Customer'
+    replies.push({ leadId: id, siteId: l.siteId, siteName: siteName.get(l.siteId) ?? l.siteId,
+      name: scope.hideContacts ? (scrubText(name) || 'Customer') : name,
+      agent: l.agent, followUps: l.n, firstFollowUpAt: l.first, repliedAt: r.at, mood: moodOf(said),
+      said: scope.hideContacts ? (scrubText(said) ?? '').slice(0, 280) : said.slice(0, 280) })
   }
   replies.sort((a, b) => b.repliedAt.localeCompare(a.repliedAt))
 

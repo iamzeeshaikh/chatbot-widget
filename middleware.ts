@@ -19,7 +19,7 @@ function uiWorkspace(value: string | undefined): string {
 
 // The other team's page for a screen ZeeDesk has too, and the ZeeDesk screen it
 // lands on. WhatsApp lives inside ZeeDesk's Inbox.
-const ZD_SCREENS: Record<string, string> = { '/pipeline': 'pipeline', '/tasks': 'tasks', '/inbox': 'inbox', '/whatsapp': 'inbox', '/reports': 'reports', '/sales': 'sales', '/members': 'team', '/lost': 'lost' }
+const ZD_SCREENS: Record<string, string> = { '/pipeline': 'pipeline', '/tasks': 'tasks', '/inbox': 'inbox', '/whatsapp': 'inbox', '/reports': 'reports', '/sales': 'sales', '/members': 'team', '/lost': 'lost', '/followups': 'followups', '/bot-lessons': 'lessons', '/opportunities': 'opportunities', '/jobs': 'jobs' }
 
 // Pages matched below ONLY so a ZeeDesk member can be turned away from them.
 // For everybody else they are untouched by this file, exactly as they were
@@ -48,12 +48,17 @@ export function middleware(req: NextRequest) {
   // normal dashboard, so this can never lock anybody out.
   if (zeedesk) {
     const path = req.nextUrl.pathname
+    // The lead-count screen is the other team's billing tab.
+    if (path === '/' && req.nextUrl.searchParams.get('tab') === 'billing') return NextResponse.redirect(new URL('/#leadcount', req.url))
     if (path === '/') return NextResponse.rewrite(new URL('/zd', req.url))
     // Links into the other team's screens land on ZeeDesk's own. A lead's
     // sub-pages (/leads/<id>/quote, /leads/<id>/invoice) open that lead's
     // record, where ZeeDesk keeps its invoices.
     const lead = path.match(/^\/leads\/([^/]+)(?:\/.*)?$/)
     if (lead) return NextResponse.redirect(new URL(`/#lead/${lead[1]}`, req.url))
+    // One job has its own address on both sides.
+    const job = path.match(/^\/jobs\/([^/]+)$/)
+    if (job) return NextResponse.redirect(new URL(`/#job/${job[1]}`, req.url))
     const screen = ZD_SCREENS[path]
     // /whatsapp is the other team's WhatsApp-only window; ZeeDesk's inbox opens
     // on its WhatsApp channel for the same address (app/zd/screens/Inbox.tsx).

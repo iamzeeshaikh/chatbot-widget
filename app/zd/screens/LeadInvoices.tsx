@@ -78,7 +78,7 @@ function copyText(text: string): Promise<boolean> {
   return Promise.resolve(viaBox())
 }
 
-function CopyBtn({ value, label = 'Copy', bare }: { value: string; label?: string; bare?: boolean }) {
+export function CopyBtn({ value, label = 'Copy', bare }: { value: string; label?: string; bare?: boolean }) {
   const [state, setState] = useState<'idle' | 'done' | 'blocked'>('idle')
   function onClick() {
     void copyText(value).then((ok) => {
@@ -619,13 +619,13 @@ function Builder({ leadId, startId, contactsHidden, onClose, onList, onLinkChang
             {doc.items.map((it, i) => (
               <div key={i} className="rounded-md border border-[#e9ebed] bg-[#f8f9f9] p-2.5 space-y-2">
                 <div className="flex items-center gap-1.5">
-                  <input aria-label={`Item ${i + 1}`} className={INPUT} placeholder="7oz Paper Cups with Lids" value={it.name} onChange={(e) => item(i, { name: e.target.value })} />
+                  <input aria-label={`Item ${i + 1}`} className={INPUT} placeholder="White Mailer Boxes" value={it.name} onChange={(e) => item(i, { name: e.target.value })} />
                   {doc.items.length > 1 && (
                     <button type="button" aria-label={`Remove item ${i + 1}`} title="Remove item" onClick={() => update({ items: doc.items.filter((_, n) => n !== i) })}
                       className={`${ICON_BTN} hover:!text-[#cc3340]`}><Trash2 size={14} aria-hidden /></button>
                   )}
                 </div>
-                <textarea aria-label={`Item ${i + 1} details`} className={TEXTAREA} rows={3} placeholder={'Double Wall\nCustom Color Printing'} value={it.details} onChange={(e) => item(i, { details: e.target.value })} />
+                <textarea aria-label={`Item ${i + 1} details`} className={TEXTAREA} rows={3} placeholder={'9 x 6 x 3 in\nCorrugated cardboard, plain'} value={it.details} onChange={(e) => item(i, { details: e.target.value })} />
                 <div className="grid grid-cols-3 gap-2 items-end">
                   <div>
                     <label className={LABEL} htmlFor={`zd-inv-qty-${i}`}>Quantity</label>

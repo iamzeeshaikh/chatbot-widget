@@ -28,6 +28,26 @@ export const JOB_DESIGNERS: Record<string, string[]> = {
   packaging: ['jenniferwright@shopcardboardboxes.com'],
 }
 
+/**
+ * The designers / estimators of ONE workspace. A workspace with none listed
+ * gets an empty list: its new jobs start unassigned and the person picks any
+ * member of their own workspace. Never fall back to another workspace's.
+ */
+export function jobDesigners(workspace: string): string[] {
+  return JOB_DESIGNERS[workspace] ?? []
+}
+
+/**
+ * Where a job opens, relative to the dashboard its workspace uses (a push
+ * notification's link). ZeeDesk is one page that keeps the open screen in the
+ * address hash, and its members are turned away from /jobs by middleware.ts,
+ * so its link is `/#job/<id>`; every other workspace keeps `/jobs/<id>`.
+ */
+export function jobUrl(workspace: string, jobId: string): string {
+  const id = encodeURIComponent(jobId)
+  return workspace === 'zeedesk' ? `/#job/${id}` : `/jobs/${id}`
+}
+
 export const JOB_TYPES = ['estimate', 'design_2d3d', 'print_ready', 'dieline', 'china_template', 'production', 'other'] as const
 export type JobType = (typeof JOB_TYPES)[number]
 export const JOB_TYPE_LABEL: Record<JobType, string> = {

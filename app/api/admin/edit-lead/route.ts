@@ -8,6 +8,9 @@ export async function PATCH(req: NextRequest) {
   try {
     const member = await getMember(req)
     if (!member) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+    // Both dashboards offer this to admins only; the route has to agree, or a
+    // member who may not even see a customer's contact could overwrite it.
+    if (member.role !== 'admin') return NextResponse.json({ error: 'Admins only' }, { status: 403 })
 
     const { id, name, email, phone, message } = await req.json()
     if (!id) return NextResponse.json({ error: 'id required' }, { status: 400 })

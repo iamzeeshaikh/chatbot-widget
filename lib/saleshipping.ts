@@ -15,7 +15,8 @@
 // tracker on that transaction (a hand fix, or an earlier run).
 
 import { readSales, writeSale } from './sales'
-import { settleProfitMonth, type Sale } from './salescore'
+import { directStream, settleProfitMonth, type Sale } from './salescore'
+import type { Workspace } from './workspaces'
 import type { ShippingStatus } from './costing'
 import type { Job } from './jobs'
 import { addTracking, carrierFor, hasTracker, paypalConfigured, type Carrier } from './paypalapi'
@@ -114,8 +115,13 @@ export interface JobSaleSync {
 /**
  * A production job carrying tracking (or marked shipped) → its direct sale.
  * Never throws; a job with no matching sale does nothing and says so.
+ *
+ * `workspace` is the workspace the JOB is stored in. The sale is looked for in
+ * that workspace's own ledger and direct stream and nowhere else, so a job of
+ * one team can never write tracking onto another team's sale. Left out, it is
+ * the Model Town ledger (`pk_direct`), as it was before the option existed.
  */
-export async function syncJobShippingToSale(job: Job, by: string, opts: { dryRun?: boolean } = {}): Promise<JobSaleSync> {
+export async function syncJobShippingToSale(job: Job, by: string, opts: { dryRun?: boolean; workspace?: Workspace } = {}): Promise<JobSaleSync> {
   try {
     if (job.track !== 'production' || job.deleted) return { action: 'none', reason: 'not a production job' }
     const ship = job.production?.shipping
@@ -123,8 +129,10 @@ export async function syncJobShippingToSale(job: Job, by: string, opts: { dryRun
     if (!parsed && job.status !== 'shipped') return { action: 'none', reason: 'no tracking and not shipped' }
     const key = leadKey(job.leadId)
     if (!key) { console.warn(`[job→sale] ${job.number}: no lead on the job`); return { action: 'no-sale', reason: 'job has no lead' } }
-    const matches = (await readSales('packaging'))
-      .filter((s) => s.stream === 'pk_direct' && !s.statusOverride && leadKey(s.leadId) === key)
+    const ledger = opts.workspace ?? 'packaging'
+    const stream = directStream(ledger)
+    const matches = (await readSales(ledger))
+      .filter((s) => s.stream === stream && !s.statusOverride && leadKey(s.leadId) === key)
       .sort((a, b) => String(b.orderDate).localeCompare(String(a.orderDate)))
     if (matches.length === 0) { console.warn(`[job→sale] ${job.number}: no direct sale for lead ${job.leadId}`); return { action: 'no-sale', reason: `no direct sale for ${job.leadId}` } }
     // A repeat customer can have more than one order on a lead: the newest is

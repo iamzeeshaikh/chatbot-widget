@@ -329,7 +329,7 @@ export async function GET(req: NextRequest) {
   }
   // Who answered each lead first, and how fast — packaging only (the quote
   // bot is packaging's; sports' list stays as it was). lib/firstresponse.ts.
-  if (hasFeature(member.workspace, 'quotebot')) {
+  if (hasFeature(member.workspace, 'firstreply')) {
     // Recent leads only: computing it for every lead ever made the list take
     // 24s to load. Older rows simply carry no value (shown as a dash).
     const cutoff = Date.now() - 14 * 864e5

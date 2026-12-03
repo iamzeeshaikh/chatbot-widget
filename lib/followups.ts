@@ -34,12 +34,32 @@ import { notALeadSessions } from './notalead'
 import { isClosingMessage } from './closing'
 import { storedMemberNames } from './membername'
 import { SITE_DOMAINS } from './sitedomains'
+import { ZEEDESK_SITES, type Workspace } from './workspaces'
 import type { FollowupKind } from './followupkinds'
 
 // The team's own domains beyond the site domains (the same list
 // lib/opportunityload.ts keeps): an "inbound" mail from one of these is an
 // agent answering from Gmail itself — OUR message, not a customer's reply.
 const TEAM_DOMAINS = ['shopcardboardboxes.com', 'zeecustomboxes.com', 'zeeops.dev', 'thecosmeticboxes.com']
+// ZeeDesk is a separate team with its own mail (lib/workspaces.ts): its login
+// domain, and the tin boxes pair, whose domains are named beside their ids in
+// ZEEDESK_SITES but are not in lib/sitedomains.ts yet.
+const ZEEDESK_TEAM_DOMAINS = ['zeedesk.dev', 'thetinboxes.com', 'thetinboxes.co.uk']
+
+/**
+ * The mail domains that are the team's OWN for a workspace. ZeeDesk gets its
+ * own sites' domains and its own team domains, and none of the first team's:
+ * without them a ZeeDesk agent answering from Gmail on zeedesk.dev was counted
+ * as a customer reply. Every other workspace gets exactly the set this file
+ * always used (every site domain plus TEAM_DOMAINS), so its numbers do not move.
+ */
+export function ownMailDomains(workspace: Workspace): Set<string> {
+  if (workspace === 'zeedesk') {
+    const sites = ZEEDESK_SITES.map((id) => SITE_DOMAINS[id]).filter((d): d is string => !!d)
+    return new Set<string>([...sites, ...ZEEDESK_TEAM_DOMAINS].map((d) => d.toLowerCase()))
+  }
+  return new Set<string>([...Object.values(SITE_DOMAINS), ...TEAM_DOMAINS].map((d) => d.toLowerCase()))
+}
 const SYSTEM_SENDER = /^(mailer-daemon|postmaster|no-?reply|do-?not-?reply|notifications?|bounces?|calendar-notification|service)@/i
 
 const ROW_CAP = 60_000
@@ -316,7 +336,7 @@ export async function buildFollowups(member: Member, day: string): Promise<Follo
   type In = { at: string; sessionId: string; siteId: string; via: 'email' | 'whatsapp'; from: string; snippet: string }
   const ins: In[] = []
   const seenIn = new Set<string>()
-  const ourDomains = new Set<string>([...Object.values(SITE_DOMAINS), ...TEAM_DOMAINS].map((d) => d.toLowerCase()))
+  const ourDomains = ownMailDomains(member.workspace)
   // An agent's login by the part before the @, so stevehayes@<any site> is
   // counted under the one Steve.
   const loginByLocal = new Map<string, string>()

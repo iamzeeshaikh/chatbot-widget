@@ -10,7 +10,9 @@ export const maxDuration = 60
 // Daily follow-ups: what went out, what came back and who is waiting, for one
 // Karachi day (?day=YYYY-MM-DD, default today). Admin-only and limited to the
 // member's own sites, like the performance report it sits beside — it shows
-// every agent's numbers. Packaging only: it reads the follow-up bot's ledger.
+// every agent's numbers. Gated on 'followups', which was split out of
+// 'quotebot' (2026-12-03) so a workspace can carry this page without the
+// assistant's admin run and test-send routes.
 // The read is a fortnight of mail bodies, so one result is kept for three
 // minutes per site scope and day (the Refresh button asks for ?fresh=1).
 const CACHE_MS = 3 * 60_000
@@ -20,7 +22,7 @@ export async function GET(req: NextRequest) {
   const member = await getMember(req)
   if (!member) return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
   if (member.role !== 'admin') return NextResponse.json({ error: 'forbidden' }, { status: 403 })
-  if (!hasFeature(member.workspace, 'quotebot')) {
+  if (!hasFeature(member.workspace, 'followups')) {
     return NextResponse.json({ error: 'Follow-ups are not enabled for this workspace' }, { status: 403 })
   }
   try {

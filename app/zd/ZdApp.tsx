@@ -15,6 +15,7 @@ import {
   LayoutDashboard, MessageSquare, Users, Inbox, KanbanSquare, CheckSquare, BarChart3, UserCog, LogOut, Volume2, VolumeX, Bell, BellOff,
   Paperclip, Send, Search, UserRound, Globe, Monitor, MapPin, Clock, FileText, X, ChevronRight, Contact, CircleDollarSign, Undo2,
   Bot, BotOff, UserCheck, Network, LogIn, Eye,
+  Tally5, MailCheck, GraduationCap, Target, Hammer,
 } from 'lucide-react'
 import { parseAttachment, isImageMime } from '@/lib/attachment'
 import { hasFeature } from '@/lib/workspaces'
@@ -35,6 +36,13 @@ import Reports from './screens/Reports'
 import Sales from './screens/Sales'
 import Team from './screens/Team'
 import Dashboard from './screens/Dashboard'
+import Billing from './screens/Billing'
+import Lessons from './screens/Lessons'
+import Followups from './screens/Followups'
+import Opportunities from './screens/Opportunities'
+import Jobs from './screens/Jobs'
+import JobDetail from './screens/JobDetail'
+import { parseJobHash } from './jobhash'
 
 interface Session { session_id: string; site_id: string; site_name: string; preview: string; last_at: string; message_count: number; last_role?: string; mode: string; lead: { name: string | null; email: string | null } | null; tags?: string[]; assignedTo?: string | null }
 interface ChatMsg { id: string; session_id: string; site_id: string; role: string; message: string; created_at: string; author?: string | null }
@@ -51,9 +59,18 @@ interface VisitorDetail {
 
 interface TeamAgent { email: string; online: boolean; lastSeen: string | null }
 
-type Section = 'home' | 'chats' | 'visitors' | 'leads' | 'inbox' | 'pipeline' | 'tasks' | 'lost' | 'reports' | 'sales' | 'team' | 'lead'
+type Section = 'home' | 'chats' | 'visitors' | 'leads' | 'inbox' | 'pipeline' | 'tasks' | 'lost' | 'reports' | 'sales' | 'opportunities' | 'jobs' | 'job' | 'leadcount' | 'followups' | 'lessons' | 'team' | 'lead'
 type View = 'unassigned' | 'mine' | 'all' | 'live'
-const SECTIONS: readonly Section[] = ['home', 'chats', 'visitors', 'leads', 'inbox', 'pipeline', 'tasks', 'lost', 'reports', 'sales', 'team']
+const SECTIONS: readonly Section[] = ['home', 'chats', 'visitors', 'leads', 'inbox', 'pipeline', 'tasks', 'lost', 'reports', 'sales', 'opportunities', 'jobs', 'leadcount', 'followups', 'lessons', 'team']
+
+/** The site's own icon beside its name; nothing at all when it will not load. */
+function SiteIcon({ siteId }: { siteId: string }) {
+  const [failed, setFailed] = useState(false)
+  if (failed || !siteId) return null
+  // eslint-disable-next-line @next/next/no-img-element
+  return <img src={`/api/site-icon/${encodeURIComponent(siteId)}`} alt="" width={14} height={14} onError={() => setFailed(true)}
+    className="inline-block h-3.5 w-3.5 shrink-0 rounded-sm object-contain align-[-2px]" />
+}
 
 const visitorName = (s: Session) => s.lead?.name || s.lead?.email || `Visitor ${s.session_id.slice(-4).toUpperCase()}`
 
@@ -95,15 +112,17 @@ function parseCapture(message: string | null): { email: string | null; name: str
 // awayAlert in app/page.tsx. Cleared the moment the tab is looked at again.
 let awayUnread = 0
 let awayBaseTitle = ''
-function awayAlert(title: string, body: string) {
+function awayAlert(title: string, body: string, hash?: string) {
   if (typeof document === 'undefined' || !document.hidden) return
   awayUnread += 1
   if (!awayBaseTitle) awayBaseTitle = document.title.replace(/^\(\d+\)\s*/, '')
   document.title = `(${awayUnread}) ${awayBaseTitle}`
   try {
     if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-      const n = new Notification(title, { body, tag: 'zeedesk-away', icon: '/icon.svg' })
-      n.onclick = () => { window.focus(); n.close() }
+      // The desk's own mark: /icon.svg is the other dashboards' icon.
+      const n = new Notification(title, { body, tag: 'zeedesk-away', icon: '/zd-icons/icon.svg' })
+      // Clicking it opens the screen it is about, not just the tab.
+      n.onclick = () => { window.focus(); if (hash) window.location.hash = hash; n.close() }
     }
   } catch { /* a browser that refuses is not worth breaking the poll over */ }
 }
@@ -118,12 +137,15 @@ function awayClear() {
 // opens Sales with a new sale started from that lead.
 // #chats/<session id> opens that conversation, so a chat can be reloaded,
 // bookmarked or opened in a second tab.
-function readHash(): { section: Section; leadId: string; chatId: string } {
+function readHash(): { section: Section; leadId: string; chatId: string; jobId?: string } {
   const h = typeof window === 'undefined' ? '' : window.location.hash.replace(/^#/, '')
   const safe = (v: string) => { try { return decodeURIComponent(v) } catch { return '' } }
   if (h.startsWith('lead/')) { const id = safe(h.slice(5)); if (id) return { section: 'lead', leadId: id, chatId: '' } }
   if (h.startsWith('sales/lead/')) return { section: 'sales', leadId: safe(h.slice(11)), chatId: '' }
   if (h.startsWith('chats/')) return { section: 'chats', leadId: '', chatId: safe(h.slice(6)) }
+  // #jobs is the boards, #job/<id> one job (a job's notification links there).
+  const job = parseJobHash(h)
+  if (job) return { section: job.screen, leadId: '', chatId: '', jobId: job.screen === 'job' ? job.jobId : '' }
   return { section: (SECTIONS as readonly string[]).includes(h) ? (h as Section) : 'home', leadId: '', chatId: '' }
 }
 
@@ -155,7 +177,9 @@ export default function ZdApp() {
   const [me, setMe] = useState<Me | null>(null)
   const [section, setSectionState] = useState<Section>('home')
   const [leadId, setLeadId] = useState('')
+  const [jobId, setJobId] = useState('')
   const backTo = useRef<Section>('leads')
+  const backJob = useRef('')
   const [sessions, setSessions] = useState<Session[]>([])
   const [loaded, setLoaded] = useState(false)
   const [view, setView] = useState<View>('unassigned')
@@ -245,7 +269,7 @@ export default function ZdApp() {
   useEffect(() => {
     const sync = () => {
       const h = readHash()
-      setSectionState(h.section); setLeadId(h.leadId)
+      setSectionState(h.section); setLeadId(h.leadId); setJobId(h.jobId ?? '')
       if (h.chatId) openChat(h.chatId)
       // Back on Chats with a conversation still open: the address names it again.
       else if (h.section === 'chats' && openRef.current) window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#chats/${encodeURIComponent(openRef.current)}`)
@@ -258,8 +282,9 @@ export default function ZdApp() {
   }, [openChat])
   const setSection = useCallback((next: Section) => { window.location.hash = next === 'home' ? '' : next }, [])
   const openLead = useCallback((recordId: string) => {
-    const from = readHash().section
-    if (from !== 'lead') backTo.current = from
+    const at = readHash()
+    const from = at.section
+    if (from !== 'lead') { backTo.current = from; backJob.current = from === 'job' ? (at.jobId ?? '') : '' }
     window.location.hash = `lead/${encodeURIComponent(recordId)}`
   }, [])
 
@@ -280,7 +305,7 @@ export default function ZdApp() {
     if (fresh) {
       if (soundRef.current) chatDing()
       const who = list.find((x) => x.last_role === 'user')
-      awayAlert('New message from a customer', who ? `${who.lead?.name || who.lead?.email || 'A visitor'} · ${who.site_name}` : 'Someone is waiting for a reply')
+      awayAlert('New message from a customer', who ? `${who.lead?.name || who.lead?.email || 'A visitor'} · ${who.site_name}` : 'Someone is waiting for a reply', who ? `chats/${encodeURIComponent(who.session_id)}` : 'chats')
     }
     seeded.current = true
     if (typeof data.bot_enabled === 'boolean') setBotEnabled(data.bot_enabled)
@@ -406,7 +431,7 @@ export default function ZdApp() {
     const arrivals = list.filter((v) => !prevVisitorIds.current.has(v.session_id))
     if (visitorsSeeded.current && arrivals.length > 0) {
       if (soundRef.current) visitorDing()
-      awayAlert(arrivals.length === 1 ? 'Someone is on your site' : `${arrivals.length} visitors are on your sites`, arrivals[0].site_name || 'A visitor just arrived')
+      awayAlert(arrivals.length === 1 ? 'Someone is on your site' : `${arrivals.length} visitors are on your sites`, arrivals[0].site_name || 'A visitor just arrived', 'visitors')
     }
     visitorsSeeded.current = true
     prevVisitorIds.current = new Set(list.map((v) => v.session_id))
@@ -443,8 +468,8 @@ export default function ZdApp() {
       const before = prevCounts.current
       if (before && (unread > before.unread || wa > before.wa)) {
         if (soundRef.current) replyDing()
-        if (unread > before.unread) awayAlert('A customer replied by email', `${unread} repl${unread === 1 ? 'y' : 'ies'} waiting on you`)
-        else awayAlert('A customer wrote on WhatsApp', `${wa} conversation${wa === 1 ? '' : 's'} waiting on a reply`)
+        if (unread > before.unread) awayAlert('A customer replied by email', `${unread} repl${unread === 1 ? 'y' : 'ies'} waiting on you`, 'inbox')
+        else awayAlert('A customer wrote on WhatsApp', `${wa} conversation${wa === 1 ? '' : 's'} waiting on a reply`, 'inbox')
       }
       prevCounts.current = { unread, wa }
       setCounts({ tasks: n(d.count), overdue: n(d.overdue), unread, wa })
@@ -473,6 +498,12 @@ export default function ZdApp() {
     if (!me) return
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') { e.preventDefault(); setSearching((v) => !v) }
+      // "/" opens search too, unless the person is typing somewhere.
+      if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        const t = e.target as HTMLElement | null
+        if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return
+        e.preventDefault(); setSearching(true)
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -693,6 +724,11 @@ export default function ZdApp() {
         {hasFeature(ws, 'lost') && <RailButton href="#lost" icon={<Undo2 size={20} />} label="Lost leads" text="Lost" active={section === 'lost'} onClick={() => setSection('lost')} />}
         {hasFeature(ws, 'reports') && <RailButton href="#reports" icon={<BarChart3 size={20} />} label="Reports" text="Reports" active={section === 'reports'} onClick={() => setSection('reports')} />}
         {me.role === 'admin' && <RailButton href="#sales" icon={<CircleDollarSign size={20} />} label="Sales" text="Sales" active={section === 'sales'} onClick={() => setSection('sales')} />}
+        {hasFeature(ws, 'opportunities') && !me.ownLeadsOnly && <RailButton href="#opportunities" icon={<Target size={20} />} label="Opportunities: who is waiting, what can close this month" text="Deals" active={section === 'opportunities'} onClick={() => setSection('opportunities')} />}
+        {hasFeature(ws, 'jobs') && <RailButton href="#jobs" icon={<Hammer size={20} />} label="Jobs: design, estimation and production work" text="Jobs" active={section === 'jobs' || section === 'job'} onClick={() => setSection('jobs')} />}
+        {me.role === 'admin' && <RailButton href="#leadcount" icon={<Tally5 size={20} />} label="Lead count: the month's leads by site" text="Count" active={section === 'leadcount'} onClick={() => setSection('leadcount')} />}
+        {me.role === 'admin' && hasFeature(ws, 'followups') && <RailButton href="#followups" icon={<MailCheck size={20} />} label="Daily follow-ups" text="Follow-ups" active={section === 'followups'} onClick={() => setSection('followups')} />}
+        {me.role === 'admin' && hasFeature(ws, 'botlessons') && <RailButton href="#lessons" icon={<GraduationCap size={20} />} label="Assistant lessons" text="Lessons" active={section === 'lessons'} onClick={() => setSection('lessons')} />}
         <div className="flex-1" />
         <RailButton icon={<UserCheck size={20} />} label={`Who is online: ${online} of ${team.length} teammate${team.length === 1 ? '' : 's'}`} text={`${online} online`} active={showTeam} expanded={showTeam} onClick={() => setShowTeam((v) => !v)} />
         <RailButton href="#team" icon={<UserCog size={20} />} label={me.role === 'admin' ? 'Team and settings' : 'Your profile'} text={me.role === 'admin' ? 'Team' : 'Profile'} active={section === 'team'} onClick={() => setSection('team')} />
@@ -802,7 +838,7 @@ export default function ZdApp() {
                       </span>
                       <span className="block truncate text-[12px] text-[#68737d]">{s.preview || 'No messages yet'}</span>
                       <span className="mt-1 flex items-center gap-1.5 text-[11px] text-[#87929d]">
-                        <span className="truncate">{s.site_name}</span>
+                        <SiteIcon siteId={s.site_id} /><span className="truncate">{s.site_name}</span>
                         {s.mode === 'bot' && botEnabled !== false && <span className="shrink-0 px-1.5 rounded bg-[#e9ebed] text-[#68737d]" title="The assistant is answering this chat">Assistant</span>}
                         {s.lead && <span className="shrink-0 px-1.5 rounded bg-[#edf8f4] text-[#038153]" title="This visitor left their contact details">Lead</span>}
                         {visitors.some((v) => v.session_id === s.session_id) && <span className="shrink-0 inline-flex items-center gap-1 text-[#038153]" title="This visitor is on the site right now"><span className="h-1.5 w-1.5 rounded-full bg-[#038153]" aria-hidden />live</span>}
@@ -831,7 +867,7 @@ export default function ZdApp() {
                   <Avatar label={visitorName(open)} size={36} />
                   <div className="min-w-0">
                     <p className="font-semibold truncate" title={`Chat ${open.session_id}`}>{visitorName(open)}</p>
-                    <p className="text-[12px] text-[#68737d] truncate" title={open.assignedTo ? `Assigned to ${open.assignedTo}` : undefined}>{open.site_name}{open.assignedTo ? ` · ${open.assignedTo === me.email ? 'Assigned to you' : `With ${short(open.assignedTo)}`}` : ' · Unassigned'}{openLive ? ' · on the site now' : ''}</p>
+                    <p className="text-[12px] text-[#68737d] truncate" title={open.assignedTo ? `Assigned to ${open.assignedTo}` : undefined}><SiteIcon siteId={open.site_id} />{' '}{open.site_name}{open.assignedTo ? ` · ${open.assignedTo === me.email ? 'Assigned to you' : `With ${short(open.assignedTo)}`}` : ' · Unassigned'}{openLive ? ' · on the site now' : ''}</p>
                   </div>
                   <div className="ml-auto flex items-center gap-2">
                     {/* With the assistant switched off for the desk there is nothing to join or hand back to. */}
@@ -1041,13 +1077,19 @@ export default function ZdApp() {
 
       {section === 'leads' && <LeadsList key={leadsPreset?.n ?? 0} me={me} openLead={openLead} openChat={openChatWithHint} preset={leadsPreset?.preset} />}
 
-      {section === 'lead' && leadId && <LeadRecord key={leadId} me={me} recordId={leadId} openLead={openLead} openChat={openChatFromScreen} onBack={() => setSection(backTo.current)} />}
+      {section === 'lead' && leadId && <LeadRecord key={leadId} me={me} recordId={leadId} openLead={openLead} openChat={openChatFromScreen} onBack={() => { if (backTo.current === 'job' && backJob.current) window.location.hash = `job/${encodeURIComponent(backJob.current)}`; else setSection(backTo.current) }} />}
       {section === 'inbox' && hasFeature(ws, 'email') && <InboxScreen {...screen} />}
       {section === 'pipeline' && hasFeature(ws, 'pipeline') && <Pipeline {...screen} />}
       {section === 'tasks' && hasFeature(ws, 'tasks') && <Tasks {...screen} />}
       {section === 'lost' && hasFeature(ws, 'lost') && <Lost {...screen} />}
       {section === 'reports' && hasFeature(ws, 'reports') && <Reports {...screen} />}
       {section === 'sales' && <Sales {...screen} fromLead={leadId || undefined} />}
+      {section === 'opportunities' && hasFeature(ws, 'opportunities') && <Opportunities {...screen} />}
+      {section === 'jobs' && hasFeature(ws, 'jobs') && <Jobs {...screen} />}
+      {section === 'job' && jobId && hasFeature(ws, 'jobs') && <JobDetail key={jobId} {...screen} jobId={jobId} />}
+      {section === 'leadcount' && <Billing {...screen} />}
+      {section === 'followups' && hasFeature(ws, 'followups') && <Followups {...screen} />}
+      {section === 'lessons' && hasFeature(ws, 'botlessons') && <Lessons {...screen} />}
       {section === 'team' && <Team {...screen} />}
       {searching && <SearchPalette onClose={() => setSearching(false)} openLead={openLead} openChat={openChatWithHint} />}
     </div>

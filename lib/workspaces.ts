@@ -235,7 +235,7 @@ export function workspaceSites(ws: Workspace): string[] {
 // 'trafficdetail' (2026-10-21) — clicking a site in the Overview's "Traffic by
 // site" modal breaks that site's visits down by country, source, page and
 // device. Packaging only, as asked.
-export type WorkspaceFeature = 'records' | 'pipeline' | 'tasks' | 'reports' | 'email' | 'reminders' | 'chatpdf' | 'contactprivacy' | 'telephony' | 'calls' | 'whatsapp' | 'sales' | 'quotebot' | 'jobs' | 'opportunities' | 'trafficdetail' | 'lost' | 'wabot' | 'watemplates' | 'askops' | 'leadtier'
+export type WorkspaceFeature = 'records' | 'pipeline' | 'tasks' | 'reports' | 'email' | 'reminders' | 'chatpdf' | 'contactprivacy' | 'telephony' | 'calls' | 'whatsapp' | 'sales' | 'quotebot' | 'jobs' | 'opportunities' | 'trafficdetail' | 'lost' | 'wabot' | 'watemplates' | 'askops' | 'leadtier' | 'followups' | 'botlessons' | 'firstreply'
 
 const WORKSPACE_FEATURES: Record<Workspace, ReadonlySet<WorkspaceFeature>> = {
   // 'sales' (2026-09-16): each business keeps its own sales ledger — Model Town
@@ -249,7 +249,12 @@ const WORKSPACE_FEATURES: Record<Workspace, ReadonlySet<WorkspaceFeature>> = {
     // (lib/askops.ts). Packaging only, as the owner asked.
     'askops',
     // Lead quality tiers set by the sales person (2026-12-01, lib/leadtier.ts).
-    'leadtier']),
+    'leadtier',
+    // Split out of 'quotebot' (2026-12-03) so a workspace can have these three
+    // screens without the assistant's admin run/test-send routes: the Daily
+    // follow-ups page, the assistant-lessons page, and the "First response"
+    // column on the leads table.
+    'followups', 'botlessons', 'firstreply']),
   // Sports carries the CRM as of 2026-08-29, at the user's request. The reason
   // it did not before was that it had nothing to run a CRM on: chat had been off
   // on all five sites since 2026-08-05 and the workspace had produced one lead
@@ -293,7 +298,17 @@ const WORKSPACE_FEATURES: Record<Workspace, ReadonlySet<WorkspaceFeature>> = {
   // files a paid invoice in the ledger of the workspace its lead belongs to.
   // 'calls' (2026-11-25): its own line, +1 412 504 7473 (TWILIO_ZEEDESK_PHONE_NUMBER),
   // the same number its WhatsApp runs on at Meta.
-  zeedesk: new Set<WorkspaceFeature>(['records', 'pipeline', 'tasks', 'reports', 'email', 'reminders', 'trafficdetail', 'whatsapp', 'calls', 'sales', 'watemplates', 'lost']),
+  // 2026-12-03 (owner: everything the packaging dashboard has, ZeeDesk has too):
+  // 'leadtier', and the three split out of 'quotebot' above ('followups',
+  // 'botlessons', 'firstreply'). Each one's routes read only the member's own
+  // workspace. 'quotebot' and 'telephony' themselves stay off: the first opens
+  // admin run/test-send routes, the second would send ZeeDesk's WhatsApp
+  // through Twilio instead of its own Meta line.
+  zeedesk: new Set<WorkspaceFeature>(['records', 'pipeline', 'tasks', 'reports', 'email', 'reminders', 'trafficdetail', 'whatsapp', 'calls', 'sales', 'watemplates', 'lost',
+    'leadtier', 'followups', 'botlessons', 'firstreply',
+    // Jobs and Opportunities read the caller's own ledger, roster and sites
+    // since lib/oppteam.ts and the workspace-scoped job store (2026-12-03).
+    'jobs', 'opportunities']),
 }
 
 export function hasFeature(ws: Workspace, feature: WorkspaceFeature): boolean {

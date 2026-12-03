@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 import { dateDividerLabel, formatDateTime, formatDueLabel, formatShortDateTime, formatTime, timeAgo } from '@/lib/datetime'
 import { hasFeature, type Workspace } from '@/lib/workspaces'
+import LeadJobs from './LeadJobs'
 import {
   CRM_CURRENCIES, CRM_STAGE_LABEL, CURRENCY_SYMBOL, formatMoney, isDeadStage, stagesForWorkspace,
   type CrmCurrency, type CrmStage,
@@ -35,11 +36,12 @@ import {
   Avatar, BTN_DANGER, BTN_PLAIN, BTN_PRIMARY, CARD, Chip, Drawer, Empty, INPUT, LABEL, Notice, PageLink, TEXTAREA, postJson, short,
   type ZdScreenProps,
 } from '../ui'
-import LeadInvoices from './LeadInvoices'
+import LeadInvoices, { CopyBtn } from './LeadInvoices'
 import LeadQuote from './LeadQuote'
 import RichEditor from '../RichEditor'
 import WaTemplates from '../WaTemplates'
 import WaAssistant from '../WaAssistant'
+import { LeadTierControl } from '../LeadTier'
 import { VOICE_NOTE_NAME, VoiceBar, VoiceButton, useVoiceNote } from '../WaVoice'
 import { requestBrowserCall, watchSoftphoneReady } from '@/lib/softphonebus'
 import { plainToHtml } from '@/lib/richtext'
@@ -95,6 +97,22 @@ const WA_STATE_LABEL: Record<string, string> = {
   unknown: 'WhatsApp not confirmed yet',
 }
 
+// True while the person is part-way through writing something on this screen:
+// the cursor is in a text box, a form or dialog is open (a contact detail or a
+// note being edited, a new task, an invoice, a quote, a reason), or the note
+// box holds text that is not saved yet. The background refresh waits for it.
+const NOT_TYPED_INTO = new Set(['checkbox', 'radio', 'button', 'submit', 'reset', 'file', 'range', 'color', 'image', 'hidden'])
+function midEdit(root: HTMLElement | null): boolean {
+  if (!root) return false
+  const el = document.activeElement
+  if (el instanceof HTMLElement && root.contains(el)) {
+    if (el.isContentEditable || el instanceof HTMLTextAreaElement) return true
+    if (el instanceof HTMLInputElement && !NOT_TYPED_INTO.has(el.type)) return true
+  }
+  if (root.querySelector('[role="dialog"], input[id^="zd-contact-"], textarea[aria-label="Edit note"], #zd-task-title, #zd-tier-note')) return true
+  return !!root.querySelector<HTMLTextAreaElement>('#zd-panel-note textarea')?.value.trim()
+}
+
 function stageTone(stage: CrmStage): 'grey' | 'blue' | 'green' | 'red' | 'amber' {
   if (stage === 'won') return 'green'
   if (isDeadStage(stage)) return 'red'
@@ -114,6 +132,7 @@ function RecordView({ me, openLead, openChat, id, onBack }: ZdScreenProps & { id
   const canEmail = hasFeature(ws, 'email')
   const canWa = hasFeature(ws, 'whatsapp')
   const canCall = hasFeature(ws, 'calls')
+  const canTier = hasFeature(ws, 'leadtier')
   const [calling, setCalling] = useState(false)
   const [callNote, setCallNote] = useState<{ text: string; bad: boolean } | null>(null)
   // Whether this tab can carry the call itself. Watched, because the phone
@@ -151,6 +170,8 @@ function RecordView({ me, openLead, openChat, id, onBack }: ZdScreenProps & { id
   const [backPath] = useState(() => (typeof window === 'undefined' ? '/' : window.location.pathname + window.location.search))
 
   const pane = useRef<HTMLDivElement | null>(null)
+  // The whole record screen, so the refresh can tell whether the person is typing in it.
+  const screen = useRef<HTMLElement | null>(null)
   // True when the history should jump to its newest entry on the next paint:
   // on first load and after the agent adds something themselves. A background
   // refresh never moves what they are reading.
@@ -180,9 +201,21 @@ function RecordView({ me, openLead, openChat, id, onBack }: ZdScreenProps & { id
 
   // Live updates: one small request every 20 seconds, and the record itself is
   // fetched again only when something on this lead has changed.
+  //
+  // A change that arrives while the person is typing is held back, never
+  // dropped: a refresh must not take a half-written note, field or form away
+  // from under them. It lands shortly after they leave the box, or on the next
+  // check once nothing is being written.
   useEffect(() => {
     let alive = true
     let seen: string | null = null
+    let held: string | null = null
+    let settle: ReturnType<typeof setTimeout> | null = null
+    const deliver = () => {
+      if (!alive || held === null || midEdit(screen.current)) return
+      seen = held; held = null
+      void load()
+    }
     const check = async () => {
       if (!alive || document.hidden) return
       try {
@@ -192,14 +225,24 @@ function RecordView({ me, openLead, openChat, id, onBack }: ZdScreenProps & { id
         const v = typeof d?.lead === 'string' ? d.lead : null
         if (v === null) return
         if (seen === null) { seen = v; return }
-        if (v !== seen) { seen = v; void load() }
+        if (v !== seen) { held = v; deliver() }
       } catch { /* a missed check is harmless; the next one catches up */ }
     }
     void check()
     const timer = setInterval(check, 20000)
     const onVisible = () => { if (!document.hidden) void check() }
+    // Focus has left a box: give it a moment to land somewhere, then look again.
+    const onFocusOut = () => {
+      if (held === null) return
+      if (settle) clearTimeout(settle)
+      settle = setTimeout(deliver, 500)
+    }
     document.addEventListener('visibilitychange', onVisible)
-    return () => { alive = false; clearInterval(timer); document.removeEventListener('visibilitychange', onVisible) }
+    document.addEventListener('focusout', onFocusOut)
+    return () => {
+      alive = false; clearInterval(timer); if (settle) clearTimeout(settle)
+      document.removeEventListener('visibilitychange', onVisible); document.removeEventListener('focusout', onFocusOut)
+    }
   }, [id, load])
 
   const hasSentEmail = !!record?.timeline.some((e) => e.kind === 'email')
@@ -482,7 +525,7 @@ function RecordView({ me, openLead, openChat, id, onBack }: ZdScreenProps & { id
   }
 
   return (
-    <main className="flex-1 min-w-0 min-h-0 h-full flex flex-col bg-white text-[13px] text-[#2f3941]">
+    <main ref={screen} className="flex-1 min-w-0 min-h-0 h-full flex flex-col bg-white text-[13px] text-[#2f3941]">
       {/* ── Header strip ── */}
       <header className="shrink-0 min-h-[60px] px-4 py-2 flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-[#d8dcde]">
         <button type="button" onClick={onBack} className={BTN_PLAIN}><ArrowLeft size={15} aria-hidden />Back</button>
@@ -589,6 +632,7 @@ function RecordView({ me, openLead, openChat, id, onBack }: ZdScreenProps & { id
               </select>
               <Notice text={ownerErr} bad />
             </div>
+            {canTier && <LeadTierControl leadId={record.id} onChanged={() => { void load() }} />}
             <div>
               <label htmlFor="zd-site" className={LABEL}>Site</label>
               {record.siteChoices.length > 1 ? (
@@ -733,6 +777,8 @@ function RecordView({ me, openLead, openChat, id, onBack }: ZdScreenProps & { id
           )}
 
           <LeadInvoices leadId={record.id} stage={record.stage} contactsHidden={record.contactsHidden} />
+
+          {hasFeature(ws, 'jobs') && <LeadJobs leadId={record.id} me={me} leadName={record.contact.name || undefined} />}
 
           <section aria-label="Visit details">
             <h2 className={SECTION}>Visit details</h2>
@@ -1018,6 +1064,8 @@ function EditableField({ label, value, placeholder, href, locked, edited, captur
           ? href ? <a href={href} className={`${LINK} break-all`}>{value}</a> : <p className="break-words">{value}</p>
           : <p className="text-[#87929d]">Not given</p>}
       </div>
+      {/* Never where the value is hidden from this member: what is on screen is a mask. */}
+      {value && !locked && <CopyBtn value={value} label={`Copy ${label.toLowerCase()}`} bare />}
       {locked
         ? <span className="mt-1 text-[#87929d]" title="Contact details are hidden for your account. Emails you send still reach the customer."><Lock size={14} aria-label="Hidden for your account" /></span>
         : <button type="button" onClick={() => { setDraft(value); setErr(''); setEditing(true) }} className={ICON_BTN} aria-label={`Edit ${label.toLowerCase()}`} title={`Edit ${label.toLowerCase()}`}><Pencil size={14} /></button>}
@@ -2116,15 +2164,15 @@ function TaskRow({ task, people, me, isAdmin, busy, onToggle, onReassign, onDele
           <button type="button" disabled={busy} onClick={() => setConfirming(true)} className={ICON_BTN} aria-label={`Delete: ${task.title}`} title="Delete this task"><Trash2 size={14} /></button>
         )}
       </div>
-      {!done && (
-        <div className="mt-1.5 pl-[26px]">
-          <select value={task.assignee} disabled={busy} onChange={(e) => onReassign(task, e.target.value)} aria-label={`Assigned to, for: ${task.title}`}
-            className="h-7 max-w-full px-1.5 rounded-md bg-white border border-[#d8dcde] text-[12px] cursor-pointer outline-none focus:border-[#1f73b7] disabled:opacity-50">
-            {!people.includes(task.assignee) && <option value={task.assignee}>{short(task.assignee) || 'Unassigned'}</option>}
-            {people.map((m) => <option key={m} value={m}>{short(m)}{m === me ? ' (you)' : ''}</option>)}
-          </select>
-        </div>
-      )}
+      {/* A finished task can be handed over too, so the record shows who it belongs to. */}
+      <div className="mt-1.5 pl-[26px]">
+        <select value={task.assignee} disabled={busy} onChange={(e) => onReassign(task, e.target.value)} aria-label={`Assigned to, for: ${task.title}`}
+          title={done ? 'Change who this finished task is assigned to' : undefined}
+          className="h-7 max-w-full px-1.5 rounded-md bg-white border border-[#d8dcde] text-[12px] cursor-pointer outline-none focus:border-[#1f73b7] disabled:opacity-50">
+          {!people.includes(task.assignee) && <option value={task.assignee}>{short(task.assignee) || 'Unassigned'}</option>}
+          {people.map((m) => <option key={m} value={m}>{short(m)}{m === me ? ' (you)' : ''}</option>)}
+        </select>
+      </div>
       {confirming && (
         <div className="mt-2 pl-[26px] flex flex-wrap items-center gap-2" role="group" aria-label="Confirm deleting this task">
           <span className="text-[12px]">Delete this task?</span>

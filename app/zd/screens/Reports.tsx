@@ -27,7 +27,9 @@ import { hasFeature, isWorkspace } from '@/lib/workspaces'
 import { CRM_STAGE_LABEL, isCrmStage } from '@/lib/crm'
 import type { AgentRow as ReportAgent, DayRow, Metrics, ReportData, SiteRow } from '@/lib/report'
 import type { Count, SiteTrafficDetail } from '@/lib/trafficdetail'
+import type { TierCell, TierKey, TierReport, TierRow } from '@/lib/tierreport'
 import { Avatar, BTN_PLAIN, CARD, Chip, Drawer, Empty, INPUT, Notice, PageHead, short, type ZdScreenProps } from '../ui'
+import { serverText } from '../serverText'
 
 // ── What the endpoints return ────────────────────────────────────────────────
 interface Lead {
@@ -98,7 +100,7 @@ function useApi<T>(url: string | null, nonce = 0): Api<T> {
       const body = await r.json().catch(() => null)
       if (!live) return
       if (r.status === 403) setRes({ key, status: 'forbidden', data: null, error: '' })
-      else if (!r.ok) setRes({ key, status: 'error', data: null, error: body?.error || 'The server could not answer. Try again.' })
+      else if (!r.ok) setRes({ key, status: 'error', data: null, error: serverText(body?.error, 'The server could not answer. Try again.') })
       else setRes({ key, status: 'ok', data: body as T, error: '' })
     }).catch(() => { if (live) setRes({ key, status: 'error', data: null, error: 'Could not reach the server. Check your connection and try again.' }) })
     return () => { live = false }
@@ -554,6 +556,8 @@ export default function Reports({ me, openLead, openChat }: ZdScreenProps) {
 
   const showLeads = (title: string, list: Lead[]) => setOpen({ kind: 'leads', title, leads: list })
   const canDrill = isWorkspace(me.workspace) && hasFeature(me.workspace, 'trafficdetail')
+  // Lead quality is a month's figure: the card opens on the month the chosen range ends in.
+  const canTier = admin && isWorkspace(me.workspace) && hasFeature(me.workspace, 'leadtier')
   const noSites = sites.status === 'ok' && (sites.data?.sites.length ?? 0) === 0
   const rangeText = range ? describeRange(range) : 'Pick a start and an end date'
 
@@ -622,7 +626,8 @@ export default function Reports({ me, openLead, openChat }: ZdScreenProps) {
         )}
 
         {span && tab === 'month' && (
-          <MonthTab admin={admin} report={report} query={reportQuery} fileStem={`${me.workspace}-report-${span.from}-to-${span.to}`} />
+          <MonthTab admin={admin} report={report} query={reportQuery} fileStem={`${me.workspace}-report-${span.from}-to-${span.to}`}
+            tierMonth={canTier ? span.to.slice(0, 7) : null} nonce={nonce} />
         )}
       </div>
 
@@ -1153,7 +1158,12 @@ function metricCols<T extends Metrics>(first: Col<T>, show: { checkout: boolean;
   ]
 }
 
-function MonthTab({ admin, report, query, fileStem }: { admin: boolean; report: Api<ReportData>; query: string; fileStem: string }) {
+function MonthTab({ admin, report, query, fileStem, tierMonth, nonce }: {
+  admin: boolean; report: Api<ReportData>; query: string; fileStem: string
+  /** The month the lead quality card opens on, or null where the workspace does not carry lead quality. */
+  tierMonth: string | null
+  nonce: number
+}) {
   const [leadsSite, setLeadsSite] = useState('')
   const [busy, setBusy] = useState('')
   const [failed, setFailed] = useState('')
@@ -1174,7 +1184,7 @@ function MonthTab({ admin, report, query, fileStem }: { admin: boolean; report: 
     setBusy(format); setFailed('')
     try {
       const res = await fetch(`/api/admin/report?${query}&format=${format}${extra}`)
-      if (!res.ok) { setFailed((await res.json().catch(() => null))?.error || 'That file could not be built. Try again.'); return }
+      if (!res.ok) { setFailed(serverText((await res.json().catch(() => null))?.error, 'That file could not be built. Try again.')); return }
       const url = URL.createObjectURL(await res.blob())
       const a = document.createElement('a')
       a.href = url; a.download = name
@@ -1249,6 +1259,8 @@ function MonthTab({ admin, report, query, fileStem }: { admin: boolean; report: 
         Visitors are chat widget sessions with automated bursts removed. Leads include quote requests that arrive by email without a chat, so the share of chats can pass 100%.
       </p>
 
+      {tierMonth && <TierReportCard key={tierMonth} startMonth={tierMonth} nonce={nonce} />}
+
       <Section title="Per agent" sub="A chat two agents replied in is credited to both, so these totals can exceed the workspace figure">
         <SortTable label="Per agent" cols={agentCols} rows={data?.agents ?? []} rowKey={(a) => a.email} initial={{ key: 'chats', dir: 'desc' }} loading={loading}
           empty="No agents in this workspace yet."
@@ -1268,5 +1280,102 @@ function MonthTab({ admin, report, query, fileStem }: { admin: boolean; report: 
           empty="No days to show for this range." foot={t ? footOf(t, 'Total') : null} />
       </Section>
     </>
+  )
+}
+
+// ── Lead quality ─────────────────────────────────────────────────────────────
+// The month's leads by the tier the sales people gave them, per agent and per
+// site, and what became of each tier. /api/admin/tier-report builds it for the
+// admin's own sites and refuses everyone else; a refusal leaves the card out.
+// It counts whole months, so it carries its own month menu and says which
+// month it shows rather than pretending to follow a seven-day range.
+
+const TIER_COLS: { k: TierKey; label: string }[] = [
+  { k: 't1', label: 'Tier 1' }, { k: 't2', label: 'Tier 2' }, { k: 't3', label: 'Tier 3' }, { k: 'unmarked', label: 'Not marked' },
+]
+const tierMonthLabel = (ym: string) => { const [y, m] = ym.split('-').map(Number); return y && m ? `${['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'][m - 1]} ${y}` : ym }
+const tierCellTitle = (c: TierCell) => (c.leads ? `${num(c.leads)} ${c.leads === 1 ? 'lead' : 'leads'}: ${c.quoted} quoted, ${c.won} won, ${c.lost} lost, ${c.open} open` : undefined)
+
+function TierReportCard({ startMonth, nonce }: { startMonth: string; nonce: number }) {
+  const thisMonth = pktDayKeyOffset(0).slice(0, 7)
+  // The last twelve months, plus the one asked for when it is older than that.
+  const months = useMemo(() => {
+    const list = Array.from({ length: 12 }, (_, i) => shiftMonth(thisMonth, -i))
+    return list.includes(startMonth) || startMonth > thisMonth ? list : [...list, startMonth]
+  }, [thisMonth, startMonth])
+  const [month, setMonth] = useState(startMonth > thisMonth ? thisMonth : startMonth)
+  const res = useApi<TierReport>(`/api/admin/tier-report?month=${month}`, nonce)
+  if (res.status === 'forbidden') return null
+  const data = res.data
+  const loading = res.status === 'loading'
+
+  const table = (title: string, first: string, rows: TierRow[], detailed: boolean) => (
+    <div>
+      <h3 className="px-4 pt-3 pb-1.5 text-[12px] font-semibold text-[#49545c]">{title}</h3>
+      <div className="overflow-x-auto">
+        <table className="w-full text-[13px]" aria-label={`Lead quality, ${title.toLowerCase()}`}>
+          <thead>
+            <tr className="bg-[#f8f9f9] text-left">
+              <th scope="col" className={TH}>{first}</th>
+              <th scope="col" className={`${TH} text-right`}>Leads</th>
+              {TIER_COLS.map((c) => <th key={c.k} scope="col" className={`${TH} text-right`}>{c.label}</th>)}
+            </tr>
+          </thead>
+          <tbody>
+            {loading
+              ? [0, 1, 2].map((i) => <tr key={i} className="border-t border-[#e9ebed]"><td className={TD}><Skel w="w-24" /></td>{[0, 1, 2, 3, 4].map((n) => <td key={n} className={`${TD} text-right`}><Skel /></td>)}</tr>)
+              : rows.length === 0
+                ? <tr className="border-t border-[#e9ebed]"><td colSpan={TIER_COLS.length + 2} className="px-4 py-6 text-center text-[#68737d]">No leads arrived in {tierMonthLabel(month)}.</td></tr>
+                : rows.map((r) => (
+                  <tr key={r.key} className="border-t border-[#e9ebed] hover:bg-[#f8f9f9]">
+                    <td className={`${TD} whitespace-nowrap align-top font-medium text-[#2f3941]`}>{detailed ? (r.key === '__unassigned__' ? 'Unassigned' : short(r.key)) : r.label}</td>
+                    <td className={`${TD} ${NUM} align-top text-[#2f3941]`}>{num(r.total)}</td>
+                    {TIER_COLS.map((c) => {
+                      const cell = r.tiers[c.k]
+                      return (
+                        <td key={c.k} className={`${TD} ${NUM} whitespace-nowrap align-top`} title={tierCellTitle(cell)}>
+                          {!cell.leads ? <span className="text-[#87929d]">0</span> : detailed
+                            ? <>{num(cell.leads)}<span className="block text-[12px] text-[#68737d]">{cell.quoted} quoted · {cell.won} won · {cell.lost} lost · {cell.open} open</span></>
+                            : num(cell.leads)}
+                        </td>
+                      )
+                    })}
+                  </tr>
+                ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )
+
+  return (
+    <Section title="Lead quality" sub={`Leads that arrived in ${tierMonthLabel(month)}, by the tier the sales person gave them`}
+      actions={
+        <select value={month} onChange={(e) => setMonth(e.target.value)} aria-label="Month for lead quality" className={`${INPUT} !w-auto !h-8 cursor-pointer`}>
+          {months.map((m) => <option key={m} value={m}>{tierMonthLabel(m)}</option>)}
+        </select>
+      }>
+      {res.status === 'error' && <div className="px-4 py-3"><Notice bad text={`The lead quality figures could not be built. ${res.error}`} /></div>}
+      {res.status !== 'error' && (
+        <>
+          {data?.capped && <div className="px-4 pt-3"><Notice bad text="This month holds more rows than one report can read, so some figures may be short." /></div>}
+          <div className="grid grid-cols-2 sm:grid-cols-5 divide-x divide-[#e9ebed] border-b border-[#e9ebed]">
+            <Tile label="Leads" loading={loading} value={data ? num(data.totals.all) : '—'} sub="Arrived in the month" />
+            {TIER_COLS.map((c) => {
+              const cell = data?.totals[c.k]
+              return <Tile key={c.k} label={c.label} loading={loading} value={cell ? num(cell.leads) : '—'} sub={cell?.leads ? `${cell.won} won · ${cell.quoted} quoted` : ''} />
+            })}
+          </div>
+          {table('Per agent (lead owner)', 'Agent', data?.agents ?? [], true)}
+          {table('Per site', 'Site', data?.sites ?? [], false)}
+          {data && (
+            <p className="px-4 py-2.5 border-t border-[#e9ebed] text-[12px] text-[#68737d]">
+              Months are counted in Pakistan time. Left out: {num(data.excluded.notALead)} marked not a lead{data.excluded.duplicate ? `, ${num(data.excluded.duplicate)} at Duplicate` : ''}{data.excluded.manufacturer ? `, ${num(data.excluded.manufacturer)} at Manufacturer` : ''}.
+              Quoted means Quote Sent, Follow-Up, Pending Design or On Hold. Lost includes No Response, Not Interested and Contact Not Successful. Open means New or Contacted.
+            </p>
+          )}
+        </>
+      )}
+    </Section>
   )
 }

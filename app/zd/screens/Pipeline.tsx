@@ -22,11 +22,14 @@ import { DATE_PRESETS, presetSince, type DatePresetKey, type CurrencyTotal, type
 import { LOST_REASONS, MAX_LOST_NOTE, type LostReason } from '@/lib/lostreasons'
 import { TASK_TYPES, TASK_TYPE_LABEL, DEFAULT_DUE_TIME, defaultDueDate, type TaskType } from '@/lib/tasks'
 import { formatDateTime, timeAgo } from '@/lib/datetime'
+import { hasFeature, isWorkspace } from '@/lib/workspaces'
 import {
   Avatar, Chip, Empty, LeadLink, Notice, PageHead, postJson, short,
   BTN_PLAIN, BTN_PRIMARY, BTN_DANGER, INPUT, LABEL,
   type ZdScreenProps,
 } from '../ui'
+import { TierChip } from '../LeadTier'
+import { serverText } from '../serverText'
 
 type Mode = 'board' | 'list'
 type Status = 'loading' | 'ok' | 'error' | 'unavailable'
@@ -158,6 +161,8 @@ export default function Pipeline({ me, openLead }: ZdScreenProps) {
   const [error, setError] = useState('')
   const [search, setSearch] = useState('')
   const narrow = useNarrow()
+  // The sales person's quality mark is drawn on a card only where the workspace carries it.
+  const showTier = isWorkspace(me.workspace) && hasFeature(me.workspace, 'leadtier')
 
   // Saved view and filters, restored before the first request so the screen
   // never loads one filter set and immediately asks again with another.
@@ -296,13 +301,13 @@ export default function Pipeline({ me, openLead }: ZdScreenProps) {
         if (!res.ok) {
           throw new Error(res.status === 403
             ? 'You do not have access to that lead’s site, so it was put back.'
-            : `${body.error || 'Could not move that lead'}. It was put back.`)
+            : `${serverText(body.error, 'Could not move that lead').replace(/[.!]+$/, '')}. It was put back.`)
         }
         written += 1
         if (body.reasonFailed) reasonFailed = String(body.reasonFailed)
       }
       await load()
-      if (reasonFailed) setError(`The lead was moved to Lost, but the reason could not be saved: ${reasonFailed}`)
+      if (reasonFailed) setError(`The lead was moved to Lost, but the reason could not be saved: ${serverText(reasonFailed, 'try adding it again from the lead record.')}`)
     } catch (err) {
       setColumns(before)
       setError(err instanceof Error ? err.message : 'Could not move that lead. It was put back.')
@@ -373,9 +378,9 @@ export default function Pipeline({ me, openLead }: ZdScreenProps) {
     try {
       const res = await fetch('/api/pipeline/bulk', postJson(body))
       const d = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(d.error || fallback)
+      if (!res.ok) throw new Error(serverText(d.error, fallback))
       await load()
-      return { applied: Number(d.applied) || 0, skipped: d.skipped ?? [], failed: d.failed ?? [], note: d.note ?? '', undo: d.undo }
+      return { applied: Number(d.applied) || 0, skipped: d.skipped ?? [], failed: d.failed ?? [], note: d.note ? serverText(d.note, '') : '', undo: d.undo }
     } catch (err) {
       setError(err instanceof Error ? err.message : fallback)
       return null
@@ -481,10 +486,10 @@ export default function Pipeline({ me, openLead }: ZdScreenProps) {
         </div>
       ) : mode === 'board' ? (
         <Board columns={shownColumns} stages={stages} loading={status === 'loading'} movingId={movingId} loadingMore={loadingMore}
-          matches={matches} searching={!!needle} onMove={move} onLoadMore={loadMore} openLead={openLead} />
+          matches={matches} searching={!!needle} showTier={showTier} onMove={move} onLoadMore={loadMore} openLead={openLead} />
       ) : (
         <ListView cards={visibleCards} columns={shownColumns} stages={stages} loading={status === 'loading'} movingId={movingId} loadingMore={loadingMore}
-          searching={!!needle} loadedCount={allCards.length} totalMatching={total}
+          searching={!!needle} showTier={showTier} loadedCount={allCards.length} totalMatching={total}
           selected={selected} allMatching={allMatching} selectingAll={selectingAll}
           onToggle={toggleMany} onSelectAllMatching={selectAllMatching} onClearSelection={clearSelection}
           onMove={move} onLoadMore={loadMore} openLead={openLead} />
@@ -515,6 +520,8 @@ interface BoardProps {
   loadingMore: CrmStage | null
   matches: (c: PipelineCard) => boolean
   searching: boolean
+  /** Draw the lead quality mark on the cards. */
+  showTier: boolean
   onMove: (card: PipelineCard, to: CrmStage) => void
   onLoadMore: (stage: CrmStage) => void
   openLead: (recordId: string) => void
@@ -548,7 +555,7 @@ function ColumnMoney({ totals }: { totals: CurrencyTotal[] }) {
 }
 
 function BoardColumn({
-  col, stages, loading, movingId, loadingMore, matches, searching, onMove, onLoadMore, openLead, dragging, setDragging, isOver, setOver,
+  col, stages, loading, movingId, loadingMore, matches, searching, showTier, onMove, onLoadMore, openLead, dragging, setDragging, isOver, setOver,
 }: BoardProps & {
   col: PipelineColumn
   dragging: PipelineCard | null
@@ -606,7 +613,7 @@ function BoardColumn({
             {isOver ? `Drop to move to ${label}` : searching && col.cards.length > 0 ? 'No loaded lead here matches your search' : 'No leads in this stage'}
           </div>
         ) : cards.map((card) => (
-          <BoardCard key={card.id} card={card} stages={stages} moving={movingId === card.id} locked={!!movingId}
+          <BoardCard key={card.id} card={card} stages={stages} moving={movingId === card.id} locked={!!movingId} showTier={showTier}
             onDragStart={() => setDragging(card)} onDragEnd={() => { setDragging(null); setOver(null) }}
             onMove={onMove} openLead={openLead} />
         ))}
@@ -648,11 +655,12 @@ function MoveOptions({ card, stages }: { card: PipelineCard; stages: readonly Cr
   return <>{stages.filter((s) => s !== card.stage).map((s) => <option key={s} value={s}>{CRM_STAGE_LABEL[s]}</option>)}</>
 }
 
-function BoardCard({ card, stages, moving, locked, onDragStart, onDragEnd, onMove, openLead }: {
+function BoardCard({ card, stages, moving, locked, showTier, onDragStart, onDragEnd, onMove, openLead }: {
   card: PipelineCard
   stages: readonly CrmStage[]
   moving: boolean
   locked: boolean
+  showTier: boolean
   onDragStart: () => void
   onDragEnd: () => void
   onMove: (card: PipelineCard, to: CrmStage) => void
@@ -681,8 +689,9 @@ function BoardCard({ card, stages, moving, locked, onDragStart, onDragEnd, onMov
         <span className="truncate" title={card.siteName}>{card.siteName}</span>
       </p>
 
-      {(card.mergedCount > 1 || card.unreadReplies > 0 || card.openTasks > 0) && (
+      {(card.mergedCount > 1 || card.unreadReplies > 0 || card.openTasks > 0 || (showTier && !!card.tier)) && (
         <div className="mt-1.5 flex flex-wrap items-center gap-1">
+          {showTier && <TierChip tier={card.tier} />}
           {card.mergedCount > 1 && (
             <span title={`${card.mergedCount} records from this customer are shown as one card. Changing the stage changes all of them.`}>
               <Chip>{card.mergedCount} records</Chip>
@@ -730,7 +739,7 @@ const LIST_COLUMNS: { key: SortKey; label: string; right?: boolean }[] = [
 const stageRank = (s: CrmStage) => CRM_STAGES.indexOf(s)
 
 function ListView({
-  cards, columns, stages, loading, movingId, loadingMore, searching, loadedCount, totalMatching,
+  cards, columns, stages, loading, movingId, loadingMore, searching, showTier, loadedCount, totalMatching,
   selected, allMatching, selectingAll, onToggle, onSelectAllMatching, onClearSelection, onMove, onLoadMore, openLead,
 }: {
   cards: PipelineCard[]
@@ -740,6 +749,7 @@ function ListView({
   movingId: string | null
   loadingMore: CrmStage | null
   searching: boolean
+  showTier: boolean
   loadedCount: number
   totalMatching: number
   selected: ReadonlySet<string>
@@ -855,6 +865,7 @@ function ListView({
                       className="text-left font-medium text-[#1f73b7] hover:text-[#144a75] hover:underline break-words outline-none focus-visible:ring-2 focus-visible:ring-[#1f73b7]/40 rounded">
                       {name}
                     </LeadLink>
+                    {showTier && card.tier && <span className="ml-2 align-middle"><TierChip tier={card.tier} /></span>}
                     <span className="block text-[11px] text-[#68737d]">
                       {KIND_LABEL[card.kind] ?? 'Lead'}
                       {card.mergedCount > 1 && <span title="Changing the stage changes every record of this customer."> · {card.mergedCount} records</span>}

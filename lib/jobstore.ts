@@ -7,7 +7,7 @@ import { storedMemberNames } from './membername'
 import { sendPushToMember } from './push'
 import type { Workspace } from './workspaces'
 import {
-  CRM_JOB_ROLE, CRM_JOB_MSG_ROLE, JOB_SITE, jobSession, parseJob, parseJobMessage,
+  CRM_JOB_ROLE, CRM_JOB_MSG_ROLE, JOB_SITE, jobSession, jobUrl, parseJob, parseJobMessage,
   type Job, type JobMessage,
 } from './jobs'
 
@@ -78,6 +78,6 @@ export async function notifyJob(ws: Workspace, job: Job, actor: Member, title: s
   const to = new Set([job.assignee, job.createdBy].filter(Boolean).map((e) => e.toLowerCase()))
   to.delete(actor.email.toLowerCase())
   await Promise.all([...to].map((email) => sendPushToMember(email, ws, {
-    title, body, url: `/jobs/${encodeURIComponent(job.id)}`, tag: `job-${job.id}`,
+    title, body, url: jobUrl(ws, job.id), tag: `job-${job.id}`,
   }).catch(() => 0)))
 }

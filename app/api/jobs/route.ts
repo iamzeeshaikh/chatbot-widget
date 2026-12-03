@@ -6,6 +6,7 @@ import { jobVisibleTo, ownedSessionsIfLimited, ownsSession } from '@/lib/ownlead
 import { resolveLeadSite } from '@/lib/leadrecord'
 import { listJobs, jobCount, writeJob, workspaceMembers, notifyJob } from '@/lib/jobstore'
 import { withoutContacts } from '@/lib/productionform'
+import { jobContactsHidden, jobWithoutContacts } from '@/lib/jobprivacy'
 import { cleanJobInput, newJobId, statusesOf, trackForType, JOB_TYPE_LABEL, type Job } from '@/lib/jobs'
 
 export const dynamic = 'force-dynamic'
@@ -28,9 +29,13 @@ export async function GET(req: NextRequest) {
   const mine = await ownedSessionsIfLimited(c.m)
   const visible = jobs.filter((j) => (!j.siteId || canAccessSite(c.m, j.siteId)) && jobVisibleTo(c.m, j, mine))
   const jobsOnly = isJobsOnly(c.m.email)
+  // A member who may not see customer contacts (lib/jobprivacy.ts; never true
+  // for the Model Town workspace, whose answer is untouched).
+  const hidden = jobContactsHidden(c.m)
   const list = (lead ? visible.filter((j) => j.leadId === lead) : visible)
     .map((j) => (jobsOnly && j.production ? { ...j, production: withoutContacts(j.production) } : j))
-  return NextResponse.json({ ok: true, me: c.m.email, jobsOnly, jobs: list, members })
+    .map((j) => (hidden ? jobWithoutContacts(j) : j))
+  return NextResponse.json({ ok: true, me: c.m.email, jobsOnly, jobs: list, members, ...(hidden ? { contactsHidden: true } : {}) })
 }
 
 export async function POST(req: NextRequest) {
@@ -63,5 +68,5 @@ export async function POST(req: NextRequest) {
   const err = await writeJob(c.m.workspace, job)
   if (err) return NextResponse.json({ error: 'The job did not save.' }, { status: 500 })
   await notifyJob(c.m.workspace, job, c.m, `New job ${job.number}: ${JOB_TYPE_LABEL[job.type]}`, job.title)
-  return NextResponse.json({ ok: true, job })
+  return NextResponse.json({ ok: true, job: jobContactsHidden(c.m) ? jobWithoutContacts(job) : job })
 }

@@ -4,6 +4,7 @@ import { hasFeature } from '@/lib/workspaces'
 import { jobVisibleTo, ownedSessionsIfLimited } from '@/lib/ownleads'
 import { listJobs, jobCount, writeJob, notifyJob } from '@/lib/jobstore'
 import { newJobId, type Job } from '@/lib/jobs'
+import { jobContactsHidden, jobWithoutContacts } from '@/lib/jobprivacy'
 
 export const dynamic = 'force-dynamic'
 
@@ -20,8 +21,11 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   if (!design || (design.siteId && !canAccessSite(m, design.siteId))) return NextResponse.json({ error: 'Not found' }, { status: 404 })
   if (!jobVisibleTo(m, design, await ownedSessionsIfLimited(m))) return NextResponse.json({ error: 'This job is on a lead that is not yours.' }, { status: 403 })
   if (design.track === 'production') return NextResponse.json({ error: 'Only a design job can be sent to production.' }, { status: 400 })
+  // A member who may not see customer contacts (lib/jobprivacy.ts; never true
+  // for the Model Town workspace, whose answer is untouched).
+  const seen = (j: Job | undefined) => (j && jobContactsHidden(m) ? jobWithoutContacts(j) : j)
   if (design.productionJobId && all.some((j) => j.id === design.productionJobId)) {
-    return NextResponse.json({ error: 'This job is already in production.', job: all.find((j) => j.id === design.productionJobId) }, { status: 409 })
+    return NextResponse.json({ error: 'This job is already in production.', job: seen(all.find((j) => j.id === design.productionJobId)) }, { status: 409 })
   }
   const now = new Date().toISOString()
   const prod: Job = {
@@ -38,5 +42,5 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   if (err) return NextResponse.json({ error: 'The production job did not save.' }, { status: 500 })
   await writeJob(m.workspace, { ...design, productionJobId: prod.id, updatedBy: m.email, updatedAt: now })
   await notifyJob(m.workspace, prod, m, `${prod.number} sent to production`, prod.title)
-  return NextResponse.json({ ok: true, job: prod })
+  return NextResponse.json({ ok: true, job: seen(prod) })
 }

@@ -8,6 +8,7 @@ import { cleanJobInput, statusesOf, JOB_STATUS_LABEL, type Job } from '@/lib/job
 import { buildJobBrief } from '@/lib/jobbrief'
 import { syncJobShippingToSale } from '@/lib/saleshipping'
 import { formFromInvoice, newestInvoiceDoc, withoutContacts } from '@/lib/productionform'
+import { jobContactsHidden, jobWithoutContacts } from '@/lib/jobprivacy'
 
 export const dynamic = 'force-dynamic'
 
@@ -29,7 +30,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
   // which sale it would touch and what PayPal already holds, writes nothing.
   if (req.nextUrl.searchParams.get('saleSync') === 'dry') {
     if (c.m.role !== 'admin') return NextResponse.json({ error: 'forbidden' }, { status: 403 })
-    return NextResponse.json({ ok: true, job: c.job.number, saleSync: await syncJobShippingToSale(c.job, c.m.email, { dryRun: true }) })
+    return NextResponse.json({ ok: true, job: c.job.number, saleSync: await syncJobShippingToSale(c.job, c.m.email, { dryRun: true, workspace: c.m.workspace }) })
   }
   const needsDraft = c.job.track === 'production' && !c.job.production
   const [messages, members, brief, invoice] = await Promise.all([
@@ -43,7 +44,11 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
   let productionDraft = needsDraft ? formFromInvoice(invoice, c.job, csr) : null
   let job = c.job
   if (jobsOnly) { productionDraft = withoutContacts(productionDraft); job = { ...job, production: withoutContacts(job.production) } }
-  return NextResponse.json({ ok: true, me: c.m.email, jobsOnly, job, productionDraft, messages, members, brief })
+  // A member who may not see customer contacts (lib/jobprivacy.ts; never true
+  // for the Model Town workspace, whose answer is untouched).
+  const hidden = jobContactsHidden(c.m)
+  if (hidden) { productionDraft = withoutContacts(productionDraft); job = jobWithoutContacts(job) }
+  return NextResponse.json({ ok: true, me: c.m.email, jobsOnly, job, productionDraft, messages, members, brief, ...(hidden ? { contactsHidden: true } : {}) })
 }
 
 // Every change is a new snapshot, so the trail of who moved what stays.
@@ -58,8 +63,10 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
     return NextResponse.json({ error: 'That stage belongs to the other board.' }, { status: 400 })
   }
   // The designer's account is sent the form without the client's contacts, so
-  // what it posts back must not blank them.
-  if (input.production && isJobsOnly(c.m.email)) {
+  // what it posts back must not blank them. The same holds for a member who is
+  // served the form masked (lib/jobprivacy.ts).
+  const hidden = jobContactsHidden(c.m)
+  if (input.production && (isJobsOnly(c.m.email) || hidden)) {
     const members = await workspaceMembers(c.m.workspace)
     const kept = c.job.production?.client
       ?? formFromInvoice(await newestInvoiceDoc(c.job.leadId).catch(() => null), c.job, members.find((x) => x.email === c.job.createdBy)?.name ?? '').client
@@ -74,10 +81,11 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
 
   // Tracking typed into a production job goes onto its direct sale and onto
   // PayPal, exactly as the Costing page does it (lib/saleshipping.ts). It never
-  // fails the save; a job with no matching sale is logged and left alone.
+  // fails the save; a job with no matching sale is logged and left alone. The
+  // sale is looked for in the ledger of the workspace this job is stored in.
   const ship = next.production?.shipping
   const saleSync = next.track === 'production' && (ship?.tracking || next.status === 'shipped')
-    ? await syncJobShippingToSale(next, c.m.email)
+    ? await syncJobShippingToSale(next, c.m.email, { workspace: c.m.workspace })
     : undefined
 
   if (input.status && input.status !== c.job.status) {
@@ -85,7 +93,7 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
   } else if (input.assignee && input.assignee !== c.job.assignee) {
     await notifyJob(c.m.workspace, next, c.m, `Job ${next.number} assigned to you`, next.title)
   }
-  return NextResponse.json({ ok: true, job: isJobsOnly(c.m.email) ? { ...next, production: withoutContacts(next.production) } : next, ...(saleSync ? { saleSync: { action: saleSync.action, paypalNote: saleSync.paypalNote ?? '' } } : {}) })
+  return NextResponse.json({ ok: true, job: isJobsOnly(c.m.email) ? { ...next, production: withoutContacts(next.production) } : hidden ? jobWithoutContacts(next) : next, ...(saleSync ? { saleSync: { action: saleSync.action, paypalNote: saleSync.paypalNote ?? '' } } : {}) })
 }
 
 export async function DELETE(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {

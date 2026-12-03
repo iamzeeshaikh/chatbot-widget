@@ -20,7 +20,7 @@ import { SITE_DOMAINS } from '@/lib/sitedomains'
 import {
   SALE_CURRENCIES, PAYMENT_METHODS, PAYMENT_METHOD_LABEL, PRODUCTION_STATUSES, PRODUCTION_LABEL, profitMonthOf,
   PAYMENT_STATUS_LABEL, SALE_LEAD_KIND_LABEL, SALE_LEAD_KIND_ORDER, PAYOUT_ROUTES, PAYOUT_ROUTE_LABEL,
-  EXPENSE_CATEGORIES, EXPENSE_CATEGORY_LABEL,
+  EXPENSE_CATEGORIES, EXPENSE_CATEGORY_LABEL, ROUTE_HAIRCUT,
   figures, totals, isMade, money, shortDate, newId, parseAmount, streamsForWorkspace,
   type Sale, type SaleView, type SaleFigures, type SaleLeadKind, type StreamInfo, type StreamTotals, type SalesStream, type RateInfo, type PkrRates,
   type SaleCurrency, type PaymentMethod, type PaymentStatus, type ProductionStatus,
@@ -170,6 +170,9 @@ async function send(url: string, init: RequestInit, fallback: string): Promise<{
   }
 }
 
+/** A route's allowance under the mid-market rate, as "4%" or "0.6%". */
+const haircut = (n: number) => `${Math.round(n * 1000) / 10}%`
+
 const STATUS_TONE: Record<PaymentStatus, 'grey' | 'blue' | 'green' | 'amber'> = { pending: 'amber', partial: 'blue', paid: 'green', refunded: 'grey', cancelled: 'grey' }
 const PRODUCTION_TONE: Record<ProductionStatus, 'grey' | 'blue' | 'green' | 'red' | 'amber'> = {
   not_started: 'grey', in_production: 'blue', sample_sent: 'amber', completed: 'green', shipped: 'green', delivered: 'green', on_hold: 'amber', cancelled: 'red',
@@ -266,6 +269,8 @@ export default function Sales({ me, openLead, fromLead }: ZdScreenProps & {
   }, [isAdmin, load, fromLead])
 
   const rates = data?.rates?.rates ?? null
+  // Where today's rate was read from, without the note in brackets the server adds.
+  const rateSource = (data?.rates?.source ?? '').replace(/\s*\(.*\)\s*$/, '')
   const all = useMemo(() => [...(data?.sales ?? [])].sort((a, b) => (b.sale.orderDate || '').localeCompare(a.sale.orderDate || '') || (b.sale.createdAt || '').localeCompare(a.sale.createdAt || '')), [data])
 
   const options = useMemo(() => {
@@ -415,7 +420,7 @@ export default function Sales({ me, openLead, fromLead }: ZdScreenProps & {
 
             <p className="text-[12px] text-[#68737d]">
               {rates?.USD
-                ? <>Today&apos;s mid-market rate is <b className="tabular-nums text-[#2f3941]">1 USD = Rs {rates.USD}</b>. Money that has not been withdrawn yet is estimated a little under it, by the route it will take, and marked est. Recording a payout locks the real rate onto the payments it covered.</>
+                ? <>Today&apos;s mid-market rate is <b className="tabular-nums text-[#2f3941]">1 USD = Rs {rates.USD}</b>{rateSource ? ` (source: ${rateSource})` : ''}. Money that has not been withdrawn yet is estimated under that rate by the route it will take: about {haircut(ROUTE_HAIRCUT.paypal)} less for PayPal money, which changes to GBP at PayPal&apos;s own rate on the way to PKR, and about {haircut(ROUTE_HAIRCUT.wise)} less for Wise money. Such a figure is marked est. Recording a payout locks the real rate onto the payments it covered.</>
                 : <>Today&apos;s rate could not be fetched, so a payment without a rate of its own cannot be shown in PKR yet.</>}
             </p>
 
@@ -740,6 +745,7 @@ function SaleEditor({ initial, view, workspace, streams, mine, rates, members, o
             {form.currency !== 'PKR' && (
               <Field label={`Agreed rate (PKR per ${form.currency})`}>
                 <input className={`${INPUT} tabular-nums`} inputMode="decimal" value={form.rate} onChange={(e) => set('rate', e.target.value)} placeholder="Only if the deal fixed one" />
+                <span className="mt-1 block text-[12px] text-[#68737d]">Converts the unpaid amount and any payment without a rate of its own.</span>
               </Field>
             )}
           </div>
@@ -1023,7 +1029,7 @@ function Payouts({ onChanged }: { onChanged: () => void }) {
 type ExpenseRow = Expense & { pkr: { value: number; estimated: boolean; missing: boolean } }
 
 function Expenses({ month, monthProfitPkr, onChanged }: {
-  /** The month the Sales tab is narrowed to; this list follows it. */
+  /** The month the Sales tab is narrowed to. This list starts on it and follows it, and has its own month menu too. */
   month: string
   /** Sales profit (PKR) of that month, to show what is left after expenses. */
   monthProfitPkr: number | null
@@ -1036,6 +1042,13 @@ function Expenses({ month, monthProfitPkr, onChanged }: {
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState<{ text: string; bad?: boolean }>({ text: '' })
   const [confirmId, setConfirmId] = useState('')
+  // The month this list shows: '' is every month. It starts on the period
+  // chosen at the top and follows it when that changes, but can be set here on
+  // its own, because the period menu only lists months that have a sale and an
+  // expense can belong to a month with none.
+  const [view, setView] = useState(month)
+  const [seenMonth, setSeenMonth] = useState(month)
+  if (month !== seenMonth) { setSeenMonth(month); setView(month) }
 
   const load = useCallback(async () => {
     const j = await fetch('/api/sales/expenses').then((r) => (r.ok ? r.json() : null)).catch(() => null)
@@ -1043,7 +1056,9 @@ function Expenses({ month, monthProfitPkr, onChanged }: {
   }, [])
   useEffect(() => { const first = setTimeout(load, 0); return () => clearTimeout(first) }, [load])
 
-  const shown = useMemo(() => (rows ?? []).filter((e) => !month || e.month === month), [rows, month])
+  // Every month that has an expense, newest first, plus the one on show.
+  const months = useMemo(() => [...new Set([...(rows ?? []).map((e) => e.month), ...(view ? [view] : [])])].filter(Boolean).sort((a, b) => b.localeCompare(a)), [rows, view])
+  const shown = useMemo(() => (rows ?? []).filter((e) => !view || e.month === view), [rows, view])
   const total = Math.round(shown.reduce((a, e) => a + e.pkr.value, 0))
   const estimated = shown.some((e) => e.pkr.estimated || e.pkr.missing)
   const byCategory = useMemo(() => {
@@ -1052,7 +1067,9 @@ function Expenses({ month, monthProfitPkr, onChanged }: {
     return [...m].sort((a, b) => b[1] - a[1])
   }, [shown])
   const set = <K extends keyof ReturnType<typeof blank>>(k: K, v: ReturnType<typeof blank>[K]) => setForm((f) => ({ ...f, [k]: v }))
-  const net = month && monthProfitPkr !== null ? monthProfitPkr - total : null
+  // The sales profit handed in is for the period at the top, so the figure is
+  // shown only while this list is on that same month.
+  const net = view && view === month && monthProfitPkr !== null ? monthProfitPkr - total : null
 
   async function save() {
     setBusy(true); setMsg({ text: '' })
@@ -1106,16 +1123,26 @@ function Expenses({ month, monthProfitPkr, onChanged }: {
         </div>
       </form>
 
+      {rows !== null && (
+        <div className="flex flex-wrap items-center gap-2">
+          <label htmlFor="zd-exp-month" className="text-[13px] text-[#49545c]">Show expenses for</label>
+          <select id="zd-exp-month" value={view} onChange={(e) => { setView(e.target.value); setConfirmId('') }} className={`${SELECT} !w-auto`}>
+            <option value="">All months</option>
+            {months.map((m) => <option key={m} value={m}>{monthLabel(m)}</option>)}
+          </select>
+        </div>
+      )}
+
       {rows !== null && shown.length > 0 && (
         <p className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-[13px]">
-          <span className="font-semibold tabular-nums">{month ? monthLabel(month) : 'All months'}: {money(total, 'PKR')}{estimated ? ' est.' : ''}</span>
+          <span className="font-semibold tabular-nums">{view ? monthLabel(view) : 'All months'}: {money(total, 'PKR')}{estimated ? ' est.' : ''}</span>
           {byCategory.map(([c, v]) => <span key={c} className="text-[#68737d] tabular-nums">{EXPENSE_CATEGORY_LABEL[c]} {money(Math.round(v), 'PKR')}</span>)}
           {net !== null && <span className={`ml-auto font-semibold tabular-nums ${net >= 0 ? 'text-[#038153]' : 'text-[#cc3340]'}`}>Sales profit after expenses {money(Math.round(net), 'PKR')}</span>}
         </p>
       )}
 
       {rows === null ? <p className="text-[13px] text-[#68737d]">Loading the expenses…</p>
-        : shown.length === 0 ? <Empty text={month ? `No expenses for ${monthLabel(month)}. Change the period at the top to see other months.` : 'No expenses recorded yet.'} />
+        : shown.length === 0 ? <Empty text={view ? `No expenses for ${monthLabel(view)}. Choose All months or another month above to see the rest.` : 'No expenses recorded yet.'} />
         : (
           <Table head={['Paid', 'Month', 'Kind', 'Paid to', 'Amount', 'PKR', 'Note', '']}>
             {shown.map((e) => (
@@ -1176,6 +1203,10 @@ function NetProfit({ month, t, avgMargin, awaitingRevenuePkr, version, openExpen
   const expenses = Math.round(shown.reduce((a, e) => a + e.pkr.value, 0))
   const expEstimated = shown.some((e) => e.pkr.estimated || e.pkr.missing)
   const net = t.profitPkr - expenses
+  // SEO is entered as a Marketing expense paid to "SEO", month by month. The
+  // figure says whether it is in yet, so a profit before it is never read as
+  // the final one.
+  const seoIn = shown.some((e) => e.category === 'marketing' && /\bseo\b/i.test(e.payee))
   const estExtra = avgMargin !== null && t.awaitingCosting > 0 ? Math.round(awaitingRevenuePkr * avgMargin) : null
   const tone = (n: number) => (n >= 0 ? 'text-[#038153]' : 'text-[#cc3340]')
   const fig = 'text-[11px] font-semibold uppercase tracking-wide text-[#68737d]'
@@ -1204,6 +1235,10 @@ function NetProfit({ month, t, avgMargin, awaitingRevenuePkr, version, openExpen
             <div>
               <p className={fig}>Net profit</p>
               <p className={`text-[20px] leading-6 font-semibold tabular-nums ${tone(net)}`}>{money(net, 'PKR')}</p>
+              <p className="text-[12px] text-[#68737d]"
+                title={seoIn ? 'A Marketing expense paid to SEO is included for this period.' : 'No Marketing expense paid to SEO is recorded for this period. Add it under Expenses and this figure will include it.'}>
+                {seoIn ? 'after SEO cost' : 'without SEO cost'}
+              </p>
             </div>
             <div className="text-[12px] text-[#49545c] md:text-right space-y-0.5">
               {t.awaitingCosting > 0 ? (

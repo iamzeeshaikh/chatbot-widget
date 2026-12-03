@@ -1,6 +1,9 @@
 // Server side of the Opportunities tab: read the rows, fold them through the
 // pure functions in lib/opportunities.ts, and shape the four lists, the top
-// strip and the leaderboard. Packaging only (WORKSPACE_FEATURES 'opportunities').
+// strip and the leaderboard. For the workspaces that carry 'opportunities'
+// (WORKSPACE_FEATURES). Whatever differs between two teams (which Sales ledger,
+// which mail domains, who is on the roster) comes from lib/oppteam.ts, keyed by
+// the member's own workspace, so one team is never shown the other's figures.
 //
 // Owner's rule (2026-10-20): everyone sees everything — every agent sees every
 // lead, every amount and the whole leaderboard, so there is no per-member
@@ -32,14 +35,11 @@ import {
 } from './opportunities'
 import type { CrmStage } from './crm'
 import { CRM_BOT_DRAFT_ROLE, foldDrafts } from './botdraft'
+import { oppTeam } from './oppteam'
 
 const ROW_CAP = 60_000
 const LEAD_CAP = 20_000
 const CACHE_MS = 3 * 60_000
-
-// The team's own domains beyond the site domains: agent logins and the
-// intake mailbox. A reply from any of these is OURS.
-const TEAM_DOMAINS = ['shopcardboardboxes.com', 'zeecustomboxes.com', 'zeeops.dev', 'thecosmeticboxes.com']
 
 export interface OppItem {
   id: string
@@ -143,6 +143,7 @@ async function build(member: Member, sites: string[]): Promise<OpportunitiesResu
     leaderboard: [], won: [], waiting: [], noHuman: [], drafts: [], invoices: [], hot: [], older: [], excluded: { restricted: 0, notALead: 0, ownTests: 0 }, windowFrom, truncated: false,
   }
   if (sites.length === 0) return empty
+  const team = oppTeam(member.workspace)
 
   const [captureRows, leadRows, rows, siteRes, notLeads, sales, names, members, draftRows] = await Promise.all([
     fetchAllPages<OppRow>(
@@ -163,7 +164,7 @@ async function build(member: Member, sites: string[]): Promise<OpportunitiesResu
       ROW_CAP),
     supabase.from('sites').select('site_id, name'),
     notALeadSessions(sites),
-    member.workspace === 'packaging' ? readSales('packaging') : Promise.resolve([]),
+    team.ledger ? readSales(team.ledger) : Promise.resolve([]),
     storedMemberNames(),
     supabase.from('members').select('email, workspace'),
     fetchAllPages<{ session_id: string; role: string; message: string; created_at: string }>(
@@ -193,7 +194,7 @@ async function build(member: Member, sites: string[]): Promise<OpportunitiesResu
   for (const m of members.data ?? []) if (m.email) ourAddresses.add(String(m.email).toLowerCase())
   const ctx: OppContext = {
     now, monthStart: monthRange.from,
-    ourDomains: new Set([...Object.values(SITE_DOMAINS), ...TEAM_DOMAINS]),
+    ourDomains: new Set([...Object.values(SITE_DOMAINS), ...team.domains]),
     ourAddresses,
   }
   // A lead whose address is ours — the owner testing a form, an agent writing
@@ -247,8 +248,15 @@ async function build(member: Member, sites: string[]): Promise<OpportunitiesResu
   }
 
   // ── names ──
+  // Names are keyed by mailbox name, which two teams can share (a "nathan" on
+  // each), so a team that asks for its own names gets only its members'.
+  const ownMembers = new Set<string>([member.email.toLowerCase()])
+  for (const m of members.data ?? []) if (m.workspace === member.workspace && m.email) ownMembers.add(String(m.email).toLowerCase())
   const nameByKey = new Map<string, string>()
-  for (const [email, n] of names) nameByKey.set(agentKey(email), n)
+  for (const [email, n] of names) {
+    if (team.ownNames && !ownMembers.has(email)) continue
+    nameByKey.set(agentKey(email), n)
+  }
   const nameOf = (k: string | null) => (k ? nameByKey.get(k) || agentDisplayName(k) : 'Unassigned')
   const keyByName = new Map<string, string>()
   for (const [k, n] of nameByKey) keyByName.set(n.trim().toLowerCase(), k)
@@ -261,9 +269,10 @@ async function build(member: Member, sites: string[]): Promise<OpportunitiesResu
     catch (e) { console.error('[opportunities] PayPal statuses unavailable:', e instanceof Error ? e.message : e) }
   }
 
-  // ── the Sales ledger, Model Town direct only (the partner stream is Hamdan's) ──
+  // ── the Sales ledger: the team's own direct stream only (for Model Town the
+  //    partner stream is Hamdan's and is never counted) ──
   const oppSales: OppSale[] = []
-  const direct = sales.filter((s) => s.stream === 'pk_direct')
+  const direct = sales.filter((s) => s.stream === team.stream)
   for (const s of direct) {
     const f = figures(s, null)
     oppSales.push({
@@ -361,11 +370,12 @@ async function build(member: Member, sites: string[]): Promise<OpportunitiesResu
     if (!r) { r = { agent, name: nameOf(k), wonCount: 0, wonUsd: 0, pipelineUsd: 0, hot: 0, waiting: 0, noHuman: 0, drafts: 0 }; board.set(agent, r) }
     return r
   }
-  // Every packaging agent appears, even with nothing on their name yet.
+  // Every agent of the team appears, even with nothing on their name yet. Who
+  // counts as one is the team's own answer (lib/oppteam.ts).
   for (const m of members.data ?? []) {
     if (m.workspace !== member.workspace) continue
     const e = String(m.email || '').toLowerCase()
-    if (!e.endsWith('@shopcardboardboxes.com')) continue
+    if (!team.onRoster(e)) continue
     row(agentKey(e))
   }
   for (const w of won) {

@@ -27,6 +27,10 @@ export default function SearchPalette({ onClose, openLead, openChat }: {
 }) {
   const [q, setQ] = useState('')
   const [hits, setHits] = useState<Hit[]>([])
+  // The term the matches in `hits` were found for. While it differs from what
+  // is typed, the list is the answer to an older question and is not shown, so
+  // Enter can never open a lead the person is no longer looking for.
+  const [hitsFor, setHitsFor] = useState('')
   const [state, setState] = useState<'idle' | 'busy' | 'done' | 'failed'>('idle')
   const [truncated, setTruncated] = useState(false)
   // Where each match has got to and whose it is, fetched after the matches so a
@@ -49,9 +53,10 @@ export default function SearchPalette({ onClose, openLead, openChat }: {
         const res = await fetch(`/api/search?q=${encodeURIComponent(term)}`, { signal: ctl.signal })
         const data = res.ok ? await res.json().catch(() => null) : null
         if (ctl.signal.aborted) return
-        if (!data) { setState('failed'); setHits([]); return }
+        if (!data) { setState('failed'); setHits([]); setHitsFor(term); return }
         const found: Hit[] = Array.isArray(data.hits) ? data.hits : []
         setHits(found)
+        setHitsFor(term)
         setTruncated(data.truncated === true)
         setCursor(0)
         setState('done')
@@ -60,7 +65,7 @@ export default function SearchPalette({ onClose, openLead, openChat }: {
           if (!ctl.signal.aborted && more?.state) setStages(more.state)
         }
       } catch {
-        if (!ctl.signal.aborted) { setState('failed'); setHits([]) }
+        if (!ctl.signal.aborted) { setState('failed'); setHits([]); setHitsFor(term) }
       }
     }, 250)
     return () => { clearTimeout(t); ctl.abort() }
@@ -70,7 +75,9 @@ export default function SearchPalette({ onClose, openLead, openChat }: {
 
   const term = q.trim()
   const short = term.length < MIN
-  const shown = short ? [] : hits
+  // Typed, but not answered yet: the pause before the request and the request itself.
+  const waiting = !short && hitsFor !== term
+  const shown = short || waiting ? [] : hits
   const groupSize = new Map<number, number>()
   for (const h of shown) if (typeof h.group === 'number') groupSize.set(h.group, (groupSize.get(h.group) ?? 0) + 1)
   const go = (h: Hit) => { onClose(); openLead(h.id) }
@@ -80,6 +87,9 @@ export default function SearchPalette({ onClose, openLead, openChat }: {
     if (e.key === 'Escape') { e.preventDefault(); onClose(); return }
     if (e.key === 'ArrowDown') { e.preventDefault(); setCursor((c) => Math.min(shown.length - 1, c + 1)); return }
     if (e.key === 'ArrowUp') { e.preventDefault(); setCursor((c) => Math.max(0, c - 1)); return }
+    // With matches on screen these jump to the first and the last one; with none they are left to the text box.
+    if (e.key === 'Home' && shown.length) { e.preventDefault(); setCursor(0); return }
+    if (e.key === 'End' && shown.length) { e.preventDefault(); setCursor(shown.length - 1); return }
     if (e.key === 'Enter' && shown[cursor]) { e.preventDefault(); go(shown[cursor]) }
   }
 
@@ -91,18 +101,19 @@ export default function SearchPalette({ onClose, openLead, openChat }: {
           <SearchIcon size={16} className="text-[#87929d]" aria-hidden />
           <input ref={input} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search leads by name, email, phone or enquiry"
             aria-label="Search leads" role="combobox" aria-expanded={shown.length > 0} aria-controls="zd-search-results" aria-autocomplete="list"
+            aria-activedescendant={shown[cursor] ? `zd-search-hit-${cursor}` : undefined}
             className="flex-1 bg-transparent outline-none text-[14px] placeholder:text-[#87929d]" />
           <button type="button" onClick={onClose} aria-label="Close search" className="w-7 h-7 rounded flex items-center justify-center text-[#68737d] hover:bg-[#e9ebed]"><X size={15} /></button>
         </div>
         <div className="max-h-[56vh] overflow-y-auto [scrollbar-width:thin]">
           {short && <p className="px-4 py-5 text-[13px] text-[#68737d]">Type at least {MIN} characters. A phone number can be typed with or without spaces or the country code.</p>}
-          {!short && state === 'busy' && shown.length === 0 && <p className="px-4 py-5 text-[13px] text-[#68737d]">Searching…</p>}
-          {!short && state === 'failed' && <p role="alert" className="px-4 py-5 text-[13px] text-[#cc3340]">The search did not work. Try again in a moment.</p>}
-          {!short && state === 'done' && shown.length === 0 && <p className="px-4 py-5 text-[13px] text-[#68737d]">No lead matches &ldquo;{term}&rdquo;.</p>}
+          {waiting && <p role="status" className="px-4 py-5 text-[13px] text-[#68737d]">Searching…</p>}
+          {!short && !waiting && state === 'failed' && <p role="alert" className="px-4 py-5 text-[13px] text-[#cc3340]">The search did not work. Try again in a moment.</p>}
+          {!short && !waiting && state === 'done' && shown.length === 0 && <p className="px-4 py-5 text-[13px] text-[#68737d]">No lead matches &ldquo;{term}&rdquo;.</p>}
           {shown.length > 0 && (
             <ul ref={list} id="zd-search-results" role="listbox" aria-label="Matching leads">
               {shown.map((h, i) => (
-                <li key={h.id} role="option" aria-selected={i === cursor} data-on={i === cursor ? '1' : undefined}
+                <li key={h.id} id={`zd-search-hit-${i}`} role="option" aria-selected={i === cursor} data-on={i === cursor ? '1' : undefined}
                   onMouseEnter={() => setCursor(i)} onClick={() => go(h)}
                   className={`px-4 py-2.5 flex items-start gap-3 border-b border-[#e9ebed] cursor-pointer ${i === cursor ? 'bg-[#edf7ff]' : ''}`}>
                   <span className="min-w-0 flex-1">
@@ -126,7 +137,7 @@ export default function SearchPalette({ onClose, openLead, openChat }: {
           )}
           {truncated && shown.length > 0 && <p className="px-4 py-2 text-[12px] text-[#68737d]">Showing the closest matches. Type more to narrow it down.</p>}
         </div>
-        <p className="px-4 py-2 border-t border-[#e9ebed] bg-[#f8f9f9] text-[11px] text-[#68737d]">Enter opens the record · Up and Down move · Esc closes</p>
+        <p className="px-4 py-2 border-t border-[#e9ebed] bg-[#f8f9f9] text-[11px] text-[#68737d]">Enter opens the record · Up and Down move · Home and End jump to the first and last · Esc closes</p>
       </div>
     </div>
   )
