@@ -155,7 +155,7 @@ function readHash(): { section: Section; leadId: string; chatId: string; jobId?:
 // Ctrl/Cmd/Shift-click, a middle click and "open in new tab" are left to the
 // browser, so any screen can be opened beside the one being worked in.
 function RailButton({ icon, label, text, active, badge, badgeTone, badge2, onClick, href, expanded }: { icon: React.ReactNode; label: string; text: string; active?: boolean; badge?: number; badgeTone?: 'alert' | 'warn'; badge2?: number; onClick?: () => void; href?: string; expanded?: boolean }) {
-  const cls = `relative w-[72px] shrink-0 py-1.5 [@media(min-height:860px)]:py-2 flex flex-col items-center gap-0.5 [@media(min-height:860px)]:gap-1 rounded-md transition-colors outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${active ? 'bg-[#17494d] text-white' : 'text-[#c3d6d7] hover:bg-[#17494d] hover:text-white'}`
+  const cls = `relative w-[72px] shrink-0 py-1 [@media(min-height:1000px)]:py-2 flex flex-col items-center gap-0.5 [@media(min-height:1000px)]:gap-1 rounded-md transition-colors outline-none focus-visible:ring-2 focus-visible:ring-white/70 ${active ? 'bg-[#17494d] text-white' : 'text-[#c3d6d7] hover:bg-[#17494d] hover:text-white'}`
   const inner = (
     <>
       {icon}
@@ -206,6 +206,7 @@ export default function ZdApp() {
   // Who of the team has ZeeDesk open right now.
   const [team, setTeam] = useState<TeamAgent[]>([])
   const [showTeam, setShowTeam] = useState(false)
+  const [showMe, setShowMe] = useState(false)
   // What the Leads screen opens filtered to, when a count on Home was clicked.
   const [leadsPreset, setLeadsPreset] = useState<{ n: number; preset: LeadsPreset } | null>(null)
   // Send the reply in the visitor's language (only offered when they wrote in one).
@@ -705,7 +706,7 @@ export default function ZdApp() {
   return (
     <div className="relative h-screen flex bg-white text-[#2f3941] text-[14px] overflow-hidden" style={{ fontFamily: 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif' }}>
       {/* ── Rail ── */}
-      <nav aria-label="Sections" className="w-[84px] shrink-0 flex flex-col items-center py-2 [@media(min-height:860px)]:py-3 gap-0.5 overflow-y-auto [scrollbar-width:none]" style={{ backgroundColor: KALE }}>
+      <nav aria-label="Sections" className="w-[84px] shrink-0 flex flex-col items-center py-2 [@media(min-height:860px)]:py-3 gap-0.5 overflow-y-auto [scrollbar-width:thin] [scrollbar-color:#3d6b6f_transparent]" style={{ backgroundColor: KALE }}>
         <div className="w-9 h-9 mb-3 rounded-lg bg-white/95 flex items-center justify-center" title="ZeeDesk">
           <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden><path d="M4 5h16L8 19h12" fill="none" stroke={KALE} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" /></svg>
         </div>
@@ -732,12 +733,10 @@ export default function ZdApp() {
         <div className="flex-1" />
         <RailButton icon={<UserCheck size={20} />} label={`Who is online: ${online} of ${team.length} teammate${team.length === 1 ? '' : 's'}`} text={`${online} online`} active={showTeam} expanded={showTeam} onClick={() => setShowTeam((v) => !v)} />
         <RailButton href="#team" icon={<UserCog size={20} />} label={me.role === 'admin' ? 'Team and settings' : 'Your profile'} text={me.role === 'admin' ? 'Team' : 'Profile'} active={section === 'team'} onClick={() => setSection('team')} />
-        <RailButton icon={sound ? <Volume2 size={20} /> : <VolumeX size={20} />} label={sound ? 'Sound is on: new visitors, messages and customer replies ring, and notifications make a sound. Click to mute everything.' : 'Sound is off: nothing rings and notifications arrive silently. Click to switch it back on.'} text={sound ? 'Sound on' : 'Muted'} onClick={toggleSound} />
-        <RailButton icon={push === 'on' ? <Bell size={20} /> : <BellOff size={20} />}
-          label={push === 'on' ? 'Notifications are on for this device. Click to switch them off.' : push === 'blocked' ? 'Notifications are blocked in this browser. Click for how to allow them.' : 'Get notified on this device when ZeeDesk is closed'}
-          text={push === 'on' ? 'Alerts on' : 'Alerts off'} onClick={() => void togglePush()} />
-        <RailButton icon={<LogOut size={20} />} label="Sign out" text="Sign out" onClick={logout} />
-        <div className="mt-1" title={`${me.email} · ${me.role === 'admin' ? 'Admin' : 'Agent'}`}><Avatar label={short(me.email)} tone="agent" size={34} /></div>
+        {/* Sound, alerts and sign out sit behind the avatar: with every screen
+            on the rail there is no room left for three more buttons. */}
+        <button type="button" onClick={() => { setShowMe((v) => !v); setShowTeam(false) }} aria-expanded={showMe} aria-label={`Your account: ${me.email}. Sound, alerts and sign out`} title={`${me.email} · ${me.role === 'admin' ? 'Admin' : 'Agent'}`}
+          className="mt-1 mb-1 shrink-0 rounded-full outline-none focus-visible:ring-2 focus-visible:ring-white/70"><Avatar label={short(me.email)} tone="agent" size={34} /></button>
       </nav>
       {showTeam && (
         <>
@@ -752,6 +751,20 @@ export default function ZdApp() {
                 <span className="shrink-0 text-[11px] text-[#87929d]">{a.online ? 'Online' : a.lastSeen ? timeAgo(a.lastSeen) : 'Not seen'}</span>
               </p>
             ))}
+          </div>
+        </>
+      )}
+      {showMe && (
+        <>
+          <button type="button" aria-label="Close the account menu" className="fixed inset-0 z-30 cursor-default" onClick={() => setShowMe(false)} />
+          <div role="dialog" aria-label="Your account" onKeyDown={(e) => { if (e.key === 'Escape') setShowMe(false) }}
+            className="absolute left-[92px] bottom-3 z-40 w-[260px] rounded-lg border border-[#d8dcde] bg-white py-1.5 shadow-lg">
+            <p className="px-3 py-1.5 border-b border-[#e9ebed] text-[13px]"><span className="block font-medium text-[#2f3941] truncate">{me.email}</span><span className="block text-[11px] text-[#68737d]">{me.role === 'admin' ? 'Admin' : 'Agent'}</span></p>
+            <button type="button" onClick={toggleSound} title={sound ? 'New visitors, messages and customer replies ring, and notifications make a sound.' : 'Nothing rings and notifications arrive silently.'}
+              className="w-full px-3 py-2 flex items-center gap-2.5 text-left text-[13px] text-[#2f3941] hover:bg-[#f8f9f9]">{sound ? <Volume2 size={16} aria-hidden /> : <VolumeX size={16} aria-hidden />}<span className="flex-1">Sound</span><span className="text-[#68737d]">{sound ? 'On' : 'Muted'}</span></button>
+            <button type="button" onClick={() => void togglePush()} title={push === 'on' ? 'Notifications are on for this device.' : push === 'blocked' ? 'Notifications are blocked in this browser. Click for how to allow them.' : 'Get notified on this device when ZeeDesk is closed.'}
+              className="w-full px-3 py-2 flex items-center gap-2.5 text-left text-[13px] text-[#2f3941] hover:bg-[#f8f9f9]">{push === 'on' ? <Bell size={16} aria-hidden /> : <BellOff size={16} aria-hidden />}<span className="flex-1">Alerts on this device</span><span className="text-[#68737d]">{push === 'on' ? 'On' : push === 'blocked' ? 'Blocked' : 'Off'}</span></button>
+            <button type="button" onClick={logout} className="w-full px-3 py-2 flex items-center gap-2.5 text-left text-[13px] text-[#2f3941] hover:bg-[#f8f9f9] border-t border-[#e9ebed]"><LogOut size={16} aria-hidden />Sign out</button>
           </div>
         </>
       )}

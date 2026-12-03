@@ -918,9 +918,27 @@ silent), `#chats/<session id>`, `TrafficChart.tsx`, the Inbox's
 `?channel=whatsapp`, payment link by WhatsApp on the Meta line. When a ZeeOps
 screen gains a control, add it to the ZeeDesk screen in the same change.
 
-Still packaging-only on purpose: jobs, opportunities, follow-ups, costing,
-growth, the sales sheet, bot-lessons screen, billing tab, JSON backups and the
-WhatsApp number check (Twilio Lookup).
+**Parity with the packaging dashboard (owner, 2026-12-03: "everything ZeeOps
+has, ZeeDesk has too, visibly").** ZeeDesk now has its own Opportunities
+(`#opportunities`, rail text "Deals"), Jobs (`#jobs`, `#job/<id>`, a Jobs card
+on the record), Lead count (`#leadcount`, the billing tab under a plain name),
+Daily follow-ups (`#followups`) and Assistant lessons (`#lessons`), plus lead
+tiers and the first-response column. Each reads only the caller's own team:
+`lib/oppteam.ts` (ledger, stream, roster, names), `lib/followupstats.ts` scope,
+the per-team lesson list in `/api/crm/bot-learn`, the workspace-scoped job
+store. The flags `'followups'`, `'botlessons'` and `'firstreply'` were split out
+of `'quotebot'` so ZeeDesk can have those screens; `'quotebot'` and
+`'telephony'` stay off for it (admin run/test-send routes; Twilio WhatsApp).
+A new packaging screen or control needs its ZeeDesk counterpart in the same
+change, and a new server route must take its sites, ledger and roster from the
+caller's workspace, never from `'packaging'`.
+
+Still packaging-only, each waiting on something from the owner: growth (needs
+ZeeDesk's own monthly target), the costing page and its daily ask (needs a
+named costing person; ZeeDesk admins enter costs in the Sales editor), the
+Ask box (its prompts name the packaging product and rules), the opportunity
+alerts sweep, the sales sheet, JSON backups and the WhatsApp number check
+(Twilio Lookup).
 
 **Detail pass on the record (same day).** The payment link now goes by
 WhatsApp for ZeeDesk too: `/api/leads/[id]/payment-link` and `.../send` offer
