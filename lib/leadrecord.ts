@@ -39,6 +39,9 @@ import { CRM_EMAIL_OPEN_ROLE, parseCrmEmailOpen } from './emailtrack'
 import { cachedLineType, whatsAppStateFrom, type WhatsAppStatus } from './whatsappstatus'
 import { parseNotALead, type NotALeadMark } from './notalead'
 import { foldDrafts, type BotDraft } from './botdraft'
+import { currentSender } from './leadsender'
+import { googleConfig } from './gmail'
+
 import { CRM_NOT_A_LEAD_ROLE } from './crm'
 import { phoneKey } from './identity'
 import { parseCall, callDurationLabel, type CallEntry } from './call'
@@ -51,6 +54,8 @@ import { dialableFor } from './identity'
 import { SITE_DOMAINS } from './sitedomains'
 import { canSeeContacts, maskEmail, maskPhone, scrubText, HIDDEN_EMAIL, HIDDEN_PHONE } from './pii'
 import { payLinksInRows, redactLinks } from './paylink'
+
+const PUBLIC_BASE = (process.env.NEXT_PUBLIC_BASE_URL || 'https://chat.zeeops.dev').replace(/\/$/, '')
 
 export type LeadKind = 'chat' | 'quote' | 'checkout' | 'call' | 'whatsapp' | 'reorder'
 
@@ -984,7 +989,19 @@ export async function loadLeadRecord(member: Member, id: string): Promise<LeadRe
     if (m) notALead = m.spam ? m : undefined
   }
 
-  const botDraft = foldDrafts(logs).filter((d) => d.status === 'pending').pop() ?? null
+  let botDraft = foldDrafts(logs).filter((d) => d.status === 'pending').pop() ?? null
+  // The card says who the email will leave from. A draft remembers the agent
+  // the bot picked when it wrote it; once the lead is handed to someone else,
+  // sending goes out from the NEW owner's mailbox (lib/leadsender.ts), so the
+  // card must say so too. Shazzy, 3 Dec 2026: lead moved Steve → Mark, card
+  // still read "from stevehayes@…" although Mark's send left from Mark.
+  if (botDraft && owner && owner.toLowerCase() !== botDraft.agent.toLowerCase()) {
+    const cfg = googleConfig(PUBLIC_BASE)
+    if (cfg) {
+      const s = await currentSender(id, siteId, botDraft.agent, botDraft.from, cfg).catch(() => null)
+      if (s?.moved) botDraft = { ...botDraft, agent: s.agent, from: s.from }
+    }
+  }
 
   const record: LeadRecord = {
     recipientLocked: member.role !== 'admin',
