@@ -22,6 +22,11 @@ const FAVICON_SPORTS = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="htt
 const faviconSales = (fill: string) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect x="4" y="22" width="92" height="56" rx="9" fill="${fill}"/><circle cx="50" cy="50" r="17" fill="white"/><text x="50" y="58" font-family="Arial,Helvetica,sans-serif" font-size="24" font-weight="700" text-anchor="middle" fill="${fill}">$</text><circle cx="19" cy="50" r="5" fill="white" opacity="0.7"/><circle cx="81" cy="50" r="5" fill="white" opacity="0.7"/></svg>`)}`
 const FAVICON_SALES_PACKAGING = faviconSales('#2563eb')
 const FAVICON_SALES_SPORTS = faviconSales('#16a34a')
+// ZeeDesk's own mark (public/zd-icons/icon.svg) and its Sales note in the same
+// teal. Without these a signed-in ZeeDesk tab was given the packaging
+// dashboard's blue box, which is the other team's icon.
+const FAVICON_ZEEDESK = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><rect width="40" height="40" rx="11" fill="#03363d"/><path d="M12 13h16L14.5 27H28" stroke="#fff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/><circle cx="29" cy="12" r="3.2" fill="#5eead4"/></svg>')}`
+const FAVICON_SALES_ZEEDESK = faviconSales('#03363d')
 
 function workspaceFromCookie(): 'sports' | 'packaging' | 'zeedesk' | null {
   try {
@@ -59,8 +64,8 @@ export default function WorkspaceChrome() {
     link.rel = 'icon'
     link.type = 'image/svg+xml'
     link.href = sales
-      ? (brand === 'sports' ? FAVICON_SALES_SPORTS : FAVICON_SALES_PACKAGING)
-      : (brand === 'sports' ? FAVICON_SPORTS : FAVICON_PACKAGING)
+      ? (brand === 'sports' ? FAVICON_SALES_SPORTS : brand === 'zeedesk' ? FAVICON_SALES_ZEEDESK : FAVICON_SALES_PACKAGING)
+      : (brand === 'sports' ? FAVICON_SPORTS : brand === 'zeedesk' ? FAVICON_ZEEDESK : FAVICON_PACKAGING)
     document.head.appendChild(link)
   }, [pathname])
 

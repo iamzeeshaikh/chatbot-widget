@@ -19,6 +19,9 @@ const nextConfig: NextConfig = {
         { source: '/widget.js', has: zeedesk, destination: '/_not-found' },
         // ZeeDesk has its own install page; the ZeeOps one never shows there.
         { source: '/install', has: zeedesk, destination: '/zd-install' },
+        // Browsers ask for /favicon.ico whatever the page links to. On a
+        // ZeeDesk host that answers with ZeeDesk's mark, not app/favicon.ico.
+        { source: '/favicon.ico', has: zeedesk, destination: '/zd-icons/favicon.ico' },
       ],
     }
   },
