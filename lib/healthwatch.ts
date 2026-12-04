@@ -14,6 +14,8 @@
 //   • sweep        the reply check has not finished a run for 20 minutes
 //   • botprice     a website chat bot told a visitor a price (lib/botprice.ts
 //                  keeps one out of every reply; this is for the day it fails)
+//   • ppnumber     PayPal's own next invoice number is a test number, and the
+//                  reset that puts it back on the real series did not work
 //
 // An alert is claimed in the ledger before it is sent, and not repeated for the
 // same problem for six hours.
@@ -27,6 +29,7 @@ import { sendPushToMember } from './push'
 import { formatDateTime } from './datetime'
 import { HARDCODED_ACCOUNTS } from './auth'
 import { priceIn } from './botprice'
+import { paypalConfigured, restoreNumberSeries } from './paypalapi'
 
 export const CRM_HEALTH_ALERT_ROLE = 'crm_health_alert'
 export const HEALTH_ALERT_SESSION = 'zeeops-crm-health'
@@ -230,6 +233,22 @@ async function inspect(now: number): Promise<Problem[]> {
         body: `${priced.length} bot ${priced.length === 1 ? 'reply' : 'replies'} in the last 3 hours stated a price (${sites.slice(0, 6).join(', ')}), for example "${priceIn(String(priced[0].message), theirs.get(priced[0].session_id) ?? '')}". The bot must never give a price; only a person does, in the custom quote. The check that keeps prices out of its replies has missed these.`,
       })
     }
+  }
+
+  // PayPal's own invoice counter. A test draft with a made-up number leaves
+  // that number as the one PayPal's screen gives the next real invoice. The
+  // reset runs here too, so a stray test script is mended within minutes.
+  if (paypalConfigured()) {
+    try {
+      const series = await restoreNumberSeries()
+      if (!series.ok) {
+        problems.push({
+          key: 'ppnumber',
+          title: 'PayPal would number the next invoice with a test number',
+          body: `An invoice made in PayPal's own screen right now would be numbered "${series.next}". A test draft left that number behind and the automatic reset did not put the real series back. Until it is mended, type the invoice number by hand when making an invoice in PayPal.`,
+        })
+      }
+    } catch { /* PayPal unreachable is the invoice self-test's alert, not this one */ }
   }
   return problems
 }

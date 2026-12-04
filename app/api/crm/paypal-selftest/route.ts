@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getMember } from '@/lib/auth'
-import { createDraft, deleteDraft, draftTotalCents, paypalConfigured, type NewPpInvoice } from '@/lib/paypalapi'
+import { createDraft, deleteDraft, draftTotalCents, paypalConfigured, restoreNumberSeries, type NewPpInvoice } from '@/lib/paypalapi'
 import { expectedTotalCents, explainPaypalError, type Shape } from '@/lib/paypalinvoiceshape'
 import { reportInvoiceFailure } from '@/lib/paypalalert'
 
@@ -62,15 +62,20 @@ export async function GET(req: NextRequest) {
       }
     }
   }
+  // The drafts above leave PayPal's own counter on a SELFTEST number, and the
+  // next invoice made in PayPal's screen would carry it to a customer. Put the
+  // counter back on the real series before anything else.
+  let series: { next: string; ok: boolean; reset: boolean; error?: string }
+  try { series = await restoreNumberSeries() } catch (e) { series = { next: '', ok: false, reset: false, error: e instanceof Error ? e.message.slice(0, 200) : String(e) } }
   const failed = results.filter((r) => !r.ok)
   // A case passes when at least ONE shape works: that is what the send route needs.
   const caseDown = list.map((_, i) => results.slice(i * 2, i * 2 + 2).every((r) => !r.ok)).some(Boolean)
   let alerted: string[] = []
-  if (caseDown) {
+  if (caseDown || !series.ok) {
     alerted = await reportInvoiceFailure({
       kind: 'selftest', siteId: null, leadId: null, agent: null, amount: null, currency: null, docNumber: null,
-      first: null, second: null, saved: false, detail: failed.map((f) => `${f.shape} ${f.expected}: ${f.error ?? `total ${f.got}`}`).join(' | ').slice(0, 400),
+      first: null, second: null, saved: false, detail: [...(series.ok ? [] : [`PayPal's next invoice number is "${series.next}"${series.error ? ` (${series.error})` : ''}: an invoice made in PayPal now would carry a test number`]), ...failed.map((f) => `${f.shape} ${f.expected}: ${f.error ?? `total ${f.got}`}`)].join(' | ').slice(0, 400),
     })
   }
-  return NextResponse.json({ ok: !caseDown, results, failedShapes: failed.length, alerted })
+  return NextResponse.json({ ok: !caseDown && series.ok, results, failedShapes: failed.length, series, alerted })
 }

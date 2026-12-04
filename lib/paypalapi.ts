@@ -202,6 +202,38 @@ export async function deleteDraft(id: string): Promise<void> {
   await call('DELETE', `/v2/invoicing/invoices/${encodeURIComponent(id)}`)
 }
 
+/** The number PayPal itself would give the next invoice made in its own screens. */
+export async function paypalNextNumber(): Promise<string> {
+  const r = await call<{ invoice_number?: string }>('POST', '/v2/invoicing/generate-next-invoice-number', {})
+  return String(r.json?.invoice_number ?? '')
+}
+
+/**
+ * Put PayPal's own counter back on the account's all-digit series.
+ *
+ * PayPal suggests the LAST number created, deleted drafts included (that
+ * number again when it is free, + 1 while it is in use). The nightly self-test
+ * left "SELFTEST-<date>-8-c744" as that last number, so invoices people then
+ * made in PayPal's own screen went to customers numbered "SELFTEST-…-c744",
+ * "…-c745" (2026-12-02 and 12-03, six invoices). A draft carrying the right
+ * next number, deleted at once, sets the counter back with no gap in the
+ * series. Does nothing when the counter is already all digits.
+ */
+export async function restoreNumberSeries(): Promise<{ next: string; ok: boolean; reset: boolean }> {
+  let next = await paypalNextNumber()
+  if (/^\d+$/.test(next)) return { next, ok: true, reset: false }
+  const number = await nextInvoiceNumber()
+  const r = await call<{ id?: string; href?: string }>('POST', '/v2/invoicing/invoices', {
+    detail: { invoice_number: number, currency_code: 'USD', note: 'Invoice number reset. Never sent.' },
+    primary_recipients: [{ billing_info: { business_name: 'TEST - ignore (invoice number reset)' } }],
+    items: [{ name: 'TEST - ignore', quantity: '1', unit_amount: { currency_code: 'USD', value: '1.00' } }],
+  })
+  const id = r.json?.id ?? String(r.json?.href ?? r.location ?? '').split('/').pop() ?? ''
+  if (id) await deleteDraft(id)
+  next = await paypalNextNumber()
+  return { next, ok: /^\d+$/.test(next), reset: true }
+}
+
 /** The total PayPal holds for an invoice, in cents. */
 export async function draftTotalCents(id: string): Promise<number> {
   const j = await get<{ amount?: { value?: string } }>(`/v2/invoicing/invoices/${encodeURIComponent(id)}`)
