@@ -135,7 +135,10 @@ export async function runIntakePull(origin: string, opts: { dryRun?: boolean; da
   // Spam too. Gmail files a brand-new site's first form mails there (a
   // greaseproof-paper quote, 5 Nov 2026, never reached ZeeOps), and a plain
   // search never sees spam. Same parser and spam checks apply to these.
-  const spam = await searchIntakeMessageIds(INTAKE_MAILBOX, cfg, `in:spam ${days ? `newer_than:${days}d` : WINDOW}`, 200, true).catch(() => [])
+  // 500, not 200: since 4 Dec 2026 the intake mailbox is a member of the info@
+  // groups, so everything Gmail calls spam on any site address lands here
+  // (about 110 a day), and a two-day window of it is more than 200.
+  const spam = await searchIntakeMessageIds(INTAKE_MAILBOX, cfg, `in:spam ${days ? `newer_than:${days}d` : WINDOW}`, 500, true).catch(() => [])
   for (const m of spam) if (!ids.some((x) => x.id === m.id)) ids.push(m)
   out.found = ids.length
   // A dry run writes nothing, so it may re-read everything; `force` lets an
@@ -227,6 +230,30 @@ export async function runIntakePull(origin: string, opts: { dryRun?: boolean; da
         getFrom: () => m.from, getReplyTo: () => m.replyTo ?? '',
       })
       if (!parsed) { if (!dryRun) await remember(ref.id, 'own-reply'); out.skipped++; continue }
+      // A stranger's email that Gmail put in SPAM. Most of it is exactly that
+      // (suppliers, SEO, link sellers: about 110 a day across the site
+      // addresses), but Gmail also files real customers there: 22 quote
+      // requests between 27 Nov and 3 Dec 2026 sat in info@'s Spam and reached
+      // nobody, because a Gmail filter never forwards spam. So spam is read,
+      // and one question decides: is this a customer asking US for packaging?
+      // Yes: a lead like any other, marked as found in Spam. No: left where it
+      // is, with the reason kept on the ledger row so a person can list what
+      // was passed over (`?dryRun=1` shows the same verdicts). No answer from
+      // the model: nothing is recorded and the next run asks again.
+      let spamNote = ''
+      if (direct && m.labelIds.includes('SPAM')) {
+        const { assessQuote } = await import('./quotebot')
+        const verdict = await assessQuote(String(parsed.message ?? ''), parsed.name ? String(parsed.name) : null, siteId)
+        if (!verdict) { out.skipped++; continue }
+        if (!verdict.isQuote) {
+          const why = String(verdict.reason ?? '').slice(0, 200)
+          if (!dryRun) await remember(ref.id, 'spam-folder', { siteId, from: String(parsed.email ?? ''), subject: m.subject.slice(0, 120), detail: why })
+          else out.posted.push({ gmailId: m.gmailId, site: siteId, name: String(parsed.name ?? ''), email: String(parsed.email ?? ''), result: `would-leave in spam: ${why}` })
+          out.skipped++
+          continue
+        }
+        spamNote = '\n\n(Gmail had filed this email under Spam.)'
+      }
       // Sign-up and account mail from outside services (Trustpilot's
       // noreply.activation@ to four sites' info@, 29 Oct 2026) is nobody's
       // enquiry. A form notice with a "Name:" field is kept even when its
@@ -264,11 +291,11 @@ export async function runIntakePull(origin: string, opts: { dryRun?: boolean; da
       const ccNote = ccKeep.length ? `\n\nCc: ${ccKeep.join(', ')}` : ''
       const payload = {
         siteCode: code, name: parsed.name, email: parsed.email, phone: parsed.phone, product: parsed.product,
-        message: String(parsed.message ?? '') + note + ccNote, receivedAt: m.at,
+        message: String(parsed.message ?? '') + note + ccNote + spamNote, receivedAt: m.at,
         unreadable: parsed.unreadable === true, attachments: files,
       }
       if (dryRun) {
-        out.posted.push({ gmailId: m.gmailId, site: siteId, name: String(parsed.name ?? ''), email: String(parsed.email ?? ''), result: direct ? 'would-post (direct email)' : 'would-post' })
+        out.posted.push({ gmailId: m.gmailId, site: siteId, name: String(parsed.name ?? ''), email: String(parsed.email ?? ''), result: spamNote ? 'would-post (customer email found in Spam)' : direct ? 'would-post (direct email)' : 'would-post' })
         continue
       }
       const res = await intakePost(new NextRequest(`${origin}/api/quote-intake`, {
