@@ -12,6 +12,8 @@
 //   • runaway      far more email rows written in an hour than a team can send
 //   • mailbox      Gmail has kept one mailbox paused for 45 minutes or more
 //   • sweep        the reply check has not finished a run for 20 minutes
+//   • botprice     a website chat bot told a visitor a price (lib/botprice.ts
+//                  keeps one out of every reply; this is for the day it fails)
 //
 // An alert is claimed in the ledger before it is sent, and not repeated for the
 // same problem for six hours.
@@ -24,6 +26,7 @@ import { GMAIL_COOLDOWN_ROLE, GMAIL_COOLDOWN_SESSION, connectionFor, googleConfi
 import { sendPushToMember } from './push'
 import { formatDateTime } from './datetime'
 import { HARDCODED_ACCOUNTS } from './auth'
+import { priceIn } from './botprice'
 
 export const CRM_HEALTH_ALERT_ROLE = 'crm_health_alert'
 export const HEALTH_ALERT_SESSION = 'zeeops-crm-health'
@@ -197,6 +200,36 @@ async function inspect(now: number): Promise<Problem[]> {
         body: `Gmail was last checked for customer replies ${Math.round((now - last) / 60_000)} minutes ago, and it should be every few minutes. New replies are not reaching the lead records. Read them in Gmail itself until this clears; it has been reported.`,
       },
     })
+  }
+  // A bot that told a visitor a price. Every reply is checked before it is
+  // shown, so a hit here means that check was bypassed or has a blind spot.
+  const { data: said } = await supabase
+    .from('chat_logs')
+    .select('site_id, session_id, message')
+    .eq('role', 'assistant')
+    .gte('created_at', new Date(now - DUP_WINDOW_MS).toISOString())
+    .order('created_at', { ascending: false })
+    .limit(900)
+  const maybe = (said ?? []).filter((r) => priceIn(String(r.message ?? '')))
+  if (maybe.length) {
+    // A sum the visitor typed first and the bot repeated is not a price of ours.
+    const { data: typed } = await supabase
+      .from('chat_logs')
+      .select('session_id, message')
+      .eq('role', 'user')
+      .in('session_id', [...new Set(maybe.map((r) => r.session_id))].slice(0, 100))
+      .limit(900)
+    const theirs = new Map<string, string>()
+    for (const r of typed ?? []) theirs.set(r.session_id, `${theirs.get(r.session_id) ?? ''}\n${r.message ?? ''}`)
+    const priced = maybe.filter((r) => priceIn(String(r.message ?? ''), theirs.get(r.session_id) ?? ''))
+    if (priced.length) {
+      const sites = [...new Set(priced.map((r) => r.site_id))]
+      problems.push({
+        key: 'botprice',
+        title: 'The chat bot told a visitor a price',
+        body: `${priced.length} bot ${priced.length === 1 ? 'reply' : 'replies'} in the last 3 hours stated a price (${sites.slice(0, 6).join(', ')}), for example "${priceIn(String(priced[0].message), theirs.get(priced[0].session_id) ?? '')}". The bot must never give a price; only a person does, in the custom quote. The check that keeps prices out of its replies has missed these.`,
+      })
+    }
   }
   return problems
 }

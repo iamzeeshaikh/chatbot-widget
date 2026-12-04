@@ -7,6 +7,7 @@ import { ensureChatLeadRow, capturedEmail } from '@/lib/chatleads'
 import { isBotOffBySchedule } from '@/lib/botschedule'
 import { isWidgetBlocked } from '@/lib/workspaces'
 import { SPORTS_SALES_RULES } from '@/lib/sportsbot'
+import { NO_PRICE_RULES, PRICE_RETRY_NOTE, priceSafe } from '@/lib/botprice'
 import { resolveCountryCode } from '@/lib/geo'
 import { siteIdentityPrompt } from '@/lib/sitedomains'
 import { isTestSubmission } from '@/lib/quoteintake'
@@ -91,7 +92,9 @@ export async function POST(req: NextRequest) {
     // lib/sitedomains.ts is the single verified mapping.
     const systemPrompt: string =
       siteIdentityPrompt(siteId, siteRes.data.name ?? '') + siteRes.data.system_prompt
-      + (siteWorkspace(siteId) === 'sports' ? SPORTS_SALES_RULES : '')
+      // No bot states a price (lib/botprice.ts). Sports has its own wording
+      // of the same rule; every other site gets the general one.
+      + (siteWorkspace(siteId) === 'sports' ? SPORTS_SALES_RULES : NO_PRICE_RULES)
 
     // ── The opening line ──────────────────────────────────────────────────────
     // The widget shows a greeting the moment the panel opens — "Hi! Are you
@@ -221,7 +224,25 @@ export async function POST(req: NextRequest) {
       .filter((m) => m && (m.role === 'user' || m.role === 'assistant'))
       .slice(-20)
       .map((m) => ({ role: m.role, content: String(m.content ?? '').slice(0, 2000) }))
-    const { text: reply, error: replyError } = await generateReply(systemPrompt, history)
+    const first = await generateReply(systemPrompt, history)
+    const replyError = first.error
+    let reply = first.text
+    // The prompt forbids a price; this is what makes it a rule. A reply that
+    // states one is written again once, and failing that has the priced
+    // sentences cut, before the visitor or the transcript sees it.
+    if (!replyError) {
+      const visitorText = history.filter((m) => m.role === 'user').map((m) => m.content).join('\n')
+      const safe = await priceSafe(reply, {
+        visitorText,
+        hasEmail: !!extractEmail(visitorText),
+        rewrite: async () => {
+          const again = await generateReply(systemPrompt + PRICE_RETRY_NOTE, history)
+          return again.error ? null : again.text
+        },
+      })
+      if (safe.found) console.warn(`[Chat] price kept out of a bot reply (${safe.how}) site=${siteId} session=${sessionId} figure="${safe.found}"`)
+      reply = safe.text
+    }
 
     after(async () => {
       await supabase.from('chat_logs').insert({

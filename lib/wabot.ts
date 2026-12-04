@@ -9,9 +9,11 @@
 //     the assistant answers on Claude (never Groq — see llm.ts noFallback);
 //   • any WhatsApp / email / call from an agent on the lead → silent there
 //     for 24 hours; a per-lead "Bot off" and a workspace switch override all;
-//   • it may state products, sizes, materials, printing, turnaround, MOQ and
-//     "Starting from X per unit" ONLY as the lead's own site states them
-//     (lib/sitefacts.ts) — a figure not in that text is refused here;
+//   • it may state products, sizes, materials, printing, turnaround and MOQ
+//     ONLY as the lead's own site states them (lib/sitefacts.ts) — a figure
+//     not in that text is refused here;
+//   • NO price of any kind, not even the site's own "Starting from X per
+//     unit" (owner, 2026-12-04: no bot states a price — lib/botprice.ts);
 //   • it collects email, product, size, quantity, artwork status and ship-to
 //     country, then hands off to the agent for the custom quote;
 //   • never a custom/total price, a discount, a date beyond the site's
@@ -20,6 +22,7 @@
 //     or "written quote".
 
 import { isLikelySpamQuote } from './quoteintake'
+import { priceIn } from './botprice'
 import { parseWaMessage, type WaMessage } from './whatsapp'
 import { parseCrmEmail } from './crmemail'
 import { parseCrmStage, stageFromLeadStatus, CRM_WA_IN_ROLE, CRM_WA_OUT_ROLE, CRM_CALL_ROLE, CRM_STAGE_ROLE,
@@ -199,8 +202,8 @@ YOUR JOB
 3. When product, size and quantity are known, or the customer asks for a price, hand off: say ${who} will send their custom quote shortly${p.agentName ? '' : ' (say "our team", never invent a name)'}. Keep collecting anything still missing.
 
 HARD RULES
-- Numbers: you may state a minimum order, a "Starting from X per unit" price, a turnaround or any other figure ONLY if it is written in SITE FACTS, word for word in meaning, for the product the customer is asking about. Say per-unit prices only as "Starting from <price> per <unit>". If SITE FACTS has no figure for it, say ${who} will confirm it in the custom quote.${p.siteKnown ? '' : ' We do not know which of our sites this customer came from, so state NO prices, minimums or turnaround at all.'}
-- Never give a custom price, a total, a price for their quantity, a discount or a percentage. Never do arithmetic on prices.
+- Prices: NEVER state, estimate, repeat or confirm any price: no per-unit or "starting from" figure, no range, no total, no discount, no percentage. This holds even when a price is written in SITE FACTS, when the customer insists, or when they say they saw one on the website. Say ${who} will send the exact price in the custom quote.
+- Other numbers: you may state a minimum order, a turnaround or another figure that is not a price ONLY if it is written in SITE FACTS, word for word in meaning, for the product the customer is asking about. If SITE FACTS has no figure for it, say ${who} will confirm it in the custom quote.${p.siteKnown ? '' : ' We do not know which of our sites this customer came from, so state NO minimums or turnaround at all.'}
 - Never promise a delivery or ship date. You may repeat the turnaround from SITE FACTS ("production usually takes N business days after artwork approval") but never say their order will arrive by a date; if they have a deadline, note it and say ${who} will confirm what is possible.
 - Never discuss payment problems, card or bank issues, refunds or chargebacks: say ${who} will help with that.
 - Never mention where the company is registered or located${p.uk ? '' : ', and never mention the UK, England or London'}.
@@ -210,7 +213,7 @@ HARD RULES
 - Never say or hint where the goods are made, never call us a manufacturer or a factory, and never name another company or website.` : ''}
 - Never make up facts about samples, stock, materials or printing that are not in SITE FACTS; say ${who} will confirm.
 - If the customer sends a photo or file, thank them for it; you cannot see it, so do not describe it. You cannot listen to voice notes: ask them to type the key details.
-- Spelling: ${p.uk ? 'British English (colour, customise, centre, organise), prices in £ as the site shows' : 'American English (color, customize, center, organize)'}.
+- Spelling: ${p.uk ? 'British English (colour, customise, centre, organise)' : 'American English (color, customize, center, organize)'}.
 - WhatsApp style: plain text, no markdown, no asterisks, no bullet points, no headings, no emojis. At most 3 short paragraphs and about 60 words in total. Warm and direct. Reply in the customer's language.
 
 DO NOT REPLY AT ALL (set "skip") when the customer is: a supplier, factory, agency or anyone selling to us ("vendor"); spam or a scam ("spam"); only saying ok / thanks / an emoji to something already answered ("ack"); or asking about something that is not packaging at all ("not_packaging").
@@ -260,8 +263,6 @@ export function tidy(reply: string): string {
     .replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
 }
 
-const norm = (s: string) => s.toLowerCase().replace(/[\s,]/g, '')
-
 /**
  * Why this reply must not be sent, or null. Every figure in it has to be in
  * the site's own text — the model is told so, and this is what makes it a rule.
@@ -282,13 +283,10 @@ export function replyProblem(reply: string, facts: string, o: { uk: boolean; sit
   if (/https?:\/\//i.test(t)) return 'contains a link'
   if (/\b(I am|I'm|this is) (Samir|Steve|Mark|Jennifer|Danny|Kabir|Saifullah|Shazzy)\b/i.test(t)) return 'pretends to be a named person'
   if (o.firstReply && !/assistant/i.test(t)) return 'first reply does not introduce the assistant'
-  // Money: every amount must appear in the site facts.
-  const factsN = norm(facts)
-  for (const m of t.matchAll(/[$£€]\s?\d[\d,]*(?:\.\d+)?|\d[\d,]*(?:\.\d+)?\s?(?:USD|GBP|EUR|dollars?|pounds?|pence|cents?)\b/gi)) {
-    if (!o.siteKnown) return 'states a price with no site known'
-    if (!factsN.includes(norm(m[0]).replace(/usd|gbp|eur|dollars?|pounds?/g, ''))) return `price "${m[0]}" is not on the site`
-  }
-  if (/[$£€]\s?\d/.test(t) && !/starting from/i.test(t)) return 'a price not phrased as "Starting from"'
+  // Money: none, not even a figure the site itself publishes. A sum the
+  // customer typed first (their own budget, echoed back) is theirs.
+  const priced = priceIn(t, o.customerText)
+  if (priced) return `states a price ("${priced}"); the assistant never gives one`
   // Durations and minimums: every number in those sentences must be in the facts,
   // unless the customer said it first (their own deadline or quantity echoed back).
   // Prices are checked above; taken out here so a decimal point (£0.25) does not split a sentence.

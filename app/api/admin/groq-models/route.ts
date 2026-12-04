@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { siteWorkspace } from '@/lib/workspaces'
 import { SPORTS_SALES_RULES } from '@/lib/sportsbot'
+import { NO_PRICE_RULES, PRICE_RETRY_NOTE, priceIn, priceSafe } from '@/lib/botprice'
 import { getMember } from '@/lib/auth'
 import { supabase } from '@/lib/supabase'
 import { siteIdentityPrompt } from '@/lib/sitedomains'
-import { sampleReply } from '@/lib/gemini'
+import { sampleReply, generateReply } from '@/lib/gemini'
 
 export const dynamic = 'force-dynamic'
 
@@ -50,14 +51,33 @@ export async function GET(req: NextRequest) {
   const started = Date.now()
   const maxTokens = Number(req.nextUrl.searchParams.get('max')) || undefined
   const effort = req.nextUrl.searchParams.get('effort') || undefined
-  const sample = await sampleReply(tryModel, siteIdentityPrompt(site, row.name ?? '') + row.system_prompt
-    + (siteWorkspace(site) === 'sports' ? SPORTS_SALES_RULES : ''), question, { maxTokens, effort })
+  const prompt = siteIdentityPrompt(site, row.name ?? '') + row.system_prompt
+    + (siteWorkspace(site) === 'sports' ? SPORTS_SALES_RULES : NO_PRICE_RULES)
+  // ?try=live answers exactly as /api/chat does: the live model, then the
+  // price check with its one rewrite. `raw` is what the model wrote first and
+  // `text` is what a visitor would be shown, so a price the check had to keep
+  // out is visible here rather than only in the logs.
+  if (tryModel === 'live') {
+    const history = [{ role: 'user', content: question }]
+    const first = await generateReply(prompt, history)
+    const safe = first.error ? { text: first.text, found: null, how: 'error' } : await priceSafe(first.text, {
+      visitorText: question, hasEmail: false,
+      rewrite: async () => { const again = await generateReply(prompt + PRICE_RETRY_NOTE, history); return again.error ? null : again.text },
+    })
+    return NextResponse.json({
+      model: 'live', siteId: site, question, ms: Date.now() - started,
+      raw: first.text, text: safe.text, priceFound: safe.found, how: safe.how, price: priceIn(safe.text, question),
+    })
+  }
+  const sample = await sampleReply(tryModel, prompt, question, { maxTokens, effort })
   return NextResponse.json({
     model: tryModel,
     siteId: site,
     question,
     ms: Date.now() - started,
     ...sample,
+    // A money figure in the answer, or null. The live chat would not show it.
+    price: sample.text ? priceIn(sample.text, question) : null,
     words: sample.text ? sample.text.trim().split(/\s+/).length : 0,
   })
 }
