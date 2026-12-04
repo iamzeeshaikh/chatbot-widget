@@ -32,6 +32,7 @@ import { siteWorkspace, workspaceKind, hasFeature, SPORTS_SITES, type Workspace 
 import { SITE_DOMAINS } from './sitedomains'
 import { QUOTE_TAG, isLikelySpamQuote } from './quoteintake'
 import { recordIntakeDrop, INTAKE_DROP_ROLE, INTAKE_DROP_SESSION } from './intakedrop'
+import { customerVerdict } from './spamgate'
 import { currentStateForIds } from './leadstate'
 import { CRM_EMAIL_ROLE, parseCrmEmail, newEmailId, makeSnippet, type CrmEmailEntry } from './crmemail'
 import { harvestContact } from './contactharvest'
@@ -449,7 +450,15 @@ async function mirrorThreads(
   if (!mb) return { refs: [], newLeads: 0 }
   const sites = mb.workspace === 'sports' ? SPORTS_SITES : []
   const hits = await searchIntakeMessageIds(agent, cfg, `newer_than:${days}d -in:sent -in:chats -in:spam -in:trash`, 200)
-  const threadIds = [...new Set(hits.map((h) => h.threadId))].filter((t) => !known.has(t)).slice(0, 30)
+  // Spam too (owner, 4 Dec 2026: "spam bhi check kia karo"). A thread found
+  // only there is a stranger's until proven otherwise: a known customer's mail
+  // goes on their record as always, and a new sender becomes a lead only when
+  // lib/spamgate.ts says they are a customer. The rest is recorded once as a
+  // drop, keyed on the thread like the pitches below, and not read again.
+  const spamHits = await searchIntakeMessageIds(agent, cfg, `in:spam newer_than:${days}d`, 200, true).catch(() => [])
+  const inSpam = new Set(spamHits.map((h) => h.threadId))
+  for (const h of hits) inSpam.delete(h.threadId)
+  const threadIds = [...new Set([...hits, ...spamHits].map((h) => h.threadId))].filter((t) => !known.has(t)).slice(0, 30)
   const refs: ThreadRef[] = []
   let newLeads = 0
   for (const wave of chunks(threadIds, 5)) {
@@ -461,7 +470,7 @@ async function mirrorThreads(
       const from = parseFromHeader(first.from)
       const email = from.email.toLowerCase()
       let lead = await leadFor(email, sites)
-      if (!lead && dryRun) { newLeads++; continue }   // would create a lead; a dry run writes nothing
+      if (!lead && dryRun) { if (!inSpam.has(threadId)) newLeads++; continue }   // would create a lead; a dry run writes nothing
       if (!lead) {
         // To, then Cc, then the delivery headers: a customer who puts us on Bcc
         // names the site address nowhere else, and the lead went to the fallback site.
@@ -483,9 +492,19 @@ async function mirrorThreads(
           if (!seen?.length) await recordIntakeDrop({ siteId, reason: 'spam', detail: tag, name: from.name ?? undefined, email, excerpt: `${first.subject ?? ''} — ${body}` })
           continue
         }
+        let spamNote = ''
+        if (inSpam.has(threadId)) {
+          const verdict = await customerVerdict({ site: SITE_DOMAINS[siteId] ?? siteId, from: `${from.name ?? ''} <${email}>`, subject: first.subject ?? '', body })
+          if (!verdict) continue   // no answer: nothing recorded, asked again next run
+          if (!verdict.customer) {
+            await recordIntakeDrop({ siteId, reason: 'spam', detail: `mirror thread ${threadId} (left in Gmail Spam: ${verdict.reason})`, name: from.name ?? undefined, email, excerpt: `${first.subject ?? ''} — ${body}` })
+            continue
+          }
+          spamNote = '\n\n(Gmail had filed this email under Spam.)'
+        }
         const { data: ins, error } = await supabase.from('leads').insert([{
           site_id: siteId, name: from.name?.replace(/^["']|["']$/g, '').trim() || null, email, phone: null,
-          message: `${QUOTE_TAG}Emailed ${addressOf(first.to) ?? agent} directly — ${first.subject || '(no subject)'}\n\n${body}`,
+          message: `${QUOTE_TAG}Emailed ${addressOf(first.to) ?? agent} directly — ${first.subject || '(no subject)'}\n\n${body}${spamNote}`,
           created_at: first.at,
         }]).select('id').single()
         if (error || !ins?.id) continue
