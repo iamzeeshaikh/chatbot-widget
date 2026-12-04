@@ -18,6 +18,7 @@
 // nothing usable. The plaintext token never leaves this module — no route
 // returns it, and it is never logged.
 
+import { isDwdMailbox, dwdAccessToken } from './gmaildwd'
 import { createCipheriv, createDecipheriv, randomBytes, createHash, createHmac, timingSafeEqual } from 'crypto'
 import { supabase } from './supabase'
 import { REMINDER_SITE } from './reminders'
@@ -549,6 +550,19 @@ export async function accessTokenFor(email: string, cfg: GoogleConfig, forSend =
   }
   const hit = tokenCache.get(key)
   if (hit && hit.expires > Date.now()) return hit.token
+
+  // The shared info@ mailbox, read by the intake's spam pass through the
+  // Workspace service account (lib/gmaildwd.ts). No OAuth row exists for it.
+  if (isDwdMailbox(key)) {
+    try {
+      const { token, expiresInMs } = await dwdAccessToken(key)
+      tokenCache.set(key, { token, expires: Date.now() + Math.min(expiresInMs - 60_000, TOKEN_CACHE_MAX_MS) })
+      tokenOwner.set(token, key)
+      return token
+    } catch (e) {
+      throw new GmailAuthError(e instanceof Error ? e.message : 'Google refused domain-wide access to this mailbox.')
+    }
+  }
 
   const t = await readToken(email)
   if (!t) throw new GmailAuthError('Gmail is not connected for this account. Connect it to send email.')

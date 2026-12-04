@@ -525,20 +525,23 @@ bot: Samir may already have answered from dev@ Gmail, so the bot assigns him and
 opens a "check Gmail first" task instead.
 
 **Spam is read, and gated (2026-12-04).** Mail to a site's info@ address reaches the
-intake mailbox two ways: the info@ mailbox's Gmail filters forward it, and since this
-date the intake mailbox is itself a MEMBER of every info@ Google Group. The second way
-exists because a Gmail filter never forwards what Gmail files under Spam: 22 customers'
-quote requests sat in the info@ mailbox's Spam for a week and reached nobody. Group
-delivery brings that mail into the intake mailbox's own Spam, which the pull already
-searched (`in:spam`, now up to 500). A stranger's direct email carrying the SPAM label
-is filed only when `assessQuote` says it is a customer asking us for packaging; the
-lead's text then ends "(Gmail had filed this email under Spam.)". Anything else is
-left in Spam with a `spam-folder` ledger row holding the sender, subject and the
-model's reason, and `?dryRun=1` prints the same verdicts ("would-leave in spam: …").
-No answer from the model records nothing, so the next run asks again. A site's own
-form notice in Spam is filed as before, without the question. Do not remove the
-group membership to "tidy" the duplicate delivery: Gmail keeps one copy per
-Message-ID and the handler's dedupe covers the rest.
+intake mailbox through the shared info@ mailbox's Gmail filters, and a filter never
+forwards what Gmail files under Spam: 22 customers' quote requests sat in that
+mailbox's Spam for a week and reached nobody. So the pull also searches the Spam of
+`SPAM_ONLY_MAILBOXES` (the shared info@ mailbox), reached with the Workspace service
+account (`lib/gmaildwd.ts`, env `GOOGLE_DWD_SA_JSON`; only the mailboxes named in
+`DWD_MAILBOXES`, read only). Anything in Spam, in either mailbox, that is not one of
+our own sites' form notices is filed only when `assessQuote` says it is a customer
+asking us for packaging; the lead's text then ends "(Gmail had filed this email under
+Spam.)". The rest stays in Spam with a `spam-folder` ledger row (sender, subject, the
+model's reason), and `?dryRun=1` prints the same verdicts ("would-leave in spam: …").
+No answer from the model records nothing, so the next run asks again. A missing key or
+a refused read is an entry in the run's `errors`, every run. Mail older than
+`SPAM_PASS_START` was read by hand that day. Do NOT make the intake mailbox a member of
+the info@ Google Groups to get the same effect: group mail carries list headers, is not
+`direct`, and for nine minutes that day it would have been filed without the question.
+The sports inbox's Spam is read by its mirror (`lib/emailsweep.ts`) through
+`lib/spamgate.ts`, the same question in general words.
 
 ## 4. Conventions
 

@@ -29,6 +29,7 @@ import { siteWorkspace, workspaceKind, isRetiredLeadSite } from './workspaces'
 import { googleConfig, searchIntakeMessageIds, fetchThread, fetchAttachment, type InboundMessage } from './gmail'
 import { POST as intakePost } from '@/app/api/quote-intake/route'
 import { isOurAddress } from './customercc'
+import { isDwdMailbox } from './gmaildwd'
 import { SITE_DOMAINS } from './sitedomains'
 import { QUOTE_SITE_CODES } from './quoteintake'
 
@@ -50,6 +51,16 @@ function automatedSender(from: string): string | null {
 const OWNER_INBOXES = /^(?:.*<)?(?:shanimazhar82|zeeshanmzhr3|shanzeeshan571|uzairzia19)@gmail\.com>?$/i
 
 export const INTAKE_MAILBOX = 'dev@zeecustomboxes.com'
+
+// The shared info@ mailbox, read for its SPAM only (lib/gmaildwd.ts). Mail to a
+// site's info@ address reaches the intake mailbox above through that mailbox's
+// Gmail filters, and a filter never forwards what Gmail files under Spam. So
+// spam is read where it lies. Everything a stranger sent there goes through
+// the one question below (see the SPAM comment in the loop) before it can
+// become a lead. Older spam was read by hand on 4 Dec 2026 and its customers
+// filed; the pass starts from that moment so they are not filed twice.
+export const SPAM_ONLY_MAILBOXES: readonly string[] = ['info@zeecustomboxes.com']
+const SPAM_PASS_START = '2026-12-04T11:30:00.000Z'
 export const CRM_INTAKE_PULL_ROLE = 'crm_intake_pull'
 const SESSION = 'zeeops-intake-pull'
 /** How far back each run looks. Two days covers a weekend outage of the cron. */
@@ -131,15 +142,26 @@ export async function runIntakePull(origin: string, opts: { dryRun?: boolean; da
   if (!secret) { out.errors.push('QUOTE_INTAKE_SECRET is not set'); return out }
 
   const days = Math.min(30, Math.max(0, Math.round(opts.days ?? 0)))
-  const ids = await searchIntakeMessageIds(INTAKE_MAILBOX, cfg, `${days ? `newer_than:${days}d` : WINDOW} -in:sent -in:chats`, days ? 500 : 300)
+  type Ref = { id: string; threadId: string; box: string }
+  const tag = (box: string) => (m: { id: string; threadId: string }): Ref => ({ ...m, box })
+  const ids: Ref[] = (await searchIntakeMessageIds(INTAKE_MAILBOX, cfg, `${days ? `newer_than:${days}d` : WINDOW} -in:sent -in:chats`, days ? 500 : 300)).map(tag(INTAKE_MAILBOX))
   // Spam too. Gmail files a brand-new site's first form mails there (a
   // greaseproof-paper quote, 5 Nov 2026, never reached ZeeOps), and a plain
   // search never sees spam. Same parser and spam checks apply to these.
-  // 500, not 200: since 4 Dec 2026 the intake mailbox is a member of the info@
-  // groups, so everything Gmail calls spam on any site address lands here
-  // (about 110 a day), and a two-day window of it is more than 200.
   const spam = await searchIntakeMessageIds(INTAKE_MAILBOX, cfg, `in:spam ${days ? `newer_than:${days}d` : WINDOW}`, 500, true).catch(() => [])
-  for (const m of spam) if (!ids.some((x) => x.id === m.id)) ids.push(m)
+  for (const m of spam) if (!ids.some((x) => x.id === m.id)) ids.push(tag(INTAKE_MAILBOX)(m))
+  // And the Spam of the shared info@ mailbox, which no filter ever forwards.
+  // A failure here is reported, never swallowed: it is the only way that
+  // mail is seen at all.
+  for (const box of SPAM_ONLY_MAILBOXES) {
+    if (!isDwdMailbox(box)) { out.errors.push(`${box}: its Spam is not being read (GOOGLE_DWD_SA_JSON is not set)`); continue }
+    try {
+      const more = await searchIntakeMessageIds(box, cfg, `in:spam ${days ? `newer_than:${days}d` : WINDOW}`, 500, true)
+      for (const m of more) if (!ids.some((x) => x.id === m.id)) ids.push(tag(box)(m))
+    } catch (e) {
+      out.errors.push(`${box}: its Spam could not be read: ${e instanceof Error ? e.message : 'failed'}`)
+    }
+  }
   out.found = ids.length
   // A dry run writes nothing, so it may re-read everything; `force` lets an
   // admin re-file a message skipped within the last six hours.
@@ -150,10 +172,12 @@ export async function runIntakePull(origin: string, opts: { dryRun?: boolean; da
 
   for (const ref of todo) {
     try {
-      if (!threads.has(ref.threadId)) threads.set(ref.threadId, await fetchThread(INTAKE_MAILBOX, cfg, ref.threadId))
-      const m = threads.get(ref.threadId)!.find((x) => x.gmailId === ref.id)
+      const tkey = `${ref.box}:${ref.threadId}`
+      if (!threads.has(tkey)) threads.set(tkey, await fetchThread(ref.box, cfg, ref.threadId))
+      const m = threads.get(tkey)!.find((x) => x.gmailId === ref.id)
       out.opened++
       if (!m) { if (!dryRun) await remember(ref.id, 'gone'); out.skipped++; continue }
+      if (ref.box !== INTAKE_MAILBOX && m.at < SPAM_PASS_START) { if (!dryRun) await remember(ref.id, 'before-spam-pass'); out.skipped++; continue }
       // DMARC reports and bounces name our domains and so look like ours;
       // they are nobody's enquiry. Dropped here, before a parse or a post.
       const machine = isMachineMessage(m.from, m.subject, m.bodyText)
@@ -240,8 +264,14 @@ export async function runIntakePull(origin: string, opts: { dryRun?: boolean; da
       // is, with the reason kept on the ledger row so a person can list what
       // was passed over (`?dryRun=1` shows the same verdicts). No answer from
       // the model: nothing is recorded and the next run asks again.
+      // Asked of everything in Spam that is not one of our own sites' form
+      // notices. A stranger's mail relayed by an info@ Google Group carries
+      // list headers, so it is not `direct` above, and its From may be the
+      // group's own address ("'Jo' via Info All Brands"): both are strangers.
       let spamNote = ''
-      if (direct && m.labelIds.includes('SPAM')) {
+      const fromA = (m.from.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/) ?? [''])[0].toLowerCase()
+      const ownNotice = !!fromA && (OWNER_INBOXES.test(fromA) || (isOurAddress(fromA) && !/^info-all@/i.test(fromA) && !/\svia\s/i.test(m.from)))
+      if (m.labelIds.includes('SPAM') && (direct || !ownNotice)) {
         const { assessQuote } = await import('./quotebot')
         const verdict = await assessQuote(String(parsed.message ?? ''), parsed.name ? String(parsed.name) : null, siteId)
         if (!verdict) { out.skipped++; continue }
@@ -279,7 +309,7 @@ export async function runIntakePull(origin: string, opts: { dryRun?: boolean; da
         const mime = a.mime.toLowerCase().split(';')[0]
         if (!FILE_MIMES.has(mime)) continue
         if (files.length >= 5 || total + a.size > FILE_BUDGET) { left.push(a.name); continue }
-        const bytes = dryRun ? null : await fetchAttachment(INTAKE_MAILBOX, cfg, m.gmailId, a.attachmentId)
+        const bytes = dryRun ? null : await fetchAttachment(ref.box, cfg, m.gmailId, a.attachmentId)
         if (!dryRun && !bytes) { left.push(a.name); continue }
         total += a.size
         if (bytes) files.push({ name: a.name, mime, data: Buffer.from(bytes).toString('base64') })
