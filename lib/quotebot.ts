@@ -110,6 +110,8 @@ export const BOT_AGENTS = [
 const BOT_START = process.env.QUOTE_BOT_START || '2026-10-13T07:30:00Z'
 /** A lead older than this is past the moment a first reply makes sense. */
 const MAX_AGE_MS = 72 * 3600 * 1000
+/** Leads read per run, newest first. 300 ids is also what the ledger query below is known to carry in one request. */
+const LEAD_SCAN_CAP = 300
 /** Lets the intake's dedupe settle and the chat end before anyone is emailed. */
 const MIN_AGE_MS = 5 * 60 * 1000
 /** A bad day upstream (a form flood) must not become a bad day in Gmail. */
@@ -381,9 +383,13 @@ export async function runQuoteBot(origin: string, now = new Date(), opts: { dryR
   q = opts.leadIds?.length
     ? q.in('id', opts.leadIds.map((x) => x.replace(/^quote-/, '')))
     : q.gte('created_at', floor).lte('created_at', ceiling)
-  const { data: leadRows, error } = await q.order('created_at', { ascending: true }).limit(200)
+  // Newest first, then turned round. Oldest-first with a cap of 200 cut the
+  // NEWEST leads off whenever the 72 h window held more: on 4 Dec 2026 it held
+  // 227 and today's leads got no owner and no draft, in silence.
+  const { data: leadRows, error } = await q.order('created_at', { ascending: false }).limit(LEAD_SCAN_CAP)
   if (error) throw new Error(`leads query failed: ${error.message}`)
-  const leads = (leadRows ?? []) as LeadRow[]
+  const leads = ((leadRows ?? []) as LeadRow[]).reverse()
+  warnIfCapped('quote bot leads', leads.length, LEAD_SCAN_CAP)
   result.scanned = leads.length
   if (!leads.length) return withFollowUps(result, now, dryRun, opts.leadIds?.length ? 0 : MAX_SENDS_PER_RUN)
 
