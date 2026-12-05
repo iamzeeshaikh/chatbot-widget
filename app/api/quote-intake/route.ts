@@ -313,7 +313,11 @@ export async function POST(req: NextRequest) {
             url: `/leads/${encodeURIComponent(sessionId)}`, tag: `reply-${lead.id}`,
           })
         }
-        return NextResponse.json({ success: true, deduped: true, reply: true })
+        // The files that came with the reply (artwork, a dieline) go on the
+        // lead too. They used to be dropped here: Tony Overstake's hang tag
+        // PDF, 4 Dec 2026, reached the mailbox and never the record.
+        await storeIntakeAttachments(siteId, lead.id, files, createdAt)
+        return NextResponse.json({ success: true, deduped: true, reply: true, files: files.length })
       }
     }
   }

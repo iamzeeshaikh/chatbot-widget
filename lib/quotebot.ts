@@ -68,7 +68,7 @@ import {
   ASSESS_SYSTEM, BOT_ACTOR, parseAssessment, buildFirstEmail, missingOf, buildFollowUp,
   FOLLOW_UP_GAP_DAYS, CALL_TASK_EVERY, REPLY_SYSTEM, parseReplyDecision, buildReplyAnswer,
   buildQuoteFollowUp, currentOrNextCampaign, buildPromoEmail, promoFooterHtml, type Missing,
-  quoteTextForAssessment, emailHtml, type QuoteAssessment, oversizeIn, hasMeasurement, feasibilityIn,
+  quoteTextForAssessment, withCustomerEmails, emailHtml, type QuoteAssessment, oversizeIn, hasMeasurement, feasibilityIn,
 } from './quotebotcore'
 
 export const CRM_BOT_ROLE = 'crm_bot'
@@ -227,6 +227,19 @@ async function ccForLead(sessionId: string, leadText: string | null | undefined,
   const inbound = (data ?? []).map((r) => parseCrmEmailIn(r.message))
     .filter((e): e is NonNullable<typeof e> => !!e && e.from.toLowerCase() === customer.toLowerCase()).map((e) => e.cc ?? '')
   return customerCc({ customer, leadText, inboundCc: inbound }).join(', ')
+}
+
+/**
+ * The enquiry plus every email the customer has already sent on this lead, in
+ * the order they wrote them. The first email used to be written from the form
+ * or chat alone, so a detail sent by email a few minutes later was asked for
+ * again. A read that fails returns the enquiry as it was.
+ */
+async function enquiryWithEmails(sessionId: string, message: string, customer: string): Promise<string> {
+  const { data, error } = await supabase.from('chat_logs').select('message, created_at')
+    .eq('session_id', sessionId).eq('role', CRM_EMAIL_IN_ROLE).order('created_at', { ascending: true }).limit(20)
+  if (error || !data?.length) return message
+  return withCustomerEmails(message, data.map((r) => parseCrmEmailIn(r.message)), customer)
 }
 
 async function ledger(sessionId: string, siteId: string, entry: BotLedger): Promise<boolean> {
@@ -506,7 +519,12 @@ export async function runQuoteBot(origin: string, now = new Date(), opts: { dryR
     if (!isAddress(to)) { await skip(`"${to}" is not a valid email address`); continue }
     if (await addressAlreadyContacted(to, now, excluded)) { await skip('this address was already emailed in the last 30 days', { to }); continue }
 
-    const assessment = await assessQuote(lead.message ?? '', lead.name, lead.site_id)
+    // What the customer has already EMAILED on this lead is part of the enquiry.
+    // Tony Overstake, 4 Dec 2026: he chatted, then emailed his artwork and
+    // 'the size is 2.5 x 5' six minutes later; the draft was written from the
+    // chat alone and asked him for the size he had just sent.
+    const enquiry = await enquiryWithEmails(id, lead.message ?? '', to)
+    const assessment = await assessQuote(enquiry, lead.name, lead.site_id)
     // The model being down is not a decision about the lead: no ledger row, so
     // the next run tries again (until the lead ages out of the window).
     if (!assessment) { act({ state: 'retry-later', why: 'could not read the enquiry (model unavailable)' }); continue }
@@ -583,7 +601,7 @@ export async function runQuoteBot(origin: string, now = new Date(), opts: { dryR
     // Written for this customer from what they wrote (lib/quotebotdraft.ts);
     // the template above stays as the fallback and keeps the subject.
     const drafted = await draftCustomerEmail({
-      kind: 'first', fromChat: kind === 'chat', enquiry: quoteTextForAssessment(lead.message ?? '', lead.name),
+      kind: 'first', fromChat: kind === 'chat', enquiry: quoteTextForAssessment(enquiry, lead.name),
       assessment, siteName: siteName.get(lead.site_id) ?? lead.site_id, plain: team.plain,
     })
     if (drafted) mail.text = drafted.text
@@ -1740,10 +1758,11 @@ export async function mirrorToChatTwins(siteId: string, email: string, createdAt
  */
 export async function redraftFirst(leadId: string): Promise<{ id: string; name?: string | null; site?: string; assessment?: QuoteAssessment | null; text?: string; drafted?: boolean; error?: string }> {
   const id = leadId.replace(/^quote-/, '')
-  const { data: lead } = await supabase.from('leads').select('id, site_id, name, message').eq('id', id).maybeSingle()
+  const { data: lead } = await supabase.from('leads').select('id, site_id, name, email, message').eq('id', id).maybeSingle()
   if (!lead) return { id: leadId, error: 'no such lead' }
-  const message = String(lead.message ?? '')
-  const fromChat = /^\s*(\[[^\]]+\]\s*)?(user|assistant):/m.test(message)
+  const fromChat0 = String(lead.message ?? '')
+  const message = await enquiryWithEmails(quoteSessionId(id), fromChat0, String(lead.email ?? ''))
+  const fromChat = /^\s*(\[[^\]]+\]\s*)?(user|assistant):/m.test(fromChat0)
   const assessment = await assessQuote(message, lead.name)
   if (!assessment) return { id: leadId, name: lead.name, site: lead.site_id, error: 'assessment failed' }
   const mail = buildFirstEmail(assessment, { siteName: lead.site_id, fromChat })

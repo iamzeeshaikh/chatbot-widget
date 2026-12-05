@@ -98,6 +98,10 @@ export const SITE_DOMAINS: Record<string, string> = {
   thekraftenvelopes: 'thekraftenvelopes.com',
   brownenvelopesuk: 'brownenvelopes.co.uk',
   thebottleneckers: 'thebottleneckers.com',
+  // 2026-11-27: tin boxes pair (ZeeDesk). Left out until 5 Dec 2026, so the
+  // bot found no sending address for them and the first tin enquiry sat 7 h.
+  thetinboxes: 'thetinboxes.com',
+  thetinboxesuk: 'thetinboxes.co.uk',
   // 2026-12-01: CBD packaging (ZeeDesk).
   thecbdpackaging: 'thecbdpackaging.com',
   // Sports workspace

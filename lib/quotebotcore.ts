@@ -370,6 +370,24 @@ export function quoteTextForAssessment(message: string, name: string | null, sit
   return `${via}Lead name on file: ${name || '(none)'}\n\n${body}`
 }
 
+/**
+ * An enquiry with the customer's own later emails under it. Only emails from
+ * the customer's address count (a colleague's or our own are left out), an
+ * empty one adds nothing, and the enquiry itself keeps the room it needs: the
+ * model reads 6,000 characters, so a long chat is cut before the emails are.
+ */
+export function withCustomerEmails(
+  message: string,
+  emails: ({ from: string; subject?: string | null; body: string; attachments?: unknown } | null)[],
+  customer: string,
+): string {
+  const mine = emails.filter((e): e is NonNullable<typeof e> => !!e && e.from.toLowerCase() === customer.toLowerCase() && !!e.body.trim())
+  if (!mine.length) return message
+  const tail = mine.map((e) => e.body.trim().slice(0, 1500)).join('\n---\n').slice(0, 3000)
+  const head = String(message || '').slice(0, 5800 - tail.length)
+  return `${head}\n\nThe customer then emailed us (these details count as given, do not ask for them again):\n${tail}`
+}
+
 // ── Follow-ups (Step 2) ─────────────────────────────────────────────────────
 // Every 3 days until the customer answers. Each one says something new — a
 // nudge, help with the size, style ideas, an offer, a check-in — because the
