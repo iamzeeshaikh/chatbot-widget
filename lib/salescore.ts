@@ -241,6 +241,11 @@ export interface Sale {
    * October, production later). Set by settleProfitMonth(); absent = order month.
    */
   profitMonth?: string | null
+  /**
+   * Owner's call to count this sale's profit now, before the order ships —
+   * e.g. Hanna Owen, paid in full, still in production in China (owner, 7 Dec).
+   */
+  profitNow?: boolean
   salesPerson: string
   /** How the sale came about. */
   source: string
@@ -520,7 +525,7 @@ export function totals(views: SaleView[], suggested: PkrRates | null): StreamTot
     if (f.profitKnown && f.status !== 'paid') {
       t.profitAwaitingPayment++
       t.profitAwaitingPaymentPkr += f.profitPkr
-    } else if (f.profitKnown && !isMade(s)) {
+    } else if (f.profitKnown && !isMade(s) && !s.profitNow) {
       // Krystian paid $1,400 with only a sample costed: Rs 3.6 lakh looked like
       // October profit but has to pay for his production (owner, 2026-11-24).
       t.profitAwaitingProduction++
@@ -666,6 +671,7 @@ export function cleanSale(
       tracking: r.tracking === undefined ? (prev?.tracking ?? '') : text(r.tracking, 120),
       shippedAt: r.shippedAt === undefined ? (prev?.shippedAt ?? '') : date(r.shippedAt),
       profitMonth: r.profitMonth === undefined ? (prev?.profitMonth ?? null) : (/^(\d{4}-\d{2}|pending)$/.test(String(r.profitMonth)) ? String(r.profitMonth) : null),
+      profitNow: r.profitNow === undefined ? (prev?.profitNow || undefined) : (r.profitNow === true || undefined),
       salesPerson: text(r.salesPerson, 200),
       source: text(r.source, 300),
       counterparty: text(r.counterparty, 200),

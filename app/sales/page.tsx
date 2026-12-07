@@ -375,7 +375,7 @@ export default function SalesPage() {
         for (const v of direct) {
           if (v.fig.closed) continue
           // A costed sale still owing money counts once paid (totals() leaves it out too).
-          if (v.fig.profitKnown && (v.fig.status !== 'paid' || !isMade(v.sale))) continue
+          if (v.fig.profitKnown && (v.fig.status !== 'paid' || (!isMade(v.sale) && !v.sale.profitNow))) continue
           if (v.fig.profitKnown) { costedProfit += v.fig.profitPkr; costedRevenue += v.fig.revenuePkr }
           // Only money actually received is estimated on — an unpaid order
           // (Carly Blake's $3,700) is not profit yet, costed or not.

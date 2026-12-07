@@ -331,7 +331,7 @@ export default function Sales({ me, openLead, fromLead }: ZdScreenProps & {
     for (const v of list) {
       if (v.fig.closed) continue
       // A costed sale still owing money, or not made yet, counts later (totals() leaves it out too).
-      if (v.fig.profitKnown && (v.fig.status !== 'paid' || !isMade(v.sale))) continue
+      if (v.fig.profitKnown && (v.fig.status !== 'paid' || (!isMade(v.sale) && !v.sale.profitNow))) continue
       if (v.fig.profitKnown) { costedProfit += v.fig.profitPkr; costedRevenue += v.fig.revenuePkr }
       // Only money actually received is estimated on: an unpaid order is not profit yet.
       else awaitingRevenue += v.fig.netPkr
