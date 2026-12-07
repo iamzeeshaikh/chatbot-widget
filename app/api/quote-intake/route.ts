@@ -327,7 +327,7 @@ export async function POST(req: NextRequest) {
     const dayEnd = new Date(new Date(dayStart).getTime() + 86400000).toISOString()
     const { data: sameDay } = await supabase
       .from('leads')
-      .select('id, message')
+      .select('id, message, phone, name')
       .eq('site_id', siteId)
       .ilike('email', cleanEmail)
       .ilike('message', `${QUOTE_TAG}%`)
@@ -338,9 +338,20 @@ export async function POST(req: NextRequest) {
     const existing = sameDay?.[0]
     if (existing) {
       const incoming = `${tag}${bodyText}`
-      if (incoming.length > (existing.message?.length ?? 0)) {
-        await supabase.from('leads').update({ message: incoming }).eq('id', existing.id)
-      }
+      // The second submission is kept, not thrown away: the longer text leads
+      // and the other one follows it, and a phone or name the lead lacks is
+      // filled in. Waves Ultrasound, 7 Dec 2026: an email and the site form
+      // three minutes apart; the form's phone number and choices were dropped.
+      const had = existing.message ?? ''
+      const squash = (v: string) => v.replace(/\s+/g, ' ').trim()
+      const patch: Record<string, string> = {}
+      if (!squash(had).includes(squash(bodyText).slice(0, 200))) {
+        const [first, second] = incoming.length > had.length ? [incoming, had.replace(/^\[[^\]]+\]\s*/, '')] : [had, bodyText]
+        patch.message = `${first}\n\n(The same customer also sent this the same day:)\n${second}`.slice(0, 20000)
+      } else if (incoming.length > had.length) patch.message = incoming
+      if (!existing.phone && cleanPhone) patch.phone = cleanPhone
+      if (!existing.name && leadName) patch.name = leadName
+      if (Object.keys(patch).length) await supabase.from('leads').update(patch).eq('id', existing.id)
       await storeIntakeAttachments(siteId, existing.id, files, createdAt)
       await recordIntakeDrop({
         siteId, reason: 'duplicate', at: createdAt, detail: 'same customer, same site, same day',
