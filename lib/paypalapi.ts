@@ -7,6 +7,8 @@ import { buildDraftBody, expectedTotalCents, explainPaypalError, safeShapeChange
 
 const API = 'https://api-m.paypal.com'
 let tok: { value: string; until: number } | null = null
+/** The ZCB DIGITAL LTD PayPal REST app. */
+export const EXPECTED_APP_ID = 'APP-96R413681Y2405533'
 
 export function paypalConfigured(): boolean {
   return !!(process.env.PAYPAL_PACKAGING_CLIENT_ID && process.env.PAYPAL_PACKAGING_SECRET)
@@ -20,7 +22,10 @@ async function token(): Promise<string> {
     headers: { Authorization: `Basic ${Buffer.from(`${id}:${secret}`).toString('base64')}`, 'Content-Type': 'application/x-www-form-urlencoded' },
   })
   if (!r.ok) throw new Error(`PayPal token ${r.status}`)
-  const j = await r.json() as { access_token: string; expires_in: number }
+  const j = await r.json() as { access_token: string; expires_in: number; app_id?: string }
+  // Owner rule (7 Dec 2026): ZeeOps, sports and ZeeDesk invoice on the ZCB PayPal only, never Shopzilla. Keys from any other
+  // PayPal app are refused. If the app is ever recreated, update EXPECTED_APP_ID.
+  if (j.app_id !== EXPECTED_APP_ID) throw new Error('PayPal keys are not the ZCB DIGITAL LTD account; refusing to use them')
   tok = { value: j.access_token, until: Date.now() + (j.expires_in - 300) * 1000 }
   return tok.value
 }
