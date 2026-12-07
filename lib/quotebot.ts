@@ -81,6 +81,11 @@ export const CRM_BOT_ROLE = 'crm_bot'
  * themselves — but only once the agent has sent the first email.
  */
 export const BOT_EMAIL_MODE: 'send' | 'draft' = 'draft'
+/** Owner, 2026-12-07: ZeeDesk's assistant SENDS its emails itself (no draft for
+ *  an agent to approve); ZeeOps keeps BOT_EMAIL_MODE. */
+function emailModeFor(team: { workspace: Workspace }): 'send' | 'draft' {
+  return team.workspace === 'zeedesk' ? 'send' : BOT_EMAIL_MODE
+}
 
 /** After a price goes out, the first follow-up the NEXT day; then every
  *  FOLLOW_UP_GAP_DAYS (Saifullah, 2026-10-22: "quote sent ko 1st followup next
@@ -614,7 +619,7 @@ export async function runQuoteBot(origin: string, now = new Date(), opts: { dryR
     if (sends >= MAX_SENDS_PER_RUN) { act({ state: 'retry-later', why: 'per-run send cap reached' }); continue }
 
     const cc = await ccForLead(id, lead.message, to)
-    if (BOT_EMAIL_MODE === 'draft') {
+    if (emailModeFor(team) === 'draft') {
       // Park it for the agent (owner, 2026-10-22). The lead is theirs from now
       // on, with a task and a push; nothing reaches the customer until they
       // press Send on the record.
@@ -1095,7 +1100,7 @@ export async function answerReply(
   const original = [...sentRows].reverse().find((e) => e.bot)
   const subject = original ? (/^re:/i.test(original.subject) ? original.subject : `Re: ${original.subject}`) : 'Your packaging quote'
   const cc = await ccForLead(id, lead?.message, first.to)
-  if (BOT_EMAIL_MODE === 'draft') {
+  if (emailModeFor(team) === 'draft') {
     // Same rule as the first email: the agent reads it and sends it.
     const at = now.toISOString()
     const draft: BotDraft = {
