@@ -4,6 +4,7 @@ import { siteDomain } from '@/lib/sitedomains'
 import TierChip from '@/app/components/TierChip'
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { CRM_STAGE_LABEL, CRM_STAGE_STYLE, stagesForWorkspace, type CrmStage } from '@/lib/crm'
+import { LEAD_PRIORITIES, LEAD_PRIORITY_LABEL, LEAD_PRIORITY_STYLE, type LeadPriority } from '@/lib/leadprioritycore'
 import { useRouter } from 'next/navigation'
 import GlobalSearch from '@/app/components/GlobalSearch'
 // Same icon set, stroke weight and sizing the CRM pages use, so the dashboard
@@ -120,7 +121,7 @@ const SITE_ACCENT: Record<string, string> = {
 
 
 interface Site { site_id: string; name: string; bot_name: string; primary_color: string }
-interface Lead { id: string; site_id: string; name: string | null; email: string | null; phone: string | null; message: string | null; created_at: string; product?: string | null; quantity?: string | null; budget?: string | null; timeline?: string | null; qualification_score?: number | null; session_id?: string | null; /** 'bot' when no agent ever replied in that conversation. */ handledBy?: 'bot' | 'agent' | null; /** The customer's WhatsApp message is the latest one and nobody has replied. */ waWaiting?: boolean; /** Somebody marked this "not a lead" — excluded from every count. */ notALead?: boolean; /** Who the lead is assigned to (the assignment control row). */ owner?: string | null; /** Where the deal has got to. Same value the pipeline board uses. */ stage?: CrmStage; /** Packaging: who answered first and how fast (lib/firstresponse.ts). */ firstResponse?: { by: string; name: string; at: string; minutes: number; via: 'email' | 'whatsapp' | 'call' | 'chat' } | null; /** Minutes since it arrived, when nobody has answered yet. */ waitingMinutes?: number; /** Packaging: the sales person's quality tier (lib/leadtier.ts). */ tier?: 1 | 2 | 3 }
+interface Lead { id: string; site_id: string; name: string | null; email: string | null; phone: string | null; message: string | null; created_at: string; product?: string | null; quantity?: string | null; budget?: string | null; timeline?: string | null; qualification_score?: number | null; session_id?: string | null; /** 'bot' when no agent ever replied in that conversation. */ handledBy?: 'bot' | 'agent' | null; /** The customer's WhatsApp message is the latest one and nobody has replied. */ waWaiting?: boolean; /** Somebody marked this "not a lead" — excluded from every count. */ notALead?: boolean; /** Who the lead is assigned to (the assignment control row). */ owner?: string | null; /** Where the deal has got to. Same value the pipeline board uses. */ stage?: CrmStage; /** Packaging: who answered first and how fast (lib/firstresponse.ts). */ firstResponse?: { by: string; name: string; at: string; minutes: number; via: 'email' | 'whatsapp' | 'call' | 'chat' } | null; /** Minutes since it arrived, when nobody has answered yet. */ waitingMinutes?: number; /** Packaging: the sales person's quality tier (lib/leadtier.ts). */ tier?: 1 | 2 | 3; /** Low / Med / High set under the deal stage (lib/leadpriority.ts). */ priority?: LeadPriority }
 interface Session { session_id: string; site_id: string; site_name: string; preview: string; last_at: string; message_count: number; last_role?: string; mode: string; lead: { name: string | null; email: string | null } | null; tags?: string[]; assignedTo?: string | null }
 interface ChatMsg { id: string; session_id: string; site_id: string; role: string; message: string; created_at: string; author?: string | null }
 interface Visitor { session_id: string; site_id: string; site_name: string; primary_color: string; page_url: string | null; page_title: string | null; referrer: string | null; visits: number; last_seen: string; created_at: string; device_type: string | null; browser: string | null; os: string | null; country: string | null; city: string | null }
@@ -2342,6 +2343,16 @@ export default function Dashboard() {
   // because a checkbox that waits a second before ticking gets clicked twice.
   // It posts to the SAME endpoint the pipeline board drags onto, so a stage set
   // here and a stage set there are one act with one audit trail.
+  async function setLeadPriority(lead: Lead, priority: LeadPriority | null) {
+    const previous = lead.priority ?? null
+    if (previous === priority) return
+    setLeads((prev) => prev.map((l) => l.id === lead.id ? { ...l, priority: priority ?? undefined } : l))
+    const res = await fetch(`/api/leads/${encodeURIComponent(leadRecordId(lead))}/priority`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ priority }),
+    }).catch(() => null)
+    if (!res?.ok) setLeads((prev) => prev.map((l) => l.id === lead.id ? { ...l, priority: previous ?? undefined } : l))
+  }
+
   async function setLeadStage(lead: Lead, stage: CrmStage, lost?: { reason: LostReason; note: string }) {
     const previous = lead.stage ?? 'new'
     if (previous === stage) return
@@ -3497,6 +3508,17 @@ export default function Dashboard() {
                                     <option key={st} value={st}>{CRM_STAGE_LABEL[st]}</option>
                                   ))}
                                 </select>
+                                {/* Priority sits under the stage (sports team, 2026-12-08). */}
+                                {hasFeature(team, 'priority') && (
+                                  <select value={lead.priority ?? ''}
+                                    onChange={(e) => setLeadPriority(lead, (e.target.value || null) as LeadPriority | null)}
+                                    aria-label="Priority"
+                                    title="Priority: Low, Med or High"
+                                    className={`mt-1 block max-w-[8.5rem] text-[11px] font-semibold border rounded-full px-2 py-0.5 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${lead.priority ? LEAD_PRIORITY_STYLE[lead.priority] : 'bg-white border-gray-300 text-gray-500'}`}>
+                                    <option value="">Priority</option>
+                                    {LEAD_PRIORITIES.map((p) => <option key={p} value={p}>{LEAD_PRIORITY_LABEL[p]}</option>)}
+                                  </select>
+                                )}
                                 {lostAskLead?.id === lead.id && (
                                   <LostReasonDialog subject={displayName(lead).real ? displayName(lead).text : 'this lead'}
                                     busy={lostAskLead.busy} error={lostAskLead.err}

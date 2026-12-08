@@ -15,6 +15,7 @@ import { isOwnLeadsOnly, ownedSessions } from '@/lib/ownleads'
 import { ASSIGNMENT_ROLE, deriveAssignments } from '@/lib/assignment'
 import { waWaitingSessions } from '@/lib/wawaiting'
 import { tierBySession, tierForLead } from '@/lib/leadtier'
+import { priorityBySession, priorityForLead } from '@/lib/leadpriority'
 
 export const dynamic = 'force-dynamic'
 
@@ -325,6 +326,14 @@ export async function GET(req: NextRequest) {
     for (const l of merged as Array<Record<string, unknown>>) {
       const t = tierForLead(l as { id: string; session_id?: string | null }, marks)
       if (t) l.tier = t.tier
+    }
+  }
+  // Low / Med / High the agent set under the deal stage (lib/leadpriority.ts).
+  if (hasFeature(member.workspace, 'priority')) {
+    const pmarks = await priorityBySession(allowed)
+    for (const l of merged as Array<Record<string, unknown>>) {
+      const p = priorityForLead(l as { id: string; session_id?: string | null }, pmarks)
+      if (p) l.priority = p.priority
     }
   }
   // Who answered each lead first, and how fast — packaging only (the quote

@@ -235,7 +235,7 @@ export function workspaceSites(ws: Workspace): string[] {
 // 'trafficdetail' (2026-10-21) — clicking a site in the Overview's "Traffic by
 // site" modal breaks that site's visits down by country, source, page and
 // device. Packaging only, as asked.
-export type WorkspaceFeature = 'records' | 'pipeline' | 'tasks' | 'reports' | 'email' | 'reminders' | 'chatpdf' | 'contactprivacy' | 'telephony' | 'calls' | 'whatsapp' | 'sales' | 'quotebot' | 'jobs' | 'opportunities' | 'trafficdetail' | 'lost' | 'wabot' | 'watemplates' | 'askops' | 'leadtier' | 'followups' | 'botlessons' | 'firstreply'
+export type WorkspaceFeature = 'records' | 'pipeline' | 'tasks' | 'reports' | 'email' | 'reminders' | 'chatpdf' | 'contactprivacy' | 'telephony' | 'calls' | 'whatsapp' | 'sales' | 'quotebot' | 'jobs' | 'opportunities' | 'trafficdetail' | 'lost' | 'wabot' | 'watemplates' | 'askops' | 'leadtier' | 'followups' | 'botlessons' | 'firstreply' | 'priority'
 
 const WORKSPACE_FEATURES: Record<Workspace, ReadonlySet<WorkspaceFeature>> = {
   // 'sales' (2026-09-16): each business keeps its own sales ledger — Model Town
@@ -254,7 +254,10 @@ const WORKSPACE_FEATURES: Record<Workspace, ReadonlySet<WorkspaceFeature>> = {
     // screens without the assistant's admin run/test-send routes: the Daily
     // follow-ups page, the assistant-lessons page, and the "First response"
     // column on the leads table.
-    'followups', 'botlessons', 'firstreply']),
+    'followups', 'botlessons', 'firstreply',
+    // Lead priority Low/Med/High under the deal stage (2026-12-08, asked for
+    // by the sports team; on all three dashboards).
+    'priority']),
   // Sports carries the CRM as of 2026-08-29, at the user's request. The reason
   // it did not before was that it had nothing to run a CRM on: chat had been off
   // on all five sites since 2026-08-05 and the workspace had produced one lead
@@ -282,7 +285,9 @@ const WORKSPACE_FEATURES: Record<Workspace, ReadonlySet<WorkspaceFeature>> = {
   //      its own screen, and the fix is a second OAuth client owned by that org,
   //      chosen per workspace. Nothing here breaks either way: an unconnectable
   //      Connect button is inert.
-  sports: new Set<WorkspaceFeature>(['chatpdf', 'records', 'pipeline', 'tasks', 'reports', 'reminders', 'email', 'contactprivacy', 'telephony', 'calls', 'whatsapp', 'sales']),
+  sports: new Set<WorkspaceFeature>(['chatpdf', 'records', 'pipeline', 'tasks', 'reports', 'reminders', 'email', 'contactprivacy', 'telephony', 'calls', 'whatsapp', 'sales',
+    // Lead priority under the deal stage — the sports team asked (2026-12-08).
+    'priority']),
   // ZeeDesk (2026-11-17) starts with the features an agent drives by hand. The
   // ones still not carried ('quotebot', 'wabot', 'jobs', 'opportunities') are
   // wired to the Model Town team's own mailbox, bot agents, estimator and
@@ -311,7 +316,8 @@ const WORKSPACE_FEATURES: Record<Workspace, ReadonlySet<WorkspaceFeature>> = {
     'jobs', 'opportunities',
     // The Ask box (owner, 2026-12-03): the snapshot is built by loaders that
     // already read the caller's own workspace, and the prompts name ZeeDesk.
-    'askops']),
+    'askops',
+    'priority']),
 }
 
 export function hasFeature(ws: Workspace, feature: WorkspaceFeature): boolean {

@@ -18,11 +18,12 @@ import { formatDateTime, pktDayKey, pktDayKeyOffset } from '@/lib/datetime'
 import { hasFeature, isWorkspace } from '@/lib/workspaces'
 import { BTN_DANGER, BTN_PLAIN, BTN_PRIMARY, Chip, Drawer, Empty, INPUT, LABEL, Notice, PageHead, Pager, SELECT, Table, Td, TEXTAREA, postJson, saveFromApi, short, type Me } from './ui'
 import { TierChip } from './LeadTier'
+import { LEAD_PRIORITIES, LEAD_PRIORITY_LABEL, type LeadPriority } from '@/lib/leadprioritycore'
 import { serverText } from './serverText'
 
 interface LeadRow {
   id: string; site_id: string; name: string | null; email: string | null; phone: string | null; message: string | null; created_at: string
-  product?: string | null; quantity?: string | null; session_id?: string | null; owner?: string | null; stage?: string; notALead?: boolean; waWaiting?: boolean
+  product?: string | null; quantity?: string | null; session_id?: string | null; owner?: string | null; stage?: string; priority?: LeadPriority; notALead?: boolean; waWaiting?: boolean
   /** Chat leads: 'bot' when no agent ever replied in that conversation. */
   handledBy?: 'bot' | 'agent' | null
   /** Who answered this lead first and how fast. Sent only where the server
@@ -138,6 +139,17 @@ export default function LeadsList({ me, openLead, openChat, preset, embedded, on
   const ws = isWorkspace(me.workspace) ? me.workspace : null
   const asksLostReason = !!ws && hasFeature(ws, 'lost')
   const showTier = !!ws && hasFeature(ws, 'leadtier')
+  const showPriority = !!ws && hasFeature(ws, 'priority')
+  async function setPriority(lead: LeadRow, next: LeadPriority | null) {
+    const previous = lead.priority ?? null
+    if (previous === next) return
+    patchLead(lead.id, { priority: next ?? undefined })
+    const res = await fetch(`/api/leads/${encodeURIComponent(recordIdOf(lead))}/priority`, postJson({ priority: next })).catch(() => null)
+    if (!res?.ok) {
+      patchLead(lead.id, { priority: previous ?? undefined })
+      setRowError({ id: lead.id, text: 'The priority did not change. Try again.' })
+    }
+  }
   const [staging, setStaging] = useState<string | null>(null)
   const [rowError, setRowError] = useState<{ id: string; text: string } | null>(null)
   const [lostAsk, setLostAsk] = useState<{ lead: LeadRow; reason: LostReason | ''; note: string; busy: boolean; error: string } | null>(null)
@@ -348,6 +360,13 @@ export default function LeadsList({ me, openLead, openChat, preset, embedded, on
                         className={`${SELECT} !h-8 max-w-[150px] disabled:opacity-60`}>
                         {[...new Set([...stageOptions, stageNow])].map((st) => <option key={st} value={st}>{stageLabel(st)}</option>)}
                       </select>
+                      {showPriority && (
+                        <select value={l.priority ?? ''} onChange={(e) => void setPriority(l, (e.target.value || null) as LeadPriority | null)} aria-label={`Priority of ${l.name || 'this lead'}`}
+                          className={`${SELECT} !h-8 max-w-[150px] mt-1 block`}>
+                          <option value="">Priority</option>
+                          {LEAD_PRIORITIES.map((p) => <option key={p} value={p}>{LEAD_PRIORITY_LABEL[p]}</option>)}
+                        </select>
+                      )}
                       {rowError?.id === l.id && <p role="alert" className="mt-1 max-w-[180px] whitespace-normal text-[12px] text-[#cc3340]">{rowError.text}</p>}
                     </td>
                     {showFirst && <td className="px-4 py-2.5 whitespace-nowrap"><FirstResponse lead={l} /></td>}
