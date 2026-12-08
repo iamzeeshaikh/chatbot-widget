@@ -35,6 +35,8 @@ import { sendPushToMember, sendPushToWorkspace } from './push'
 import { extractEmail } from './contactharvest'
 import { formatDateTime } from './datetime'
 import { BOT_ACTOR } from './quotebotcore'
+import { resolveLeadSite } from './leadrecord'
+import { phoneKey, samePhone } from './identity'
 
 /** Reserved site + session for the workspace switch — in nobody's site scope. */
 export const WA_BOT_SITE = 'zeeops-wabot'
@@ -154,7 +156,8 @@ async function handleLead(leadId: string, siteId: string, now: Date, cfg: WaBotC
   const plain = team === 'zeedesk'
   const facts = ctx.siteKnown && ctx.siteId ? await siteFacts(ctx.siteId) : null
   const agentName = ctx.assignee ? ((await memberDisplayName(ctx.assignee)).split(/\s+/)[0] || null) : null
-  const customerText = d.thread.filter((m) => m.inbound).map((m) => m.body).join('\n')
+  const known = await knownElsewhere(leadId, ctx.leadSiteId, d.prevCollected)
+  const customerText = [d.thread.filter((m) => m.inbound).map((m) => m.body).join('\n'), known].filter(Boolean).join('\n')
   const base: BotRunItem = {
     leadId, siteId, state: 'skipped', line: plain ? 'ZeeDesk' : ctx.line === 'meta' ? 'UK' : 'US', site: ctx.siteName, uk: ctx.uk,
     customer: d.pending.map((m) => [m.media.length ? `[${m.media.join(', ')}]` : '', m.body].filter(Boolean).join(' ')).join(' / ').slice(0, 500),
@@ -164,7 +167,7 @@ async function handleLead(leadId: string, siteId: string, now: Date, cfg: WaBotC
   const system = systemPrompt({
     siteName: ctx.siteName, siteDomain: ctx.siteDomain, siteKnown: ctx.siteKnown, uk: ctx.uk, agentName,
     customerFirstName: ctx.firstName, facts: facts?.text ?? '', firstReply: d.firstReply, prevCollected: d.prevCollected,
-    plain,
+    plain, known,
   })
   const convo = transcript(d.thread, (t) => formatDateTime(new Date(t).toISOString()))
   let feedback = ''
@@ -250,6 +253,60 @@ async function handleLead(leadId: string, siteId: string, now: Date, cfg: WaBotC
   await ledger({ state: 'sent', sid: sent.sid, model, collected, handoff: out.handoff })
   await saveCollected(leadId, ctx.leadSiteId, d.prevCollected, collected, out.handoff, ctx.assignee, ctx.siteName, team)
   return item
+}
+
+/** A price line never reaches the model, even as context. */
+const PRICE_LINE_RE = /price|subtotal|total|\$|£|€|usd|gbp|discount|payment/i
+
+/**
+ * What this customer already sent us OUTSIDE this WhatsApp chat: the lead's own
+ * website form, plus the forms and WhatsApp details of their other enquiries in
+ * the last 30 days on the same team's sites (same phone by last 9 digits, or
+ * same email). Without it the assistant asked a customer for the size,
+ * quantity and email he had typed into two forms and an earlier chat, and told
+ * him it could not see his form (owner, 2026-12-08: Mustafa, thetinboxes).
+ */
+export async function knownElsewhere(leadId: string, siteId: string, prev: Collected): Promise<string> {
+  try {
+    const resolved = await resolveLeadSite(leadId)
+    const own = resolved?.lead ?? null
+    const team = siteWorkspace(siteId) === 'zeedesk' ? ZEEDESK_SITES : PACKAGING_SITES
+    const phone = own?.phone || (await leadPhone(leadId)) || ''
+    const email = String(own?.email || prev.email || '').trim().toLowerCase()
+    const since = new Date(Date.now() - 30 * 864e5).toISOString()
+    const ors: string[] = []
+    if (email && /^[^\s@,()]+@[^\s@,()]+$/.test(email)) ors.push(`email.ilike.${email}`)
+    const pk = phoneKey(phone)
+    if (pk) ors.push(`phone.ilike.*${pk}*`)
+    const others = ors.length
+      ? ((await supabase.from('leads').select('id, site_id, phone, email, message, created_at')
+          .in('site_id', [...team]).gte('created_at', since).or(ors.join(',')).order('created_at', { ascending: true }).limit(10)).data ?? [])
+      : []
+    const forms = [...(own ? [own] : []), ...others.filter((l) => l.id !== own?.id
+      && (samePhone(l.phone, phone) || (email && String(l.email ?? '').toLowerCase() === email)))]
+    const parts: string[] = []
+    for (const l of forms.slice(0, 5)) {
+      const body = String(l.message ?? '').split('\n')
+        .filter((line) => line.trim() && !PRICE_LINE_RE.test(line)).join('\n').slice(0, 1200)
+      if (body) parts.push(`[${formatDateTime(String(l.created_at))}] ${l.id === own?.id ? 'This enquiry' : 'Another enquiry from the same customer'}:\n${body}`)
+    }
+    // Details collected in the customer's OTHER WhatsApp chats.
+    const otherIds = forms.filter((l) => l.id !== own?.id).map((l) => `quote-${l.id}`)
+    if (otherIds.length) {
+      const { data } = await supabase.from('chat_logs').select('message').in('session_id', otherIds)
+        .eq('role', CRM_WA_BOT_ROLE).order('created_at', { ascending: false }).limit(20)
+      for (const r of data ?? []) {
+        try {
+          const c = JSON.parse(String(r.message))?.collected
+          if (c && typeof c === 'object' && Object.keys(c).length) { parts.push(`Details from an earlier WhatsApp chat: ${JSON.stringify(c)}`); break }
+        } catch { /* skip */ }
+      }
+    }
+    return parts.join('\n\n')
+  } catch (e) {
+    console.warn(`[wa-bot] ${leadId} could not read the customer's other enquiries: ${(e as Error).message}`)
+    return ''
+  }
 }
 
 async function standDown(leadId: string, siteId: string, inboundSid: string, state: 'skipped' | 'failed', why: string, model: string) {

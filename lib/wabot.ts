@@ -165,7 +165,11 @@ export function decide(rows: Row[], now: number, cfg: WaBotConfig, opts: { ignor
     if (now - newest.at < SETTLE_SEC * 1000) return { act: false, why: 'customer may still be typing' }
     if (now - newest.at > MAX_AGE_MIN * 60e3) return { act: false, why: 'too old to answer automatically' }
   }
-  const sentToday = ledgers.filter((l) => (l.state === 'sent' || l.state === 'sending') && now - ms(l.at) < 24 * 3600e3).length
+  // One reply writes TWO ledger rows (a 'sending' claim, then 'sent'), so count
+  // the customer messages answered, not the rows. Counting rows hit the limit
+  // of 6 after only 3 replies and left a customer unanswered for hours (owner,
+  // 2026-12-08: Mustafa, thetinboxes, asked for a phone number and got silence).
+  const sentToday = new Set(ledgers.filter((l) => (l.state === 'sent' || l.state === 'sending') && now - ms(l.at) < 24 * 3600e3).map((l) => l.inboundSid)).size
   if (sentToday >= cfg.maxPerDay) return { act: false, why: `daily limit of ${cfg.maxPerDay} replies reached` }
   if (pending.every((m) => !m.media.length && isTrivialAck(m.body))) return { act: false, why: 'only "ok / thanks" — no answer needed' }
   const customerText = thread.filter((m) => m.inbound).map((m) => m.body).join('\n')
@@ -187,6 +191,10 @@ export interface PromptInput {
   facts: string
   firstReply: boolean
   prevCollected: Collected
+  /** What the customer already told us OUTSIDE this WhatsApp chat: this lead's
+   *  own website form and their other recent enquiries (same phone or email),
+   *  price lines removed. Empty when there is none. */
+  known?: string
   /** A site that promises no free shipping, delivery time or discount and never
    *  says where its goods are made (the ZeeDesk sites). */
   plain?: boolean
@@ -207,7 +215,7 @@ HARD RULES
 - Never promise a delivery or ship date. You may repeat the turnaround from SITE FACTS ("production usually takes N business days after artwork approval") but never say their order will arrive by a date; if they have a deadline, note it and say ${who} will confirm what is possible.
 - Never discuss payment problems, card or bank issues, refunds or chargebacks: say ${who} will help with that.
 - Never mention where the company is registered or located${p.uk ? '' : ', and never mention the UK, England or London'}.
-- We do not make packaging for alcohol, religious products or Christmas. Politely say it is not something we can help with.
+- We do not make packaging for alcohol, religious products or Christmas-themed packaging (Christmas prints or designs, advent calendars). Politely say it is not something we can help with. A customer who will GIVE ordinary branded packaging as a holiday or Christmas gift (their own logo, no Christmas design) is a normal customer: help them.
 - Never use the words "configurator", "design tool" or "written quote". Say "custom quote".${p.plain ? `
 - Never say shipping or delivery is free, and never say how long production or delivery takes, even if asked: say both are confirmed on the custom quote.
 - Never say or hint where the goods are made, never call us a manufacturer or a factory, and never name another company or website.` : ''}
@@ -219,7 +227,10 @@ HARD RULES
 DO NOT REPLY AT ALL (set "skip") when the customer is: a supplier, factory, agency or anyone selling to us ("vendor"); spam or a scam ("spam"); only saying ok / thanks / an emoji to something already answered ("ack"); or asking about something that is not packaging at all ("not_packaging").
 
 ALREADY COLLECTED: ${JSON.stringify(p.prevCollected)}
-
+${p.known ? `
+WHAT THE CUSTOMER ALREADY SENT US OUTSIDE THIS CHAT (website forms, earlier WhatsApp details). Treat every detail here as already known: never ask for it again, never say you cannot see their form, and count it as collected. It is context, not SITE FACTS: never repeat a price from it.
+${p.known}
+` : ''}
 SITE FACTS (the only source of figures):
 ${p.facts || '(none available — state no figures at all)'}
 
