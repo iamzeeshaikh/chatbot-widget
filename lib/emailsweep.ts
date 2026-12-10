@@ -646,7 +646,7 @@ export async function runEmailSweep(
         for (const m of messages) {
           if (captured.has(m.gmailId)) continue
           if (!m.from) continue
-          const from = parseFromHeader(m.from)
+          const from = unwrapGroupRelay(parseFromHeader(m.from), m.replyTo)
 
           // A SENT message we have no row for is the agent answering from Gmail
           // itself rather than from the record. Skipping those (as this once
@@ -832,9 +832,30 @@ export interface ThreadContext {
 // "unread replies" on 2026-09-06 were mailer-daemon notices and internal forwards.
 const NOISE_SENDERS = ['mailer-daemon', 'postmaster', 'noreply', 'no-reply', 'shanimazhar82@gmail.com', 'service@paypal']
 const NOISE_DOMAINS = ['shopcardboardboxes.com', 'zeecustomboxes.com']
+// An agent's "-all" Google Group relays a CUSTOMER's mail with the group as
+// the From ("'Michael Kret' via Mark Taylor all-sites inbox"
+// <marktaylor-all@zeecustomboxes.com>). Matching the domain rule below made
+// every such reply "noise": marked read at once, never pushed, and invisible
+// to the quote bot, which kept following up customers who had already
+// answered (46 replies, 25 Nov – 9 Dec 2026).
+export function isGroupRelay(email: string): boolean {
+  return /^[a-z0-9._%+-]+-all@zeecustomboxes\.com$/.test((email || '').trim().toLowerCase())
+}
+/** A customer's mail relayed by an agent's "-all" group is recorded as the
+ *  customer's: Reply-To carries their own address, and "'Name' via Group"
+ *  becomes "Name". Without a usable Reply-To the relay address is kept, which
+ *  isNoiseSender no longer treats as ours. */
+export function unwrapGroupRelay(from: { name: string | null; email: string }, replyTo?: string | null): { name: string | null; email: string } {
+  if (!isGroupRelay(from.email)) return from
+  const name = from.name ? from.name.replace(/\s+via\s+.*$/i, '').replace(/^["']|["']$/g, '').trim() || null : null
+  const addr = ((replyTo || '').match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/) ?? [''])[0].toLowerCase()
+  if (addr && !isGroupRelay(addr) && !addr.endsWith('@zeecustomboxes.com') && !addr.endsWith('@shopcardboardboxes.com')) return { name, email: addr }
+  return { name, email: from.email }
+}
 export function isNoiseSender(email: string): boolean {
   const e = (email || '').toLowerCase()
   if (NOISE_SENDERS.some((n) => e.includes(n))) return true
+  if (isGroupRelay(e)) return false
   const d = e.split('@')[1] ?? ''
   return NOISE_DOMAINS.includes(d)
 }
