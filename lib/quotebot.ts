@@ -107,6 +107,19 @@ export const BOT_AGENTS = [
 ] as const
 
 /**
+ * Agents on leave: no NEW lead is dealt to them until the time given (UTC).
+ * Leads they already hold stay theirs. Owner 2026-12-10: Steve (Saifullah) is
+ * away for two days, new leads go to Samir and Mark only.
+ */
+export const AGENTS_AWAY: Record<string, string> = {
+  'stevehayes@shopcardboardboxes.com': '2026-12-12T19:00:00Z', // end of 12 Dec PKT
+}
+export function isAway(agent: string, now: Date = new Date()): boolean {
+  const until = AGENTS_AWAY[agent]
+  return !!until && now.getTime() < Date.parse(until)
+}
+
+/**
  * Nothing created before this is ever touched. The bot went live on
  * 2026-10-13; the 1,100 leads already in the CRM were worked by people, and
  * writing "thanks for reaching out" to someone who did so in August would be
@@ -573,7 +586,7 @@ export async function runQuoteBot(origin: string, now = new Date(), opts: { dryR
     if (!cfg) { act({ state: 'retry-later', why: 'Google OAuth is not configured' }); continue }
     load ??= await weeklyLoad(now)
     const tally = load
-    const candidates = preset ? [preset] : [...team.agents].sort((a, b) => {
+    const candidates = preset ? [preset] : [...team.agents].filter((a) => !isAway(a, now)).sort((a, b) => {
       const x = tally.get(a)!, y = tally.get(b)!
       return (x.day - y.day) || (x.week - y.week)
     })
