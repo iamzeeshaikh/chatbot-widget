@@ -104,6 +104,8 @@ export const SITE_DOMAINS: Record<string, string> = {
   thetinboxesuk: 'thetinboxes.co.uk',
   // 2026-12-01: CBD packaging (ZeeDesk).
   thecbdpackaging: 'thecbdpackaging.com',
+  // 2026-12-10: general UK custom packaging shop (ZeeDesk).
+  shopcustompackaginguk: 'shopcustompackaging.co.uk',
   // Sports workspace
   texasfootball: 'texasfootballuniforms.com',
   volleyballuniforms: 'thevolleyballuniforms.com',

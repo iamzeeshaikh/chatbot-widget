@@ -152,6 +152,8 @@ export const ZEEDESK_SITES: string[] = [
   'thetinboxes', 'thetinboxesuk',
   // 2026-12-01: CBD packaging (ZeeDesk).
   'thecbdpackaging',
+  // 2026-12-10: shopcustompackaging.co.uk, a general UK custom packaging shop.
+  'shopcustompackaginguk',
 ]
 LEAD_TRACKED_SITES.push(...ZEEDESK_SITES)
 
