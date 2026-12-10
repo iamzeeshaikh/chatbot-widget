@@ -112,7 +112,7 @@ export const BOT_AGENTS = [
  * away for two days, new leads go to Samir and Mark only.
  */
 export const AGENTS_AWAY: Record<string, string> = {
-  'stevehayes@shopcardboardboxes.com': '2026-12-12T19:00:00Z', // end of 12 Dec PKT
+  'stevehayes@shopcardboardboxes.com': '2026-12-13T01:00:00Z', // 6:00 am PKT on 13 Dec (owner 12-10)
 }
 export function isAway(agent: string, now: Date = new Date()): boolean {
   const until = AGENTS_AWAY[agent]
