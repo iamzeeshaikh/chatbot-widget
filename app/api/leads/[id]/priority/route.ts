@@ -1,13 +1,20 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getMember } from '@/lib/auth'
 import { guardLeadAccess } from '@/lib/leadrecord'
-import { isLeadPriority, writeLeadPriority } from '@/lib/leadpriority'
+import { isLeadPriority, readLeadPriority, writeLeadPriority } from '@/lib/leadpriority'
 
 export const dynamic = 'force-dynamic'
 
 // Set or clear a lead's priority (lib/leadpriority.ts). Any member who can
 // open the lead may change it; the mark is attributed and the timeline gets
 // a note.
+export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
+  const { id } = await ctx.params
+  const access = await guardLeadAccess(await getMember(req), id, 'priority')
+  if (!access.ok) return NextResponse.json({ error: 'Not allowed' }, { status: access.status })
+  return NextResponse.json({ ok: true, mark: await readLeadPriority(id) })
+}
+
 export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
   const { id } = await ctx.params
   const access = await guardLeadAccess(await getMember(req), id, 'priority')

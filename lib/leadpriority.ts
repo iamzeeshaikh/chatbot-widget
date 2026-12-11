@@ -37,6 +37,17 @@ export async function writeLeadPriority(opts: {
   return { error: null, mark }
 }
 
+/** The current priority of one lead (either of its records; newest wins). */
+export async function readLeadPriority(id: string): Promise<LeadPriorityMark | null> {
+  const sib = await siblingSession(id).catch(() => null)
+  const ids = sib ? [id, sib] : [id]
+  const { data } = await supabase.from('chat_logs').select('message, created_at')
+    .in('session_id', ids).eq('role', CRM_PRIORITY_ROLE)
+    .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(1)
+  const m = parseLeadPriority(data?.[0]?.message)
+  return m && m.priority ? m : null
+}
+
 /** The current priority of every marked session on these sites (role-filtered
  *  and capped, CLAUDE.md §6). Newest row per session wins; null clears. */
 export async function priorityBySession(siteIds: string[]): Promise<Map<string, LeadPriorityMark & { priority: LeadPriority }>> {

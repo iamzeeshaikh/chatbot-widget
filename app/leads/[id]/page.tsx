@@ -38,6 +38,7 @@ import Timeline from './Timeline'
 import BotDraftCard from './BotDraftCard'
 import AskOps from '@/app/components/AskOps'
 import LeadTierControl from './LeadTier'
+import LeadPriorityControl from './LeadPriority'
 import Tasks, { type TaskDraft } from './Tasks'
 import Invoices from './Invoices'
 import Invoice, { PaymentLink } from './Invoice'
@@ -849,6 +850,8 @@ export default function LeadRecordPage() {
               </div>
 
               <StageRail stage={record.stage} />
+              {/* Priority on the record itself, where the team works the lead (sports team, 2026-12-10). */}
+              <LeadPriorityControl key={`p-${record.id}`} leadId={record.id} />
               {isPackagingLead && <LeadTierControl key={record.id} leadId={record.id} />}
               <div className="border-t border-gray-100 pt-2" />
 
