@@ -59,7 +59,18 @@ export interface PpInvoice {
   name: string
   business: string
   email: string
+  /** The invoice's note to the customer (detail.note). */
+  note: string
   payments: { paymentId: string; date: string; amount: number; method: string }[]
+}
+
+/** Electrician Times guest-post invoices go out from the same ZCB PayPal
+ *  account but are NOT ZeeOps sales (owner, 2026-12-11: "alehda rakhna hai,
+ *  ZeeOps mein shamil nahi karna"). They are recognised by their note, which
+ *  always carries the electriciantimes.com live URL. Numbering still counts
+ *  them (nextInvoiceNumber), so the series never repeats a number. */
+export function isOutsideZeeOps(inv: Pick<PpInvoice, 'note'>): boolean {
+  return /electriciantimes\.com|electrician times/i.test(inv.note || '')
 }
 
 /** "INV2-PVYD-CB5S-B2V7-56VM" → "PVYDCB5SB2V756VM", the code in the payer link. */
@@ -83,6 +94,7 @@ export async function listInvoices(max = 200): Promise<PpInvoice[]> {
         currency: String(amt.currency_code ?? 'USD'),
         name: String(((rec.name ?? {}) as { full_name?: string }).full_name ?? ''), business: String(rec.business_name ?? ''),
         email: String(rec.email_address ?? ''),
+        note: String(det.note ?? ''),
         payments: pays.map((p) => ({ paymentId: String(p.payment_id ?? ''), date: String(p.payment_date ?? ''), amount: Number(((p.amount ?? {}) as { value?: string }).value ?? 0), method: String(p.method ?? '') })),
       })
     }

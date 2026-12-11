@@ -31,7 +31,7 @@ import { writeControlRow } from './leadrecord'
 import { CRM_NOTE_ROLE, type CrmNoteEntry, type CrmStage } from './crm'
 import { sendPushToWorkspace } from './push'
 import { currentStage } from './paypalpaid'
-import { listInvoices, invoiceDetail, feeFor, shortCode, paypalConfigured, listTransactions, gbpPkrOn, type PpInvoice } from './paypalapi'
+import { listInvoices, invoiceDetail, isOutsideZeeOps, feeFor, shortCode, paypalConfigured, listTransactions, gbpPkrOn, type PpInvoice } from './paypalapi'
 
 export const CRM_PAYPAL_SYNC_ROLE = 'crm_paypal_sync'
 const SESSION = 'zeeops-paypal-sync'
@@ -115,6 +115,9 @@ export async function runPaypalSync(opts: { dryRun?: boolean } = {}): Promise<Pa
   ])
   res.invoices = invoices.length
   for (const inv of invoices) {
+    // Electrician Times guest posts are billed from this account too, but they
+    // are not ZeeOps sales: never opened, matched, pushed or listed here.
+    if (isOutsideZeeOps(inv)) continue
     try {
       // Whose invoice: the workspace of the lead it was sent from. No lead, or
       // a packaging lead, is packaging.
