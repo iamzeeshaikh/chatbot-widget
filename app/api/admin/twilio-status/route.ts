@@ -23,6 +23,16 @@ export async function GET(req: NextRequest) {
   const cfg = twilioConfig(member.workspace)
   if (!cfg) return NextResponse.json({ configured: false, problem })
 
+  // The Twilio ACCOUNT is shared by every workspace, and the listings below
+  // (messages, calls, recordings, alerts, call events, number lookups) are
+  // account-wide: they name every team's customers and numbers. So they are
+  // for the packaging admins, whose account it is (14 Dec 2026); another
+  // team's admin still gets the plain "are the credentials working" answer.
+  const DETAIL = ['verified', 'alerts', 'insights', 'events', 'lookup', 'country', 'messages', 'recordings', 'calls']
+  if (member.workspace !== 'packaging' && DETAIL.some((k) => req.nextUrl.searchParams.has(k))) {
+    return NextResponse.json({ error: 'Account-wide Twilio details are for the packaging admins.' }, { status: 403 })
+  }
+
   // ?calls=1 — the last few calls as Twilio saw them, which is the only way to
   // find out why a call that "queued" never reached anybody.
   if (req.nextUrl.searchParams.get('verified') === '1') {

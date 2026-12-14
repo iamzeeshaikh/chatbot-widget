@@ -64,6 +64,12 @@ export async function PATCH(req: NextRequest, ctx: { params: Promise<{ id: strin
   }
   const existing = await latestRevision(id, noteId)
   if (!existing || existing.deleted) return NextResponse.json({ error: 'Note not found' }, { status: 404 })
+  // A note keeps its author's name, so only that author (or an admin) may
+  // reword it (14 Dec 2026). Rewording somebody else's note was also a way
+  // round the rule that only an admin deletes one.
+  if (access.member.role !== 'admin' && String(existing.author ?? '').trim().toLowerCase() !== access.member.email.trim().toLowerCase()) {
+    return NextResponse.json({ error: 'Only the person who wrote this note, or an admin, can edit it.' }, { status: 403 })
+  }
 
   const note: CrmNoteEntry = {
     ...existing,

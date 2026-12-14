@@ -1,11 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getMember } from '@/lib/auth'
-import { ownsSession } from '@/lib/ownleads'
 import { hasFeature } from '@/lib/workspaces'
 import { dialable } from '@/lib/identity'
 import { findLeadByPhone, leadForCaller } from '@/lib/inbound'
 import { setAssignment } from '@/lib/assignment'
-import { resolveLeadSite } from '@/lib/leadrecord'
+import { resolveLeadSite, guardLeadAccess } from '@/lib/leadrecord'
 
 export const dynamic = 'force-dynamic'
 
@@ -40,9 +39,11 @@ export async function POST(req: NextRequest) {
 
   const existing = await findLeadByPhone(number, member.workspace)
   if (existing) {
-    // Own-leads-only (lib/ownleads.ts): a number that belongs to somebody
-    // else's lead is not his to ring — and its name is not his to learn.
-    if (!(await ownsSession(member, existing.sessionId))) {
+    // A number that belongs to a lead this member may not open is not theirs
+    // to ring — and its name is not theirs to learn. The lead page's own rule
+    // (guardLeadAccess: site, own-leads-only and, since 14 Dec 2026, whose lead
+    // it is), not only the own-leads-only half of it.
+    if (!(await guardLeadAccess(member, existing.sessionId)).ok) {
       return NextResponse.json({ error: 'This number belongs to a lead assigned to someone else. Ask your team lead to assign it to you.' }, { status: 403 })
     }
     return NextResponse.json({

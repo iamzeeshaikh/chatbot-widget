@@ -42,6 +42,12 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   const mediaName = String(body.mediaName ?? '').slice(0, 200)
   const mediaType = String(body.mediaType ?? '').toLowerCase()
   if (!text && !mediaPath) return NextResponse.json({ error: 'The message is empty.' }, { status: 400 })
+  // Only a file uploaded for THIS lead (the upload route's whatsapp/<site>/<lead>/
+  // prefix): any other path in the bucket would be signed, sent and then served
+  // back from this lead's media route (14 Dec 2026).
+  if (mediaPath && (!mediaPath.startsWith(`whatsapp/${access.siteId}/${id}/`) || mediaPath.includes('..'))) {
+    return NextResponse.json({ error: 'That file was not attached on this lead. Attach it again.' }, { status: 400 })
+  }
   if (text.length > MAX_BODY) return NextResponse.json({ error: 'That message is too long for WhatsApp.' }, { status: 400 })
 
   const to = await leadPhone(id)

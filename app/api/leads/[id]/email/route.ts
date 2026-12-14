@@ -130,7 +130,16 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   // Gmail rejecting a message they have already written.
   const files: { name: string; mime: string; bytes: Uint8Array }[] = []
   let totalBytes = 0
+  // Only files uploaded for THIS lead (the upload route writes them under
+  // <site>/<lead>/out-…), the bot-draft route's rule (14 Dec 2026). A path from
+  // anywhere else in the bucket — another lead's file, another team's — was
+  // mailed out and stored on this lead.
+  const safe = (v: string) => (v || 'x').replace(/[^a-zA-Z0-9_-]/g, '')
+  const own = `${safe(access.siteId)}/${safe(id)}/out-`
   for (const a of attachments) {
+    if (!a.path.startsWith(own) || a.path.includes('..')) {
+      return NextResponse.json({ error: `"${a.name}" was not attached on this lead. Remove it and attach it again.` }, { status: 400 })
+    }
     const { data: blob, error: dlErr } = await supabase.storage.from(EMAIL_ATTACHMENT_BUCKET).download(a.path)
     if (dlErr || !blob) {
       return NextResponse.json({ error: `"${a.name}" could not be read back — remove it and attach it again.` }, { status: 400 })

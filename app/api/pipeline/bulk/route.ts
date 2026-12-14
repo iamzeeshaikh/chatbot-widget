@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getMember, canAccessSite, HARDCODED_ACCOUNTS, type Member } from '@/lib/auth'
-import { hasFeature } from '@/lib/workspaces'
+import { hasFeature, defaultOwnerForSite } from '@/lib/workspaces'
+import { canSeeAllLeads, visibleToMember } from '@/lib/teamlead'
+import { isOwnLeadsOnly } from '@/lib/ownleads'
 import { supabase } from '@/lib/supabase'
 import { writeControlRow } from '@/lib/leadrecord'
 import { applyStageChange } from '@/lib/stagechange'
@@ -70,6 +72,22 @@ export async function POST(req: NextRequest) {
   }
 
   const { allowed, skipped } = await resolveSitesForIds(member, ids)
+  // Whose lead it is, per lead (14 Dec 2026): a member who is not an admin or
+  // team lead may change only their own leads and the unassigned pool — the
+  // rule the lead page applies (guardLeadAccess) and the board already shows.
+  // Before this a colleague's lead could be re-staged, given away, released or
+  // tasked here by posting its id. A colleague's lead is skipped as out of
+  // scope and reported, never applied.
+  if (!(await canSeeAllLeads(member))) {
+    const owners = await currentStateForIds([...allowed.keys()])
+    for (const id of [...allowed.keys()]) {
+      const owner = owners.get(id)?.owner ?? defaultOwnerForSite(allowed.get(id)!)
+      if (!visibleToMember(owner, member.email, false, isOwnLeadsOnly(member))) {
+        allowed.delete(id)
+        skipped.push({ id, reason: 'no-access' })
+      }
+    }
+  }
   const targets = ids.filter((id) => allowed.has(id))
 
   // Everything the member selected was out of scope: say so rather than
@@ -269,6 +287,11 @@ export async function POST(req: NextRequest) {
         if (t?.id === w.taskId) { existing = t; break }
       }
       if (!existing) return { ok: true } // already gone — undo is idempotent
+      // Undo removes a task this member made (the bulk add it undoes); removing
+      // anybody else's task stays admin-only, as on the record (14 Dec 2026).
+      if (member.role !== 'admin' && String(existing.created_by ?? '').trim().toLowerCase() !== member.email.trim().toLowerCase()) {
+        return { ok: false, error: 'Only an admin can remove a task somebody else made.' }
+      }
       const { error } = await writeControlRow({
         sessionId: w.id, siteId: allowed.get(w.id)!, role: CRM_TASK_ROLE,
         message: JSON.stringify({ ...existing, deleted: true, updated_by: member.email, updated_at: now }),

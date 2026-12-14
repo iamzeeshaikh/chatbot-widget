@@ -33,7 +33,8 @@ export async function POST(req: NextRequest) {
   }
 
   const { error } = await supabase.from('chat_logs').insert({
-    site_id: siteId,
+    // The record's own site, never the body's word (14 Dec 2026).
+    site_id: real.siteId,
     session_id: sessionId,
     role: LEAD_STATUS_ROLE,
     message: JSON.stringify({ status, by: member.email, at: new Date().toISOString() }),

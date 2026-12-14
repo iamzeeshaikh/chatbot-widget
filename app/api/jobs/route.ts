@@ -2,8 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getMember, canAccessSite } from '@/lib/auth'
 import { hasFeature } from '@/lib/workspaces'
 import { isJobsOnly } from '@/lib/jobsonly'
-import { jobVisibleTo, ownedSessionsIfLimited, ownsSession } from '@/lib/ownleads'
-import { resolveLeadSite } from '@/lib/leadrecord'
+import { jobFilterFor } from '@/lib/jobaccess'
+import { resolveLeadSite, guardLeadAccess } from '@/lib/leadrecord'
 import { listJobs, jobCount, writeJob, workspaceMembers, notifyJob } from '@/lib/jobstore'
 import { withoutContacts } from '@/lib/productionform'
 import { jobContactsHidden, jobWithoutContacts } from '@/lib/jobprivacy'
@@ -26,8 +26,10 @@ export async function GET(req: NextRequest) {
   const lead = req.nextUrl.searchParams.get('lead')
   const [jobs, members] = await Promise.all([listJobs(c.m.workspace), workspaceMembers(c.m.workspace)])
   // A job tied to a lead on a site this member cannot see stays out of view.
-  const mine = await ownedSessionsIfLimited(c.m)
-  const visible = jobs.filter((j) => (!j.siteId || canAccessSite(c.m, j.siteId)) && jobVisibleTo(c.m, j, mine))
+  // …and so does a colleague's job (lib/jobaccess.ts).
+  const inScope = jobs.filter((j) => !j.siteId || canAccessSite(c.m, j.siteId))
+  const mayOpen = await jobFilterFor(c.m, inScope)
+  const visible = inScope.filter(mayOpen)
   const jobsOnly = isJobsOnly(c.m.email)
   // A member who may not see customer contacts (lib/jobprivacy.ts; never true
   // for the Model Town workspace, whose answer is untouched).
@@ -47,8 +49,13 @@ export async function POST(req: NextRequest) {
   let leadName = ''
   let siteId = ''
   if (input.leadId) {
+    // The lead page's own rule (guardLeadAccess: site, own-leads-only, whose
+    // lead it is), so a job cannot be opened on a colleague's lead to read its
+    // name and files (14 Dec 2026). The jobs-only designer opens jobs for
+    // whoever asks, so a lead on her sites stays open to her.
     const r = await resolveLeadSite(input.leadId)
-    if (!r || !canAccessSite(c.m, r.siteId) || !(await ownsSession(c.m, input.leadId))) return NextResponse.json({ error: 'That lead is not one you can open.' }, { status: 403 })
+    const ok = !!r && (isJobsOnly(c.m.email) ? canAccessSite(c.m, r.siteId) : (await guardLeadAccess(c.m, input.leadId)).ok)
+    if (!r || !ok) return NextResponse.json({ error: 'That lead is not one you can open.' }, { status: 403 })
     siteId = r.siteId
     leadName = r.lead?.name || r.lead?.email || ''
   }

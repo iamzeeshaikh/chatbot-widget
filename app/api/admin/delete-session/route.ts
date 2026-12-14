@@ -33,8 +33,13 @@ export async function DELETE(req: NextRequest) {
         .select('session_id, site_id')
         .in('session_id', sessionIds)
         .order('id', { ascending: true }), 200000)
-      const allowed = new Set(rows.filter((r) => scope.has(r.site_id)).map((r) => r.session_id))
-      sessionIds = sessionIds.filter((id: string) => allowed.has(id))
+      // EVERY row of a session must be on one of this admin's sites, not just
+      // one of them (14 Dec 2026): the delete takes all of a session's rows, and
+      // a single row planted with the admin's own site id on another team's
+      // chat or lead used to be enough to wipe that team's record.
+      const outside = new Set(rows.filter((r) => !scope.has(r.site_id)).map((r) => r.session_id))
+      const allowed = new Set(rows.filter((r) => scope.has(r.site_id) && !outside.has(r.session_id)).map((r) => r.session_id))
+      sessionIds = sessionIds.filter((id: string) => typeof id === 'string' && allowed.has(id))
       if (sessionIds.length === 0) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
     }
 

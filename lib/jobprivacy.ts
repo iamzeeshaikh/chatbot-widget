@@ -8,6 +8,7 @@ import 'server-only'
 import type { Member } from './auth'
 import { canSeeContacts, scrubText } from './pii'
 import { withoutContacts } from './productionform'
+import { isJobsOnly } from './jobsonly'
 import type { Job } from './jobs'
 
 /**
@@ -21,7 +22,11 @@ import type { Job } from './jobs'
  * was made on the condition that nothing that team is served changes. Removing
  * the workspace test below is the whole fix for it, once the owner says so.
  */
-export function jobContactsHidden(m: Pick<Member, 'role' | 'workspace'> & { hideContacts?: boolean }): boolean {
+export function jobContactsHidden(m: Pick<Member, 'role' | 'workspace'> & { hideContacts?: boolean; email?: string }): boolean {
+  // The jobs-only designer never sees a customer's address or number, in any
+  // workspace (14 Dec 2026): the job's lead name falls back to the customer's
+  // email, and only the production form's client block was being masked for her.
+  if (isJobsOnly(m.email)) return true
   return m.workspace !== 'packaging' && !canSeeContacts(m)
 }
 

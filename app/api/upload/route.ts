@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { supabase } from '@/lib/supabase'
-import { getMember, canAccessSite } from '@/lib/auth'
-import { ownsSession } from '@/lib/ownleads'
+import { getMember } from '@/lib/auth'
+import { agentMayWriteChat } from '@/lib/chataccess'
+import { visitorGate } from '@/lib/visitorgate'
 import { getMode, setMode } from '@/lib/mode'
 import { recordReplyAuthor } from '@/lib/replyauthor'
 import { getAssignment, setAssignment } from '@/lib/assignment'
@@ -42,8 +43,22 @@ export async function POST(req: NextRequest) {
     if (!(file instanceof File) || !siteId || !sessionId) {
       return NextResponse.json({ error: 'Missing file, siteId or sessionId' }, { status: 400, headers: corsHeaders })
     }
-    if (isAgent && (!canAccessSite(member, siteId) || !(await ownsSession(member, sessionId)))) {
+    // Agents: the chat's own site decides, never the form's word (lib/chataccess.ts).
+    if (isAgent && !(await agentMayWriteChat(member, sessionId, siteId))) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403, headers: corsHeaders })
+    }
+    // Visitors (14 Dec 2026): one of our sites, a visitor's own kind of session
+    // (never a lead record or a reserved one) that is not another site's chat,
+    // and the geo-block and IP blocklist /api/chat applies (lib/visitorgate.ts).
+    // Before this anyone could drop a file "from the customer" into any chat or
+    // lead record whose id they knew, naming any site.
+    if (!isAgent) {
+      const gate = await visitorGate(req, siteId, sessionId, { needSession: true })
+      if (!gate.ok) {
+        return gate.silent
+          ? NextResponse.json({ error: 'Upload not available' }, { status: 403, headers: corsHeaders })
+          : NextResponse.json({ error: gate.error }, { status: gate.status, headers: corsHeaders })
+      }
     }
     // HARD LOCK (agents only): a chat assigned to another agent is exclusive —
     // block sending files too, not just text. Checked before the upload so we
@@ -56,7 +71,9 @@ export async function POST(req: NextRequest) {
     }
 
     const mime = file.type || 'application/octet-stream'
-    if (!isAllowedMime(mime)) {
+    // An SVG can carry script and a visitor's file is opened by agents, so a
+    // visitor may send pictures, PDFs and documents, never an SVG.
+    if (!isAllowedMime(mime) || (!isAgent && /svg/i.test(mime))) {
       return NextResponse.json({ error: 'File type not allowed' }, { status: 415, headers: corsHeaders })
     }
     if (file.size > MAX_ATTACHMENT_BYTES) {

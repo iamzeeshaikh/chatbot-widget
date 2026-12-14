@@ -20,8 +20,11 @@ export async function GET(req: NextRequest) {
   // The Model Town team keeps exactly what it had: its whole workspace, as
   // written. Any other workspace is held to the member's own sites, and a
   // member who may not see customer contacts gets them taken out.
+  // (A packaging member who may not see contacts still gets them taken out —
+  // the replies list is the customer's own words and falls back to their
+  // address, 14 Dec 2026. Everyone else on that team is served as before.)
   const scope: FollowUpScope = member.workspace === 'packaging'
-    ? { workspace: 'packaging' }
+    ? { workspace: 'packaging', ...(canSeeContacts(member) ? {} : { hideContacts: true }) }
     : { workspace: member.workspace, sites: memberSites(member), hideContacts: !canSeeContacts(member) }
   try {
     return NextResponse.json(await loadFollowUpStats(days, scope), { headers: { 'Cache-Control': 'private, no-store' } })

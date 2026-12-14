@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { getMember } from '@/lib/auth'
+import { getMember, workspaceEmails } from '@/lib/auth'
 import { googleConfig, connectedAddresses, accessTokenFor } from '@/lib/gmail'
 import { phoneFromText } from '@/lib/identity'
 
@@ -68,7 +68,12 @@ export async function GET(req: NextRequest) {
   const cfg = googleConfig(req.nextUrl.origin)
   if (!cfg) return NextResponse.json({ error: 'Google OAuth is not configured on this server.' }, { status: 503 })
 
-  const mailboxes = await connectedAddresses()
+  // Only the mailboxes of the admin's OWN team (14 Dec 2026). The connection
+  // list is global — every agent of every workspace who linked Gmail — so an
+  // admin of one team could run any Gmail search over another team's agents'
+  // inboxes and read 700 characters of each hit.
+  const mine = await workspaceEmails(member.workspace)
+  const mailboxes = (await connectedAddresses()).filter((a) => mine.has(String(a).trim().toLowerCase()))
   const out: unknown[] = []
   for (const address of mailboxes) {
     let token: string

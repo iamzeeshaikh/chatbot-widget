@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { getMember, canAccessSite } from '@/lib/auth'
-import { ownsSession } from '@/lib/ownleads'
+import { getMember } from '@/lib/auth'
+import { agentMayWriteChat } from '@/lib/chataccess'
 import { getAssignment, setAssignment } from '@/lib/assignment'
 
 // Claim ("pick up") or release a conversation. The assignee is recorded by
@@ -17,7 +17,8 @@ export async function POST(req: NextRequest) {
   }
   // Own-leads-only (lib/ownleads.ts): only a chat already assigned to him —
   // he cannot claim the queue or a colleague's chat.
-  if (!canAccessSite(member, siteId) || !(await ownsSession(member, sessionId))) {
+  // The chat's own site decides, never the body's word (lib/chataccess.ts).
+  if (!(await agentMayWriteChat(member, sessionId, siteId))) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
   }
 
