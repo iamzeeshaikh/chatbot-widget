@@ -365,6 +365,9 @@ export default function PipelinePage() {
       })
       const d = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(d.error || 'Could not undo')
+      // A partial undo must say so, never vanish (14 Dec 2026).
+      const wanted = Array.isArray((bulkResult.undo as { entries?: unknown[] }).entries) ? (bulkResult.undo as { entries: unknown[] }).entries.length : 0
+      if (wanted && (Number(d.applied) || 0) < wanted) setError(`Undo changed ${Number(d.applied) || 0} of ${wanted} leads. ${d.note || ''}`.trim())
       setBulkResult(null)
       await load()
     } catch (err) {

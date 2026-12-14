@@ -33,10 +33,9 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'siteId required' }, { status: 400, headers: corsHeaders })
     }
 
-    // One of our sites and the IP blocklist (lib/visitorgate.ts). Blocked = acknowledged, not stored, as
-    // /api/chat does. A submission from a country the widget is hidden in is
-    // KEPT and labelled instead: the chat drops those, but a lead is never
-    // thrown away on a guess about who sent it.
+    // One of our sites (lib/visitorgate.ts). A submission from a blocked IP or
+    // from a country the widget is hidden in is KEPT and labelled: the chat
+    // drops those, but a lead is never thrown away on a guess about who sent it.
     const gate = await visitorGate(req, siteId, null, { geo: 'label' })
     if (!gate.ok) {
       return gate.silent
@@ -51,6 +50,9 @@ export async function POST(req: NextRequest) {
     }
     if (gate.geoBlocked) {
       message = `${message ?? ''}\n\nPossible spam: sent from ${gate.country}, a country the chat widget is hidden in.`.trim()
+    }
+    if (gate.ipBlocked) {
+      message = `${message ?? ''}\n\nPossible spam: sent from an IP address an agent has blocked.`.trim()
     }
 
     // Partnership ended for this site: tell the widget it succeeded (the

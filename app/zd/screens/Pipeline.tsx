@@ -402,6 +402,8 @@ export default function Pipeline({ me, openLead }: ZdScreenProps) {
   const undoBulk = useCallback(async () => {
     if (!bulkResult?.undo) return
     const result = await postBulk(bulkResult.undo, 'Could not undo that change.')
+    const wanted = bulkResult.undo.entries.length
+    if (result && result.applied < wanted) setError(`Undo changed ${result.applied} of ${wanted} leads. ${result.note}`.trim())
     if (result) setBulkResult(null)
   }, [bulkResult, postBulk])
 

@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { getMember, canAccessSite, HARDCODED_ACCOUNTS, type Member } from '@/lib/auth'
+import { getMember, canAccessSite, HARDCODED_ACCOUNTS, appSecret, type Member } from '@/lib/auth'
+import { createHmac } from 'node:crypto'
+import { safeEqual } from '@/lib/safeequal'
 import { hasFeature, defaultOwnerForSite } from '@/lib/workspaces'
 import { canSeeAllLeads, visibleToMember } from '@/lib/teamlead'
 import { isOwnLeadsOnly } from '@/lib/ownleads'
@@ -35,6 +37,25 @@ export const maxDuration = 60
 // Stage changes go through lib/stagechange.ts, the same function the
 // single-lead endpoint uses, so the legacy lead_status dual-write and its
 // shared created_at cannot drift between the two paths.
+
+// An owner undo hands leads back to whoever had them before. A member who is
+// not an admin or team lead may normally change only their own and pool leads,
+// and right after giving leads to a colleague those are the colleague's — so the
+// undo the server itself handed out carries a signature over exactly those
+// entries, and only that signed undo, by the same member, within a day, may
+// pass the owner rule. A hand-made "restore" stays refused.
+const UNDO_TTL_MS = 24 * 3600 * 1000
+type UndoEntry = { id: string; email: string | null }
+function undoSig(email: string, entries: UndoEntry[], exp: number): string {
+  const canon = JSON.stringify([email.toLowerCase(), 'owner-restore', entries.map((e) => [e.id, e.email ?? null]), exp])
+  return createHmac('sha256', appSecret()).update(canon).digest('base64url')
+}
+function signedUndoIds(member: Member, body: Record<string, unknown>, entries: { id: string; email?: string | null }[]): Set<string> {
+  const exp = Number(body.exp), sig = typeof body.sig === 'string' ? body.sig : ''
+  if (!sig || !Number.isFinite(exp) || exp < Date.now() || exp > Date.now() + UNDO_TTL_MS) return new Set()
+  const canon: UndoEntry[] = entries.map((e) => ({ id: e.id, email: typeof e.email === 'string' && e.email ? e.email : null }))
+  return safeEqual(sig, undoSig(member.email, canon, exp)) ? new Set(canon.map((e) => e.id)) : new Set()
+}
 
 function respond(outcome: BulkOutcome, extra: Record<string, unknown> = {}) {
   return NextResponse.json({
@@ -79,8 +100,10 @@ export async function POST(req: NextRequest) {
   // tasked here by posting its id. A colleague's lead is skipped as out of
   // scope and reported, never applied.
   if (!(await canSeeAllLeads(member))) {
+    const undoIds = action === 'owner-restore' ? signedUndoIds(member, body, entries) : new Set<string>()
     const owners = await currentStateForIds([...allowed.keys()])
     for (const id of [...allowed.keys()]) {
+      if (undoIds.has(id)) continue
       const owner = owners.get(id)?.owner ?? defaultOwnerForSite(allowed.get(id)!)
       if (!visibleToMember(owner, member.email, false, isOwnLeadsOnly(member))) {
         allowed.delete(id)
@@ -207,10 +230,11 @@ export async function POST(req: NextRequest) {
       note: describeSkipped(skipped) + (unassignable.length
         ? ` ${unassignable.length} skipped: that member cannot access their site${unassignable.length === 1 ? '' : 's'}.`
         : ''),
-      undo: {
-        action: 'owner-restore',
-        entries: work.filter((w) => appliedSet.has(w.id)).map((w) => ({ id: w.id, email: before.get(w.id)?.owner ?? null })),
-      },
+      undo: (() => {
+        const undoEntries: UndoEntry[] = work.filter((w) => appliedSet.has(w.id)).map((w) => ({ id: w.id, email: before.get(w.id)?.owner ?? null }))
+        const exp = Date.now() + UNDO_TTL_MS
+        return { action: 'owner-restore', entries: undoEntries, exp, sig: undoSig(member.email, undoEntries, exp) }
+      })(),
     })
   }
 

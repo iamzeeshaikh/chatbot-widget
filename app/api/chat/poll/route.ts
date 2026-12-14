@@ -47,7 +47,7 @@ export async function GET(req: NextRequest) {
     wantHistory
       ? supabase
           .from('chat_logs')
-          .select('id, role, message, created_at')
+          .select('id, role, message, created_at, site_id')
           .eq('session_id', sessionId)
           .in('role', ['user', 'assistant', 'admin'])
           .order('created_at', { ascending: true })
@@ -55,21 +55,24 @@ export async function GET(req: NextRequest) {
       : since
       ? supabase
           .from('chat_logs')
-          .select('id, role, message, created_at')
+          .select('id, role, message, created_at, site_id')
           .eq('session_id', sessionId)
           .eq('role', 'admin')
           .gt('created_at', since)
           .order('created_at', { ascending: true })
       : supabase
           .from('chat_logs')
-          .select('id, role, message, created_at')
+          .select('id, role, message, created_at, site_id')
           .eq('session_id', sessionId)
           .eq('role', 'admin')
           .order('created_at', { ascending: true })
           .limit(0), // no since = return nothing (widget sets since on open)
   ])
 
-  const rawMessages = logsRes.data ?? []
+  // Only this site's rows: naming another team's site (or someone else's chat
+  // id with your own site) returns nothing (14 Dec 2026). No extra query: no
+  // session in 120 days has spanned two sites.
+  const rawMessages = (logsRes.data ?? []).filter((m) => m.site_id === siteId)
 
   // WHO the visitor is talking to. An `admin` row is written by a person, and
   // the `reply_author` row written alongside it carries their email at the SAME

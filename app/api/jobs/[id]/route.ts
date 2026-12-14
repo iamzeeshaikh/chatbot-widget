@@ -3,6 +3,7 @@ import { getMember, canAccessSite } from '@/lib/auth'
 import { hasFeature } from '@/lib/workspaces'
 import { isJobsOnly } from '@/lib/jobsonly'
 import { mayOpenJob } from '@/lib/jobaccess'
+import { canSeeAllLeads } from '@/lib/teamlead'
 import { listJobs, writeJob, listMessages, workspaceMembers, notifyJob } from '@/lib/jobstore'
 import { cleanJobInput, statusesOf, JOB_STATUS_LABEL, type Job } from '@/lib/jobs'
 import { buildJobBrief } from '@/lib/jobbrief'
@@ -100,9 +101,12 @@ export async function DELETE(req: NextRequest, ctx: { params: Promise<{ id: stri
   const { id } = await ctx.params
   const c = await load(req, id)
   if ('error' in c) return c.error
-  // Removing a job is for an admin or the person who opened it (14 Dec 2026).
-  if (c.m.role !== 'admin' && c.job.createdBy?.trim().toLowerCase() !== c.m.email.trim().toLowerCase()) {
-    return NextResponse.json({ error: 'Only the person who opened this job, or an admin, can remove it.' }, { status: 403 })
+  // Removing a job (14 Dec 2026): an admin, a team lead, the designer who works
+  // the board (jobs-only account) or the person who opened it. Before, anyone
+  // who could see a job could remove a colleague's.
+  const mine = c.job.createdBy?.trim().toLowerCase() === c.m.email.trim().toLowerCase()
+  if (!mine && !isJobsOnly(c.m.email) && !(await canSeeAllLeads(c.m))) {
+    return NextResponse.json({ error: 'Only the person who opened this job, a team lead or an admin can remove it.' }, { status: 403 })
   }
   const err = await writeJob(c.m.workspace, { ...c.job, deleted: true, updatedBy: c.m.email, updatedAt: new Date().toISOString() })
   if (err) return NextResponse.json({ error: 'Could not remove it.' }, { status: 500 })

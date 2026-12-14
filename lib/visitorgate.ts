@@ -22,7 +22,7 @@ import { getBlockedIps, requestIp } from './blocklist'
 import { supabase } from './supabase'
 
 export type VisitorGate =
-  | { ok: true; country: string; geoBlocked: boolean }
+  | { ok: true; country: string; geoBlocked: boolean; ipBlocked: boolean }
   | { ok: false; silent: boolean; status: number; error: string }
 
 /** A session id a visitor may write into. The widget mints UUIDs; anything of
@@ -37,7 +37,8 @@ export function isVisitorSessionId(sessionId: unknown): sessionId is string {
  *  live-visitor row the widget pings (a chat an agent opens before the visitor
  *  has typed). Null when neither exists. */
 export async function existingSessionSite(sessionId: string): Promise<string | null> {
-  const { data } = await supabase.from('chat_logs').select('site_id').eq('session_id', sessionId).limit(1).maybeSingle()
+  // The FIRST row decides (ordered), so the answer cannot change from call to call.
+  const { data } = await supabase.from('chat_logs').select('site_id').eq('session_id', sessionId).order('created_at', { ascending: true }).order('id', { ascending: true }).limit(1).maybeSingle()
   if (data?.site_id) return String(data.site_id)
   const { data: v } = await supabase.from('active_visitors').select('site_id').eq('session_id', sessionId).limit(1).maybeSingle()
   return v?.site_id ? String(v.site_id) : null
@@ -56,7 +57,9 @@ export async function isOurSite(siteId: string): Promise<boolean> {
 /**
  * `geo: 'label'` lets the caller keep a geo-blocked submission and label it
  * instead of dropping it (the lead form: a lead is never thrown away on a
- * guess). The IP blocklist is an admin's explicit decision and always drops.
+ * guess). The same goes for the IP blocklist there: a blocked address can be a
+ * shared carrier or office IP, so a FORM from it is kept and labelled; the
+ * chat and uploads still drop it.
  */
 export async function visitorGate(
   req: Request, siteId: unknown, sessionId: unknown, opts: { geo?: 'drop' | 'label'; needSession?: boolean } = {},
@@ -70,11 +73,10 @@ export async function visitorGate(
     if (owner && owner !== siteId) return { ok: false, silent: false, status: 403, error: 'Forbidden' }
   }
   const ip = requestIp(req.headers)
-  if (ip && (await getBlockedIps(siteWorkspace(siteId) ?? undefined)).has(ip)) {
-    return { ok: false, silent: true, status: 200, error: 'blocked' }
-  }
+  const ipBlocked = !!ip && (await getBlockedIps(siteWorkspace(siteId) ?? undefined)).has(ip)
+  if (ipBlocked && opts.geo !== 'label') return { ok: false, silent: true, status: 200, error: 'blocked' }
   const country = await resolveCountryCode(req.headers)
   const geoBlocked = isWidgetBlocked(siteId, country)
   if (geoBlocked && opts.geo !== 'label') return { ok: false, silent: true, status: 200, error: 'blocked' }
-  return { ok: true, country, geoBlocked }
+  return { ok: true, country, geoBlocked, ipBlocked }
 }
