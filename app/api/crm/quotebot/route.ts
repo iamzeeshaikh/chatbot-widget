@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getMember } from '@/lib/auth'
 import { hasFeature } from '@/lib/workspaces'
 import { runQuoteBot, runPromoDrip, sendFollowUp, sendQuoteFollowUp, redraftFirst, sendPromo, quoteBotEnabled } from '@/lib/quotebot'
+import { safeEqual } from '@/lib/safeequal'
 
 export const dynamic = 'force-dynamic'
 const PROMO_DRIP_PAUSED = false
@@ -28,8 +29,8 @@ export const maxDuration = 120
 async function authorise(req: NextRequest): Promise<{ ok: boolean; by: string; why?: string }> {
   const secret = process.env.CRON_SECRET
   if (secret) {
-    if (req.headers.get('authorization') === `Bearer ${secret}`) return { ok: true, by: 'cron' }
-    if (req.headers.get('x-cron-secret') === secret) return { ok: true, by: 'trigger' }
+    if (safeEqual(req.headers.get('authorization'), `Bearer ${secret}`)) return { ok: true, by: 'cron' }
+    if (safeEqual(req.headers.get('x-cron-secret'), secret)) return { ok: true, by: 'trigger' }
   }
   const member = await getMember(req)
   if (member?.role === 'admin' && hasFeature(member.workspace, 'quotebot')) {

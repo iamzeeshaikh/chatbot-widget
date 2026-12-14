@@ -54,6 +54,9 @@ export const HARDCODED_ACCOUNTS: { email: string; password: string; workspace: W
 // Two shapes: built-in account (by email) or a Supabase-auth member (by uid).
 // `iat` (issued-at, unix seconds) is stamped on every token by signSession and
 // is what makes a password change able to kill sessions that already exist.
+/** A signed session is accepted for this long after it was signed: the
+ *  cookie's week plus a day of slack for clocks. */
+export const SESSION_MAX_AGE_S = 8 * 24 * 60 * 60
 type SessionPayload = ({ t: 'h'; e: string } | { t: 'm'; uid: string }) & { iat?: number }
 
 /**
@@ -219,6 +222,12 @@ export function requestWorkspace(req: NextRequest): Workspace | null {
 export async function getMember(req: NextRequest): Promise<Member | null> {
   const session = verifySession(req.cookies.get(SESSION_COOKIE)?.value)
   if (!session) return null
+  // The cookie lives a week (app/api/auth/login), but the token inside it had
+  // no end of its own: a copied token, built-in admins' included (they skip the
+  // per-member revocation below), worked for ever. A token is now good for
+  // SESSION_MAX_AGE_S from when it was signed, whatever carries it (14 Dec
+  // 2026). Every browser signs in again within the cookie's own week anyway.
+  if (!session.iat || Date.now() / 1000 - session.iat > SESSION_MAX_AGE_S) return null
 
   // The account must belong to the dashboard whose domain was asked for — a
   // session minted elsewhere (or before this rule) is nothing here.

@@ -13,7 +13,7 @@ export const dynamic = 'force-dynamic'
 //      otherwise an agent could attach someone else's mailbox to their own login
 //   3. Google actually granted both scopes we asked for
 function back(origin: string, to: string, params: Record<string, string>): NextResponse {
-  const url = new URL(to.startsWith('/') ? to : '/', origin)
+  const url = new URL(/^\/(?![\/\\])[^\s\u0000-\u001f\\]*$/.test(to) ? to : '/', origin)
   for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v)
   return NextResponse.redirect(url)
 }
@@ -22,7 +22,7 @@ export async function GET(req: NextRequest) {
   const origin = req.nextUrl.origin
   const sp = req.nextUrl.searchParams
   const state = verifyState(sp.get('state') ?? '')
-  const to = state?.back && state.back.startsWith('/') ? state.back : '/'
+  const to = state?.back && /^\/(?![\/\\])[^\s\u0000-\u001f\\]*$/.test(state.back) ? state.back : '/'
 
   const member = await getMember(req)
   if (!member) return NextResponse.redirect(new URL('/login', origin))

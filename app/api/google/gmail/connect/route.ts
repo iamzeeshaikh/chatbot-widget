@@ -17,7 +17,11 @@ export async function GET(req: NextRequest) {
     return NextResponse.redirect(new URL('/?gmail=unavailable', req.nextUrl.origin))
   }
 
-  const back = req.nextUrl.searchParams.get('back') || '/'
+  // Only a path on this site: `back` comes from the address bar, and an absolute
+  // or protocol-relative value (`https://…`, `//…`, `/\…`) turned this route and
+  // the callback into an open redirect off our own domain (14 Dec 2026).
+  const asked = req.nextUrl.searchParams.get('back') || '/'
+  const back = /^\/(?![\/\\])[^\s\u0000-\u001f\\]*$/.test(asked) ? asked : '/'
   const problem = configProblem()
   if (problem) {
     const url = new URL(back, req.nextUrl.origin)

@@ -8,6 +8,7 @@ import { recordIntakeDrop } from '@/lib/intakedrop'
 import { recordIntakeLag } from '@/lib/intakelag'
 import { phoneFromText } from '@/lib/identity'
 import { CRM_EMAIL_IN_ROLE, splitQuoted } from '@/lib/emailreply'
+import { safeEqual } from '@/lib/safeequal'
 
 export const dynamic = 'force-dynamic'
 
@@ -72,7 +73,7 @@ async function storeIntakeAttachments(siteId: string, leadId: string, files: Int
 
 export async function POST(req: NextRequest) {
   const secret = req.headers.get('x-quote-secret')
-  if (!secret || secret !== process.env.QUOTE_INTAKE_SECRET) {
+  if (!secret || !safeEqual(secret, process.env.QUOTE_INTAKE_SECRET)) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 

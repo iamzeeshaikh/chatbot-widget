@@ -10,6 +10,7 @@ import { hasFeature } from '@/lib/workspaces'
 import { parseWaMessage } from '@/lib/whatsapp'
 import { resolveLeadSite } from '@/lib/leadrecord'
 import { WHATSAPP_MEDIA_BUCKET, whatsappMediaPath } from '@/lib/whatsappmedia'
+import { safeEqual } from '@/lib/safeequal'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
@@ -30,7 +31,7 @@ export async function GET(req: NextRequest) {
   // Each line's Meta app subscribes with its own verify token.
   const q = req.nextUrl.searchParams
   const given = q.get('hub.verify_token') ?? ''
-  const known = !!given && metaWaLines().some((l) => l.verifyToken && l.verifyToken === given)
+  const known = !!given && metaWaLines().some((l) => l.verifyToken && safeEqual(given, l.verifyToken))
   if (q.get('hub.mode') !== 'subscribe' || !known) {
     return new NextResponse('Forbidden', { status: 403 })
   }

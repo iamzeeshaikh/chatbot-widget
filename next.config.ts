@@ -28,6 +28,29 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       {
+        // Every page and route (14 Dec 2026): no other site may frame the
+        // dashboard (clickjacking a Send, a Delete or the Members page), the
+        // browser must not second-guess a content type, and a link out of the
+        // dashboard does not carry its full address in the Referer. Nothing of
+        // ours is framed by another origin: the widget is a script, not an iframe.
+        source: '/:path*',
+        headers: [
+          { key: 'X-Frame-Options', value: 'SAMEORIGIN' },
+          { key: 'Content-Security-Policy', value: "frame-ancestors 'self'" },
+          { key: 'X-Content-Type-Options', value: 'nosniff' },
+          { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
+        ],
+      },
+      {
+        // These two pass on an image fetched from a company site, which may be
+        // an SVG. Opened directly it would run on this origin; sandboxed, it is
+        // only ever a picture.
+        source: '/api/(logo|site-icon)/:path*',
+        headers: [
+          { key: 'Content-Security-Policy', value: "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox" },
+        ],
+      },
+      {
         source: '/api/:path*',
         headers: [
           { key: 'Access-Control-Allow-Origin', value: '*' },

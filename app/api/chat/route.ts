@@ -15,6 +15,7 @@ import { isBotEnabled, BOT_OFF_ACK_MESSAGE } from '@/lib/botflag'
 import { getBlockedIps, requestIp } from '@/lib/blocklist'
 import { sendPushToWorkspace } from '@/lib/push'
 import { siteWorkspace, isRetiredLeadSite } from '@/lib/workspaces'
+import { isVisitorSessionId, existingSessionSite } from '@/lib/visitorgate'
 
 export const maxDuration = 30
 export const dynamic = 'force-dynamic'
@@ -47,6 +48,19 @@ export async function POST(req: NextRequest) {
     const lastRole = String(messages[messages.length - 1]?.role ?? '').toLowerCase()
     if (lastRole !== 'user' && lastRole !== 'visitor') {
       return NextResponse.json({ error: 'Invalid message' }, { status: 400, headers: corsHeaders })
+    }
+
+    // A visitor's own session, on one of our sites, and never another site's
+    // chat (lib/visitorgate.ts, 14 Dec 2026). Before this a post naming any
+    // site could write "customer" lines into a lead RECORD (`quote-<lead id>`)
+    // or into another team's chat by its session id.
+    // (The site itself must be in `sites`; that is checked below, as before.)
+    if (typeof siteId !== 'string' || !isVisitorSessionId(sessionId)) {
+      return NextResponse.json({ error: 'Invalid session' }, { status: 400, headers: corsHeaders })
+    }
+    const sessionSite = await existingSessionSite(sessionId)
+    if (sessionSite && sessionSite !== siteId) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403, headers: corsHeaders })
     }
 
     // Geo-block, enforced HERE as well as at the widget and the visitor ping.
@@ -134,7 +148,9 @@ export async function POST(req: NextRequest) {
       site_id: siteId,
       session_id: sessionId,
       role: lastRole,
-      message: String(lastUserMessage.content ?? ''),
+      // Capped like every other public field: nobody types 10,000 characters
+      // into a chat bubble, and an unbounded row is a way to bloat the table.
+      message: String(lastUserMessage.content ?? '').slice(0, 10000),
     })
 
     // Auto lead-capture (billing): if the visitor typed an email on a

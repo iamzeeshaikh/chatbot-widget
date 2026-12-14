@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getMember } from '@/lib/auth'
 import { hasFeature } from '@/lib/workspaces'
 import { runReminderSweep } from '@/lib/reminderssweep'
+import { safeEqual } from '@/lib/safeequal'
 
 export const dynamic = 'force-dynamic'
 // Comfortably inside Vercel's limit; the sweep is a handful of bounded queries.
@@ -28,8 +29,8 @@ async function authorise(req: NextRequest): Promise<{ ok: boolean; by: string; w
   const secret = process.env.CRON_SECRET
   if (secret) {
     const bearer = req.headers.get('authorization')
-    if (bearer === `Bearer ${secret}`) return { ok: true, by: 'cron' }
-    if (req.headers.get('x-cron-secret') === secret) return { ok: true, by: 'trigger' }
+    if (safeEqual(bearer, `Bearer ${secret}`)) return { ok: true, by: 'cron' }
+    if (safeEqual(req.headers.get('x-cron-secret'), secret)) return { ok: true, by: 'trigger' }
   }
   // One run covers every workspace and the response names each assignee it
   // reminded, so the manual trigger is limited to an admin of a workspace that

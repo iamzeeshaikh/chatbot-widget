@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getMember } from '@/lib/auth'
 import { hasFeature } from '@/lib/workspaces'
 import { syncSalesSheet } from '@/lib/salessheet'
+import { safeEqual } from '@/lib/safeequal'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -12,7 +13,7 @@ export const maxDuration = 60
 export async function GET(req: NextRequest) {
   const secret = process.env.CRON_SECRET
   let by = ''
-  if (secret && (req.headers.get('authorization') === `Bearer ${secret}` || req.headers.get('x-cron-secret') === secret)) by = 'cron'
+  if (secret && (safeEqual(req.headers.get('authorization'), `Bearer ${secret}`) || safeEqual(req.headers.get('x-cron-secret'), secret))) by = 'cron'
   else {
     const member = await getMember(req)
     if (member?.role === 'admin' && hasFeature(member.workspace, 'sales') && member.workspace === 'packaging') by = `admin:${member.email}`

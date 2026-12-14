@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { getMember } from '@/lib/auth'
+import { safeEqual } from '@/lib/safeequal'
 
 export const dynamic = 'force-dynamic'
 
@@ -14,7 +15,7 @@ export const dynamic = 'force-dynamic'
 // the script that already holds it.
 export async function GET(req: NextRequest) {
   const secret = req.headers.get('x-quote-secret')
-  const ok = !!secret && secret === process.env.QUOTE_INTAKE_SECRET
+  const ok = !!secret && safeEqual(secret, process.env.QUOTE_INTAKE_SECRET)
   // A signed-in admin may read it too, to check what the loader will run.
   if (!ok) { const m = await getMember(req); if (m?.role !== 'admin') return new NextResponse('Unauthorized', { status: 401 }) }
   // ?set=sports serves the sports engine to the sports mailbox's loader

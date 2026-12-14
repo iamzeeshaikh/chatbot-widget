@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getMember } from '@/lib/auth'
 import { runHealthWatch } from '@/lib/healthwatch'
+import { safeEqual } from '@/lib/safeequal'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -11,7 +12,7 @@ export const maxDuration = 60
 // returns what it found without alerting anyone.
 export async function GET(req: NextRequest) {
   const secret = process.env.CRON_SECRET
-  const cron = !!secret && (req.headers.get('authorization') === `Bearer ${secret}` || req.headers.get('x-cron-secret') === secret)
+  const cron = !!secret && (safeEqual(req.headers.get('authorization'), `Bearer ${secret}`) || safeEqual(req.headers.get('x-cron-secret'), secret))
   if (!cron) {
     const member = await getMember(req)
     if (member?.role !== 'admin' || member.workspace !== 'packaging') {

@@ -5,6 +5,7 @@ import { typingActive, AGENT_TYPING_KEY } from '@/lib/typing'
 import { REPLY_AUTHOR_ROLE, parseReplyAuthor } from '@/lib/replyauthor'
 import { agentDisplayName } from '@/lib/agentname'
 import { storedMemberNames } from '@/lib/membername'
+import { isVisitorSessionId } from '@/lib/visitorgate'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -32,6 +33,12 @@ export async function GET(req: NextRequest) {
 
   if (!sessionId || !siteId) {
     return NextResponse.json({ error: 'Missing params' }, { status: 400, headers: corsHeaders })
+  }
+  // A visitor polls their own chat, never a lead RECORD (`quote-<lead id>`,
+  // whose rows carry the customer's uploaded files) or a reserved session
+  // (14 Dec 2026, lib/visitorgate.ts).
+  if (!isVisitorSessionId(sessionId)) {
+    return NextResponse.json({ error: 'Invalid session' }, { status: 400, headers: corsHeaders })
   }
 
   const [mode, visRes, logsRes] = await Promise.all([

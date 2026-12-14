@@ -7,6 +7,7 @@ import { splitQuoted, inboundSnippet, MAX_INBOUND_BODY } from '@/lib/emailreply'
 import { QUOTE_TAG, quoteSessionId, isLikelySpamQuote, customerNameFromBody } from '@/lib/quoteintake'
 import { workspaceForImportAddress, siteForDomain } from '@/lib/gmailimport'
 import { EMAIL_ATTACHMENT_BUCKET, MAX_INBOUND_ATTACHMENT_BYTES, attachmentPath, type EmailAttachment } from '@/lib/emailattach'
+import { safeEqual } from '@/lib/safeequal'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -101,7 +102,7 @@ function bad(msg: string, status = 400) {
 
 export async function POST(req: NextRequest) {
   const secret = req.headers.get('x-import-secret')
-  if (!secret || secret !== process.env.GMAIL_IMPORT_SECRET) return bad('Unauthorized', 401)
+  if (!secret || !safeEqual(secret, process.env.GMAIL_IMPORT_SECRET)) return bad('Unauthorized', 401)
 
   const body = await req.json().catch(() => null)
   if (!body) return bad('Invalid JSON')

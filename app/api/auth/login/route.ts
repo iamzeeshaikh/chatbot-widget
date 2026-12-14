@@ -2,18 +2,22 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createAnonClient, supabase } from '@/lib/supabase'
 import { signSession, memberSites, requestWorkspace, HARDCODED_ACCOUNTS, SESSION_COOKIE, UI_COOKIE, Member } from '@/lib/auth'
 import { Workspace, WORKSPACE_LABEL, WORKSPACE_HOME } from '@/lib/workspaces'
+import { safeEqual } from '@/lib/safeequal'
 
 const WEEK = 60 * 60 * 24 * 7
+// HTTPS only in production, so the session never travels over plain http
+// (14 Dec 2026). Local `next start` on http://localhost keeps working.
+const SECURE = process.env.NODE_ENV === 'production' && process.env.VERCEL === '1'
 
 function setCookies(res: NextResponse, session: string, member: Member) {
-  res.cookies.set(SESSION_COOKIE, session, { httpOnly: true, sameSite: 'lax', path: '/', maxAge: WEEK })
+  res.cookies.set(SESSION_COOKIE, session, { httpOnly: true, sameSite: 'lax', secure: SECURE, path: '/', maxAge: WEEK })
   const ui = Buffer.from(JSON.stringify({
     email: member.email,
     role: member.role,
     workspace: member.workspace,
     sites: memberSites(member),
   })).toString('base64')
-  res.cookies.set(UI_COOKIE, ui, { httpOnly: false, sameSite: 'lax', path: '/', maxAge: WEEK })
+  res.cookies.set(UI_COOKIE, ui, { httpOnly: false, sameSite: 'lax', secure: SECURE, path: '/', maxAge: WEEK })
 }
 
 // sports.zeeops.dev is the Sports dashboard and nothing else; the packaging
@@ -39,7 +43,8 @@ export async function POST(req: NextRequest) {
     const bound = requestWorkspace(req)
 
     // 1) Built-in workspace admins (always available, no DB needed).
-    const builtin = HARDCODED_ACCOUNTS.find((a) => a.email === email && a.password && a.password === password)
+    // Constant time (lib/safeequal.ts): this password opens a whole dashboard.
+    const builtin = HARDCODED_ACCOUNTS.find((a) => a.email === email && !!a.password && safeEqual(String(password), a.password))
     if (builtin) {
       const misrouted = wrongDashboard(bound, builtin.workspace)
       if (misrouted) return misrouted

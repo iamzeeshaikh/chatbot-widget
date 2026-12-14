@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { timingSafeEqual } from 'crypto'
 import { supabase } from '@/lib/supabase'
 import { QUOTE_TAG, CHECKOUT_TAG, isLikelySpamQuote, isTestSubmission } from '@/lib/quoteintake'
 import { siteWorkspace } from '@/lib/workspaces'
 import { sendPushToWorkspace } from '@/lib/push'
 import { recordIntakeDrop } from '@/lib/intakedrop'
+import { safeEqual } from '@/lib/safeequal'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
@@ -24,13 +24,16 @@ export const maxDuration = 30
 // Only ZeeDesk sites are accepted: the secret can never write a lead into
 // another workspace, whatever siteId it names.
 
+// The stored record's cap. Name, contact, product, message (3,000) and page
+// always fit inside it; form fields take what is left.
+const STORED_MAX = 4600
+const tagLen = (kind: 'quote' | 'order') => (kind === 'order' ? CHECKOUT_TAG : QUOTE_TAG).length
+
 const str = (v: unknown, max: number): string => (typeof v === 'string' ? v.replace(/\u0000/g, '').trim().slice(0, max) : typeof v === 'number' ? String(v) : '')
 
+// Constant time, and the length is not leaked either (lib/safeequal.ts).
 function secretOk(given: string | null): boolean {
-  const want = process.env.ZEEDESK_INTAKE_SECRET ?? ''
-  if (!want || !given) return false
-  const a = Buffer.from(given, 'utf8'); const b = Buffer.from(want, 'utf8')
-  return a.length === b.length && timingSafeEqual(a, b)
+  return safeEqual(given, process.env.ZEEDESK_INTAKE_SECRET)
 }
 
 export async function POST(req: NextRequest) {
@@ -53,6 +56,7 @@ export async function POST(req: NextRequest) {
 
   // The record's opening entry, written the way the form was filled in.
   const lines: string[] = []
+  const fieldLines: string[] = []
   if (kind === 'order' && orderRef) lines.push(`Order: ${orderRef}`)
   if (name) lines.push(`Name: ${name}`)
   if (email) lines.push(`Email: ${email}`)
@@ -61,10 +65,22 @@ export async function POST(req: NextRequest) {
   const fields = body.fields && typeof body.fields === 'object' && !Array.isArray(body.fields) ? body.fields as Record<string, unknown> : {}
   for (const [k, v] of Object.entries(fields).slice(0, 40)) {
     const label = str(k, 60); const value = str(v, 500)
-    if (label && value) lines.push(`${label}: ${value}`)
+    if (label && value) fieldLines.push(`${label}: ${value}`)
   }
-  if (message) lines.push(`Message: ${message}`)
-  if (pageUrl) lines.push(`Page URL: ${pageUrl}`)
+  // The customer's own words and the page are never the part that is cut
+  // (14 Dec 2026): the record is capped, and with the message written last a
+  // form with many long fields used to push it off the end unseen. Fields fill
+  // whatever room is left; anything that does not fit is said, not hidden.
+  const tail: string[] = []
+  if (message) tail.push(`Message: ${message}`)
+  if (pageUrl) tail.push(`Page URL: ${pageUrl}`)
+  let room = STORED_MAX - tagLen(kind) - [...lines, ...tail].join('\n').length - 60
+  let left = 0
+  for (const f of fieldLines) {
+    if (f.length + 1 <= room) { lines.push(f); room -= f.length + 1 } else left++
+  }
+  if (left) lines.push(`(${left} more form field${left === 1 ? '' : 's'} did not fit)`)
+  lines.push(...tail)
   const text = lines.join('\n')
 
   // Our own test submissions are acknowledged and not recorded, exactly as the
@@ -80,7 +96,7 @@ export async function POST(req: NextRequest) {
   }
 
   const tag = kind === 'order' ? CHECKOUT_TAG : QUOTE_TAG
-  const stored = `${tag}${text}`.slice(0, 4000)
+  const stored = `${tag}${text}`.slice(0, STORED_MAX)
 
   // A double click, or the site retrying after a slow answer, must not make two
   // leads: the same person sending the same thing within fifteen minutes is one.

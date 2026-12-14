@@ -126,7 +126,8 @@ export async function generateReply(
   const [system, ...rest] = built
   const chat: LlmMessage[] = rest.map((m) => ({ role: m.role === 'user' ? 'user' : 'assistant', content: m.content }))
   const last = chat[chat.length - 1]
-  console.log(`[llm] generateReply msgs=${chat.length} prompt="${last?.content.slice(0, 80) ?? ''}"`)
+  // Length only: the visitor's own words (often an address or a number) stay out of the logs.
+  console.log(`[llm] generateReply msgs=${chat.length} promptChars=${last?.content.length ?? 0}`)
 
   const r = await llmComplete({
     system: system.content,
@@ -147,7 +148,7 @@ export async function generateReply(
   // Hitting the ceiling means the model was cut off mid-word. Never show that
   // — fall back to the last complete sentence instead of a dangling fragment.
   const text = wasCutOff(r.stopReason) ? trimToLastSentence(r.text) : r.text
-  console.log(`[llm] reply via ${r.provider}/${r.model}: stop=${r.stopReason} words=${r.text.trim().split(/\s+/).length} "${text.slice(0, 120)}"`)
+  console.log(`[llm] reply via ${r.provider}/${r.model}: stop=${r.stopReason} words=${r.text.trim().split(/\s+/).length}`)
   return { text, error: false }
 }
 

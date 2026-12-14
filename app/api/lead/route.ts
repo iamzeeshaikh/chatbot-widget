@@ -3,6 +3,7 @@ import { supabase } from '@/lib/supabase'
 import { maybeCaptureLead } from '@/lib/leadtracking'
 import { isRetiredLeadSite } from '@/lib/workspaces'
 import { isTestSubmission } from '@/lib/quoteintake'
+import { visitorGate, isVisitorSessionId, existingSessionSite } from '@/lib/visitorgate'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -16,10 +17,40 @@ export async function OPTIONS() {
 
 export async function POST(req: NextRequest) {
   try {
-    const { siteId, sessionId, name, email, phone, message } = await req.json()
+    const raw = await req.json()
+    // Strings only, and of a sane length: this endpoint is public and its row
+    // becomes a lead every agent works (14 Dec 2026). Cut, never refused, so a
+    // real enquiry with a long message still arrives.
+    const str = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max) : v == null ? undefined : String(v).slice(0, max))
+    const siteId = str(raw?.siteId, 100) ?? ''
+    let sessionId = str(raw?.sessionId, 120) || undefined
+    const name = str(raw?.name, 200)
+    const email = str(raw?.email, 320)
+    const phone = str(raw?.phone, 60)
+    let message = str(raw?.message, 20000)
 
     if (!siteId) {
       return NextResponse.json({ error: 'siteId required' }, { status: 400, headers: corsHeaders })
+    }
+
+    // One of our sites and the IP blocklist (lib/visitorgate.ts). Blocked = acknowledged, not stored, as
+    // /api/chat does. A submission from a country the widget is hidden in is
+    // KEPT and labelled instead: the chat drops those, but a lead is never
+    // thrown away on a guess about who sent it.
+    const gate = await visitorGate(req, siteId, null, { geo: 'label' })
+    if (!gate.ok) {
+      return gate.silent
+        ? NextResponse.json({ success: true }, { headers: corsHeaders })
+        : NextResponse.json({ error: gate.error }, { status: gate.status, headers: corsHeaders })
+    }
+    // The session only links the lead to its chat for billing. One that is not a
+    // visitor's, or belongs to another site's chat, is left off; the lead itself
+    // is still stored.
+    if (sessionId && (!isVisitorSessionId(sessionId) || ((await existingSessionSite(sessionId)) ?? siteId) !== siteId)) {
+      sessionId = undefined
+    }
+    if (gate.geoBlocked) {
+      message = `${message ?? ''}\n\nPossible spam: sent from ${gate.country}, a country the chat widget is hidden in.`.trim()
     }
 
     // Partnership ended for this site: tell the widget it succeeded (the

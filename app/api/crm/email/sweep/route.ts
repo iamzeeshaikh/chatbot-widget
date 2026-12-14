@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getMember } from '@/lib/auth'
 import { hasFeature } from '@/lib/workspaces'
 import { runEmailSweep, lastSweepStatus } from '@/lib/emailsweep'
+import { safeEqual } from '@/lib/safeequal'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
@@ -22,8 +23,8 @@ export const maxDuration = 120
 async function authorise(req: NextRequest): Promise<{ ok: boolean; by: string; why?: string }> {
   const secret = process.env.CRON_SECRET
   if (secret) {
-    if (req.headers.get('authorization') === `Bearer ${secret}`) return { ok: true, by: 'cron' }
-    if (req.headers.get('x-cron-secret') === secret) return { ok: true, by: 'trigger' }
+    if (safeEqual(req.headers.get('authorization'), `Bearer ${secret}`)) return { ok: true, by: 'cron' }
+    if (safeEqual(req.headers.get('x-cron-secret'), secret)) return { ok: true, by: 'trigger' }
   }
   // The sweep is global infrastructure: one run walks every workspace's threads,
   // and its result names the agents, lead ids and recipients involved. So the

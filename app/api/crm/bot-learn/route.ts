@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getMember } from '@/lib/auth'
 import { hasFeature, type Workspace } from '@/lib/workspaces'
 import { learnFromTeam, readLessons, writeLessons, type BotLesson, type LessonTeam } from '@/lib/botlearn'
+import { safeEqual } from '@/lib/safeequal'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300
@@ -22,7 +23,7 @@ const LESSON_TEAM: Partial<Record<Workspace, LessonTeam>> = { packaging: 'packag
 
 async function who(req: NextRequest): Promise<{ ok: boolean; by: string; admin: boolean; team: LessonTeam | null }> {
   const secret = process.env.CRON_SECRET
-  if (secret && (req.headers.get('authorization') === `Bearer ${secret}` || req.headers.get('x-cron-secret') === secret)) return { ok: true, by: 'cron', admin: false, team: null }
+  if (secret && (safeEqual(req.headers.get('authorization'), `Bearer ${secret}`) || safeEqual(req.headers.get('x-cron-secret'), secret))) return { ok: true, by: 'cron', admin: false, team: null }
   const m = await getMember(req)
   const team = m ? LESSON_TEAM[m.workspace] : undefined
   if (m?.role === 'admin' && team && hasFeature(m.workspace, 'botlessons')) return { ok: true, by: m.email, admin: true, team }
