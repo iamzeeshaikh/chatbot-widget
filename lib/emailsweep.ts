@@ -445,6 +445,13 @@ async function leadFor(email: string, sites: readonly string[]): Promise<{ sessi
 async function mirrorThreads(
   agent: string, cfg: NonNullable<ReturnType<typeof googleConfig>>,
   known: Set<string>, days: number, deadline: number, dryRun: boolean,
+  // Threads known ONLY from a captured inbound message (the customer wrote,
+  // nobody has emailed back from the CRM yet). They are in `known`, but no
+  // other path re-reads them: the rotation and the customer search follow our
+  // OUTBOUND mail. So a customer's follow-up on such a thread sat in Gmail and
+  // never reached the lead (Logan Anderson, californiabaseball, 12 Dec 2026).
+  // A hit on one of these threads is read again when its message is new.
+  inboundOnly: Set<string> = new Set(), capturedIds: Set<string> = new Set(),
 ): Promise<{ refs: ThreadRef[]; newLeads: number }> {
   const mb = MIRRORED_MAILBOXES[agent.toLowerCase()]
   if (!mb) return { refs: [], newLeads: 0 }
@@ -458,7 +465,8 @@ async function mirrorThreads(
   const spamHits = await searchIntakeMessageIds(agent, cfg, `in:spam newer_than:${days}d`, 200, true).catch(() => [])
   const inSpam = new Set(spamHits.map((h) => h.threadId))
   for (const h of hits) inSpam.delete(h.threadId)
-  const threadIds = [...new Set([...hits, ...spamHits].map((h) => h.threadId))].filter((t) => !known.has(t)).slice(0, 30)
+  const reopen = new Set([...hits, ...spamHits].filter((h) => inboundOnly.has(h.threadId) && !capturedIds.has(h.id)).map((h) => h.threadId))
+  const threadIds = [...new Set([...hits, ...spamHits].map((h) => h.threadId))].filter((t) => !known.has(t) || reopen.has(t)).slice(0, 30)
   const refs: ThreadRef[] = []
   let newLeads = 0
   for (const wave of chunks(threadIds, 5)) {
@@ -599,8 +607,11 @@ export async function runEmailSweep(
     // A mirrored mailbox: everything else that arrived, too (see MIRRORED_MAILBOXES).
     if (MIRRORED_MAILBOXES[agent.toLowerCase()]) {
       try {
+        const outbound = new Set([...all.map((t) => t.threadId), ...refs.map((r) => r.threadId)])
+        const inboundOnly = new Set([...inboundThreadIds].filter((t) => !outbound.has(t)))
         const m = await mirrorThreads(agent, cfg, new Set([...knownThreads, ...refs.map((r) => r.threadId)]),
-          Math.max(1, Math.min(60, opts.customerDays ?? CUSTOMER_SEARCH_DAYS)), Date.now() + 15_000, dryRun)
+          Math.max(1, Math.min(60, opts.customerDays ?? CUSTOMER_SEARCH_DAYS)), Date.now() + 15_000, dryRun,
+          inboundOnly, inboundGmailIds)
         if (m.refs.length) {
           for (const id of await alreadyCaptured([...new Set(m.refs.map((t) => t.sessionId))])) captured.add(id)
           refs.push(...m.refs)
