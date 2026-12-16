@@ -10,6 +10,7 @@ import { sendPushToMember } from '@/lib/push'
 import { siteWorkspace, defaultOwnerForSite } from '@/lib/workspaces'
 import { formatDateTime } from '@/lib/datetime'
 import { supabase } from '@/lib/supabase'
+import { siblingSession } from '@/lib/leadtier'
 
 export const dynamic = 'force-dynamic'
 
@@ -46,6 +47,10 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     await setAssignment(id, siteId, owner)
     assigned = true
   }
+  // A chat lead is two records; the leads list reads the owner off the chat
+  // one, so give it the same owner when it has none (as the quote bot does).
+  const sib = await siblingSession(id).catch(() => null)
+  if (sib && owner && !(await getAssignment(sib))) { await setAssignment(sib, siteId, owner); assigned = true }
 
   const { error, pin } = await writeMissedPin({ sessionId: id, siteId, on: true, by, reason: reason || undefined })
   if (error) return NextResponse.json({ error }, { status: 500 })
