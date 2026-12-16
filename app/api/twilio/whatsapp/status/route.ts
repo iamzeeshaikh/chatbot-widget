@@ -32,13 +32,13 @@ export async function POST(req: NextRequest) {
     return await record(req)
   } catch (e) {
     console.error('[whatsapp] status callback failed', e)
-    return new NextResponse('', { status: 204 })
+    return new NextResponse(null, { status: 204 })
   }
 }
 
 async function record(req: NextRequest) {
   const auth = twilioAuth()
-  if (!auth) return new NextResponse('', { status: 204 })
+  if (!auth) return new NextResponse(null, { status: 204 })
 
   const raw = await req.text()
   const params: Record<string, string> = {}
@@ -55,10 +55,10 @@ async function record(req: NextRequest) {
   const leadId = req.nextUrl.searchParams.get('leadId') ?? ''
   const sid = params.MessageSid ?? params.SmsSid ?? ''
   const status = params.MessageStatus ?? params.SmsStatus ?? ''
-  if (!leadId || !sid || !WORTH_RECORDING.has(status)) return new NextResponse('', { status: 204 })
+  if (!leadId || !sid || !WORTH_RECORDING.has(status)) return new NextResponse(null, { status: 204 })
 
   const resolved = await resolveLeadSite(leadId)
-  if (!resolved) return new NextResponse('', { status: 204 })
+  if (!resolved) return new NextResponse(null, { status: 204 })
 
   // Carry the message itself forward from the row written when it was sent, so
   // the folded timeline entry keeps its text, its author and its send time.
@@ -70,7 +70,7 @@ async function record(req: NextRequest) {
     const w = parseWaMessage(r.message)
     if (w?.sid === sid) { original = w; break }
   }
-  if (!original) return new NextResponse('', { status: 204 })
+  if (!original) return new NextResponse(null, { status: 204 })
 
   const errorCode = Number(params.ErrorCode ?? '0') || undefined
   await supabase.from('chat_logs').insert([{
@@ -78,5 +78,5 @@ async function record(req: NextRequest) {
     message: JSON.stringify({ ...original, status, errorCode }),
   }])
 
-  return new NextResponse('', { status: 204 })
+  return new NextResponse(null, { status: 204 })
 }

@@ -14,7 +14,7 @@ export const dynamic = 'force-dynamic'
 // what happened" stays in the record.
 export async function POST(req: NextRequest) {
   const auth = twilioAuth()
-  if (!auth) return new NextResponse('', { status: 204 })
+  if (!auth) return new NextResponse(null, { status: 204 })
 
   const raw = await req.text()
   const params: Record<string, string> = {}
@@ -29,10 +29,10 @@ export async function POST(req: NextRequest) {
 
   const leadId = req.nextUrl.searchParams.get('leadId') ?? ''
   const sid = params.CallSid ?? ''
-  if (!leadId || !sid) return new NextResponse('', { status: 204 })
+  if (!leadId || !sid) return new NextResponse(null, { status: 204 })
 
   const resolved = await resolveLeadSite(leadId)
-  if (!resolved) return new NextResponse('', { status: 204 })
+  if (!resolved) return new NextResponse(null, { status: 204 })
 
   // Carry forward who placed it, from the row written when it was dialled.
   const { data: rows } = await supabase.from('chat_logs')

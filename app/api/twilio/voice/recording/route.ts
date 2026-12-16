@@ -28,7 +28,7 @@ export const dynamic = 'force-dynamic'
 
 export async function POST(req: NextRequest) {
   const auth = twilioAuth()
-  if (!auth) return new NextResponse('', { status: 204 })
+  if (!auth) return new NextResponse(null, { status: 204 })
 
   const raw = await req.text()
   const params: Record<string, string> = {}
@@ -51,14 +51,14 @@ export async function POST(req: NextRequest) {
   const called = params.To || req.nextUrl.searchParams.get('to') || ''
   const isCall = req.nextUrl.searchParams.get('kind') === 'call'
   const leadId = req.nextUrl.searchParams.get('leadId') || ''
-  if (!sid || !recordingSid) return new NextResponse('', { status: 204 })
+  if (!sid || !recordingSid) return new NextResponse(null, { status: 204 })
 
   // ── An answered call, dialled FROM a record ───────────────────────────────
   // The lead is already known, so nothing is matched or created — the audio is
   // simply attached to the call that is already sitting on the timeline.
   if (isCall && leadId) {
     const resolved = await resolveLeadSite(leadId)
-    if (!resolved) return new NextResponse('', { status: 204 })
+    if (!resolved) return new NextResponse(null, { status: 204 })
     await supabase.from('chat_logs').insert([{
       session_id: leadId, site_id: resolved.siteId, role: CRM_CALL_ROLE,
       // Only the two fields this row actually knows. `status`, `by`, `at` and
@@ -69,19 +69,19 @@ export async function POST(req: NextRequest) {
       // two differ — so it is deliberately not written as the duration.
       message: JSON.stringify({ sid, by: '', at: '', status: '', recordingSid }),
     }])
-    return new NextResponse('', { status: 204 })
+    return new NextResponse(null, { status: 204 })
   }
 
-  if (!from) return new NextResponse('', { status: 204 })
+  if (!from) return new NextResponse(null, { status: 204 })
   // A voicemail under four seconds is a hang-up or silence, not a message —
   // it must not create a lead. (An answered call's recording is never this
   // short and takes the other branch anyway.)
-  if (!isCall && duration < 4) return new NextResponse('', { status: 204 })
+  if (!isCall && duration < 4) return new NextResponse(null, { status: 204 })
 
   // Whose call this is. Without it the recording could be filed on the other
   // business's lead list, which is the one thing these two must never do.
   const workspace = workspaceForBusinessNumber(called)
-  if (!workspace) return new NextResponse('', { status: 204 })
+  if (!workspace) return new NextResponse(null, { status: 204 })
 
   // An inbound call that was ANSWERED still reaches here without a lead id, so
   // it is resolved by number — and it must describe itself as a call, not as a
@@ -93,7 +93,7 @@ export async function POST(req: NextRequest) {
     : whatsApp ? WHATSAPP_CALL_LEAD_MESSAGE
     : CALL_LEAD_MESSAGE
   const found = await leadForCaller(from.replace(/^whatsapp:/, ''), workspace, message, { calledNumber: called })
-  if (!found) return new NextResponse('', { status: 204 })
+  if (!found) return new NextResponse(null, { status: 204 })
 
   await supabase.from('chat_logs').insert([{
     session_id: found.sessionId, site_id: found.siteId, role: CRM_CALL_ROLE,
@@ -104,5 +104,5 @@ export async function POST(req: NextRequest) {
     ),
   }])
 
-  return new NextResponse('', { status: 204 })
+  return new NextResponse(null, { status: 204 })
 }
