@@ -16,6 +16,7 @@ import { ASSIGNMENT_ROLE, deriveAssignments } from '@/lib/assignment'
 import { waWaitingSessions } from '@/lib/wawaiting'
 import { tierBySession, tierForLead } from '@/lib/leadtier'
 import { priorityBySession, priorityForLead } from '@/lib/leadpriority'
+import { openMissedPins, missedForLead } from '@/lib/missedlead'
 
 export const dynamic = 'force-dynamic'
 
@@ -334,6 +335,15 @@ export async function GET(req: NextRequest) {
     for (const l of merged as Array<Record<string, unknown>>) {
       const p = priorityForLead(l as { id: string; session_id?: string | null }, pmarks)
       if (p) l.priority = p.priority
+    }
+  }
+  // "Missed — reply now" (lib/missedlead.ts): a lead filed late, pinned to
+  // the top of the list until somebody emails the customer.
+  if (hasFeature(member.workspace, 'records')) {
+    const pins = await openMissedPins(allowed)
+    if (pins.size) for (const l of merged as Array<Record<string, unknown>>) {
+      const p = missedForLead(l as { id: string; session_id?: string | null }, pins)
+      if (p) l.missed = { at: p.at, by: p.by, ...(p.reason ? { reason: p.reason } : {}) }
     }
   }
   // Who answered each lead first, and how fast — packaging only (the quote

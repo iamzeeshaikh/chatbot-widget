@@ -451,6 +451,9 @@ function Row({ task, busy, onToggle, onPatch, members }: { task: TaskWithLead } 
 
       {/* what — the thing being scanned for */}
       <span className="flex items-center gap-1.5 min-w-0 flex-1">
+        {task.urgent && !done && (
+          <span className="shrink-0 text-[9px] font-bold uppercase tracking-wide px-1 rounded border bg-red-100 border-red-300 text-red-700">Missed lead</span>
+        )}
         <span className={`text-xs truncate ${done ? 'text-gray-500 line-through' : 'text-gray-900 font-medium'}`}
           title={task.title}>
           {task.title}

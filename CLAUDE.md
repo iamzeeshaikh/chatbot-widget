@@ -68,7 +68,7 @@ chat messages.
 ### Registered control roles today
 `mode`, `contact`, `tags`, `lead_capture`, `reply_author`, `lead_status`, `assignment`,
 `blocked_visitor`, `push_sub`, and the CRM ones — `crm_stage`, `crm_note`, `crm_field`,
-`crm_value`, `crm_task`, `crm_prefs`, `crm_reminder`, `crm_lost` (why a lead was lost). The `crm_*` set lives in
+`crm_value`, `crm_task`, `crm_prefs`, `crm_reminder`, `crm_lost` (why a lead was lost), `crm_missed` (the "Missed — reply now" pin). The `crm_*` set lives in
 `CRM_ROLES` (`lib/crm.ts`), which `controlroles.ts` spreads and the conversations route
 subtracts from the message count, so adding a new `crm_*` role to that one array wires
 up both protections at once.
@@ -552,6 +552,17 @@ group alias was dropped as not-a-form (Stephen Plume, Tom Mundy, Heck Tick). Int
 searches are paged now (`searchIntakeMessageIds`); a single 500-id page cut backfills.
 The sports inbox's Spam is read by its mirror (`lib/emailsweep.ts`) through
 `lib/spamgate.ts`, the same question in general words.
+
+### "Missed — reply now" pin (16 Dec 2026)
+A lead ZeeOps filed late (a Bcc'd enquiry, a Spam-folder email found days on) keeps
+its real `created_at` — billing months hang on it — so a date sort buries it. An admin
+pins it: `POST /api/leads/<id>/missed` (`lib/missedlead.ts`) writes a `crm_missed` row,
+gives the lead an owner if it has none (the quote bot's late-lead owner, skipping
+`AGENTS_AWAY`), opens an `urgent` task (sorts above every other task in its group) and
+pushes the owner. The Overview leads table (and ZeeDesk's list) puts pinned leads first
+whatever the date filter, red row + badge. The pin **clears itself on read** once any
+`crm_email` goes out after it (`pinStillOpen`); "Answered elsewhere — clear" on the
+record (`DELETE`) clears it by hand. Never emails anyone. `npm run test:missedpin`.
 
 ## 4. Conventions
 

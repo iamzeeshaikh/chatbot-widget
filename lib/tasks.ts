@@ -67,6 +67,9 @@ export interface CrmTaskEntry {
   completed_at?: string
   /** Deletion is a new revision carrying this flag — the trail must survive. */
   deleted?: boolean
+  /** Sorts above every other open task in its group: a missed lead that must
+   *  be answered now (lib/missedlead.ts). */
+  urgent?: boolean
 }
 
 export function parseCrmTask(message: string | null | undefined): CrmTaskEntry | null {
@@ -94,6 +97,7 @@ export function parseCrmTask(message: string | null | undefined): CrmTaskEntry |
       completed_by: typeof o.completed_by === 'string' ? o.completed_by : undefined,
       completed_at: typeof o.completed_at === 'string' ? o.completed_at : undefined,
       deleted: o.deleted === true,
+      ...(o.urgent === true ? { urgent: true } : {}),
     }
   } catch {
     return null
@@ -160,6 +164,7 @@ export function defaultDueAt(now: Date = new Date()): string {
 // Soonest first for anything still open — the next thing to do belongs at the
 // top. Completed tasks read better most-recently-finished first.
 export function byDueAsc(a: CrmTaskEntry, b: CrmTaskEntry): number {
+  if (!!a.urgent !== !!b.urgent) return a.urgent ? -1 : 1
   return new Date(a.due_at).getTime() - new Date(b.due_at).getTime()
 }
 

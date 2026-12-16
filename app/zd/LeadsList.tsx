@@ -19,11 +19,12 @@ import { hasFeature, isWorkspace } from '@/lib/workspaces'
 import { BTN_DANGER, BTN_PLAIN, BTN_PRIMARY, Chip, Drawer, Empty, INPUT, LABEL, Notice, PageHead, Pager, SELECT, Table, Td, TEXTAREA, postJson, saveFromApi, short, type Me } from './ui'
 import { TierChip } from './LeadTier'
 import { LEAD_PRIORITIES, LEAD_PRIORITY_LABEL, type LeadPriority } from '@/lib/leadprioritycore'
+import { missedFirst, MISSED_LABEL } from '@/lib/missedleadcore'
 import { serverText } from './serverText'
 
 interface LeadRow {
   id: string; site_id: string; name: string | null; email: string | null; phone: string | null; message: string | null; created_at: string
-  product?: string | null; quantity?: string | null; session_id?: string | null; owner?: string | null; stage?: string; priority?: LeadPriority; notALead?: boolean; waWaiting?: boolean
+  product?: string | null; quantity?: string | null; session_id?: string | null; owner?: string | null; stage?: string; priority?: LeadPriority; notALead?: boolean; waWaiting?: boolean; missed?: { at: string; by: string; reason?: string } | null
   /** Chat leads: 'bot' when no agent ever replied in that conversation. */
   handledBy?: 'bot' | 'agent' | null
   /** Who answered this lead first and how fast. Sent only where the server
@@ -226,16 +227,17 @@ export default function LeadsList({ me, openLead, openChat, preset, embedded, on
       return true
     }
     const term = q.trim().toLowerCase()
-    return all.filter((l) => {
+    // Missed leads first, whatever the date range (lib/missedleadcore.ts).
+    return missedFirst(all.filter((l) => {
       if (type === 'excluded' ? !l.notALead : l.notALead) return false
       if (type !== 'all' && type !== 'excluded' && leadSource(l.message) !== type) return false
-      if (!inDate(l.created_at)) return false
+      if (!l.missed && !inDate(l.created_at)) return false
       if (site && l.site_id !== site) return false
       if (owner === UNASSIGNED ? !!l.owner : owner && (l.owner ?? '').toLowerCase() !== owner) return false
       if (stage && (l.stage ?? 'new') !== stage) return false
       if (term && !`${l.name ?? ''} ${l.email ?? ''} ${l.phone ?? ''} ${l.product ?? ''} ${l.message ?? ''} ${l.site_id} ${siteNames[l.site_id] ?? ''}`.toLowerCase().includes(term)) return false
       return true
-    })
+    }))
   }, [all, q, date, from, to, type, site, owner, stage, siteNames])
 
   const pages = Math.max(1, Math.ceil(shown.length / PER_PAGE))
@@ -339,6 +341,7 @@ export default function LeadsList({ me, openLead, openChat, preset, embedded, on
                       {showTier && l.tier && <span className="ml-2"><TierChip tier={l.tier} /></span>}
                       {l.waWaiting && <span className="ml-2" title="The customer's WhatsApp message is the latest one and nobody has replied"><Chip tone="green">{source === 'whatsapp' ? 'Unanswered' : 'WhatsApp waiting'}</Chip></span>}
                       {l.notALead && <span className="ml-2" title="Marked as not a lead: left out of every count"><Chip tone="amber">Not a lead</Chip></span>}
+                      {l.missed && <span className="ml-2" title="Filed late: stays at the top until somebody emails the customer"><Chip tone="red">{MISSED_LABEL}</Chip></span>}
                     </Td>
                     <Td>{l.email || 'Not given'}</Td>
                     <Td>{l.phone || 'Not given'}</Td>

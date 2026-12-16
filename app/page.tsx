@@ -5,6 +5,7 @@ import TierChip from '@/app/components/TierChip'
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { CRM_STAGE_LABEL, CRM_STAGE_STYLE, stagesForWorkspace, type CrmStage } from '@/lib/crm'
 import { LEAD_PRIORITIES, LEAD_PRIORITY_LABEL, LEAD_PRIORITY_STYLE, type LeadPriority } from '@/lib/leadprioritycore'
+import { missedFirst, MISSED_LABEL } from '@/lib/missedleadcore'
 import { useRouter } from 'next/navigation'
 import GlobalSearch from '@/app/components/GlobalSearch'
 // Same icon set, stroke weight and sizing the CRM pages use, so the dashboard
@@ -121,7 +122,7 @@ const SITE_ACCENT: Record<string, string> = {
 
 
 interface Site { site_id: string; name: string; bot_name: string; primary_color: string }
-interface Lead { id: string; site_id: string; name: string | null; email: string | null; phone: string | null; message: string | null; created_at: string; product?: string | null; quantity?: string | null; budget?: string | null; timeline?: string | null; qualification_score?: number | null; session_id?: string | null; /** 'bot' when no agent ever replied in that conversation. */ handledBy?: 'bot' | 'agent' | null; /** The customer's WhatsApp message is the latest one and nobody has replied. */ waWaiting?: boolean; /** Somebody marked this "not a lead" — excluded from every count. */ notALead?: boolean; /** Who the lead is assigned to (the assignment control row). */ owner?: string | null; /** Where the deal has got to. Same value the pipeline board uses. */ stage?: CrmStage; /** Packaging: who answered first and how fast (lib/firstresponse.ts). */ firstResponse?: { by: string; name: string; at: string; minutes: number; via: 'email' | 'whatsapp' | 'call' | 'chat' } | null; /** Minutes since it arrived, when nobody has answered yet. */ waitingMinutes?: number; /** Packaging: the sales person's quality tier (lib/leadtier.ts). */ tier?: 1 | 2 | 3; /** Low / Med / High set under the deal stage (lib/leadpriority.ts). */ priority?: LeadPriority }
+interface Lead { id: string; site_id: string; name: string | null; email: string | null; phone: string | null; message: string | null; created_at: string; product?: string | null; quantity?: string | null; budget?: string | null; timeline?: string | null; qualification_score?: number | null; session_id?: string | null; /** 'bot' when no agent ever replied in that conversation. */ handledBy?: 'bot' | 'agent' | null; /** The customer's WhatsApp message is the latest one and nobody has replied. */ waWaiting?: boolean; /** Somebody marked this "not a lead" — excluded from every count. */ notALead?: boolean; /** Who the lead is assigned to (the assignment control row). */ owner?: string | null; /** Where the deal has got to. Same value the pipeline board uses. */ stage?: CrmStage; /** Packaging: who answered first and how fast (lib/firstresponse.ts). */ firstResponse?: { by: string; name: string; at: string; minutes: number; via: 'email' | 'whatsapp' | 'call' | 'chat' } | null; /** Minutes since it arrived, when nobody has answered yet. */ waitingMinutes?: number; /** Packaging: the sales person's quality tier (lib/leadtier.ts). */ tier?: 1 | 2 | 3; /** Low / Med / High set under the deal stage (lib/leadpriority.ts). */ priority?: LeadPriority; /** Filed late and nobody has emailed them since — pinned to the top (lib/missedlead.ts). */ missed?: { at: string; by: string; reason?: string } | null }
 interface Session { session_id: string; site_id: string; site_name: string; preview: string; last_at: string; message_count: number; last_role?: string; mode: string; lead: { name: string | null; email: string | null } | null; tags?: string[]; assignedTo?: string | null }
 interface ChatMsg { id: string; session_id: string; site_id: string; role: string; message: string; created_at: string; author?: string | null }
 interface Visitor { session_id: string; site_id: string; site_name: string; primary_color: string; page_url: string | null; page_title: string | null; referrer: string | null; visits: number; last_seen: string; created_at: string; device_type: string | null; browser: string | null; os: string | null; country: string | null; city: string | null }
@@ -2570,7 +2571,9 @@ export default function Dashboard() {
   const thisWeekLeads = countedLeads.filter((l) => inDateRange(l.created_at, 'week')).length
 
   // Recent Leads table: site chip (from "Leads by Site") + date range, combined.
-  const dateFilteredLeads = roleLeads.filter((l) => inDateRange(l.created_at, overviewLeadDate))
+  // A "Missed — reply now" lead stays in whatever date range is picked: its
+  // created_at is the day the customer wrote, often days back.
+  const dateFilteredLeads = roleLeads.filter((l) => !!l.missed || inDateRange(l.created_at, overviewLeadDate))
   const siteFilteredLeads = overviewLeadSite ? dateFilteredLeads.filter((l) => l.site_id === overviewLeadSite) : dateFilteredLeads
   // Leads somebody marked "not a lead" are hidden by default — that is the
   // point of marking them — but reachable, because a wrong call has to be
@@ -2580,11 +2583,12 @@ export default function Dashboard() {
     : overviewLeadType === 'all'
       ? siteFilteredLeads.filter((l) => !l.notALead)
       : siteFilteredLeads.filter((l) => !l.notALead && leadSource(l.message) === overviewLeadType)
-  const agentFilteredLeads = overviewLeadAgent === ''
+  // Missed leads first (lib/missedleadcore.ts), the rest in their usual order.
+  const agentFilteredLeads = missedFirst(overviewLeadAgent === ''
     ? overviewFilteredLeads
     : overviewLeadAgent === '__unassigned__'
       ? overviewFilteredLeads.filter((l) => !l.owner)
-      : overviewFilteredLeads.filter((l) => (l.owner ?? '').toLowerCase() === overviewLeadAgent)
+      : overviewFilteredLeads.filter((l) => (l.owner ?? '').toLowerCase() === overviewLeadAgent))
   const overviewLeadPageCount = Math.max(1, Math.ceil(agentFilteredLeads.length / OVERVIEW_LEADS_PER_PAGE))
   const overviewLeadPageClamped = Math.min(overviewLeadPage, overviewLeadPageCount - 1)
   const overviewLeadsPageRows = agentFilteredLeads.slice(
@@ -3413,12 +3417,19 @@ export default function Dashboard() {
                           return (
                             <tr key={lead.id} onClick={() => setViewOverviewLead(lead)}
                               title="View this lead's details"
-                              className="group border-b border-gray-100 hover:bg-gray-100 transition-colors cursor-pointer">
+                              style={lead.missed ? { boxShadow: 'inset 3px 0 0 #ef4444' } : undefined}
+                              className={`group border-b border-gray-100 hover:bg-gray-100 transition-colors cursor-pointer ${lead.missed ? 'bg-red-50' : ''}`}>
                               {/* Chat rows: the type badge is the shortcut straight
                                   into the conversation; everywhere else on the row
                                   opens the details popup. */}
                               <td onClick={(e) => { if (!isEmailLead) { e.stopPropagation(); openLeadConversation(lead) } }}
                                 className="px-3 py-3 whitespace-nowrap" title={!isEmailLead ? 'Open the chat conversation' : undefined}>
+                                {lead.missed && (
+                                  <span title={`ZeeOps filed this enquiry late${lead.missed.reason ? ` (${lead.missed.reason})` : ''}. It stays at the top until somebody emails the customer.`}
+                                    className="mr-1 text-[11px] font-bold border rounded-full px-2 py-0.5 whitespace-nowrap inline-flex items-center gap-1 text-red-700 bg-red-100 border-red-300">
+                                    {MISSED_LABEL}
+                                  </span>
+                                )}
                                 <LeadSourceBadge message={lead.message} />
                                 {lead.tier && <span className="ml-1 align-middle"><TierChip tier={lead.tier} /></span>}
                                 {/* A customer wrote on WhatsApp and nobody has
