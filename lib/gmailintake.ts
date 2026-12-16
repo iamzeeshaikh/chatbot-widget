@@ -24,7 +24,7 @@ import vm from 'node:vm'
 import { NextRequest } from 'next/server'
 import { supabase, fetchAllPages } from './supabase'
 import { REMINDER_SITE } from './reminders'
-import { siteIdFromQuoteCode, isMachineMessage, customerNameFromBody } from './quoteintake'
+import { siteIdFromQuoteCode, isMachineMessage, customerNameFromBody, quoteSessionId } from './quoteintake'
 import { siteWorkspace, workspaceKind, isRetiredLeadSite } from './workspaces'
 import { googleConfig, searchIntakeMessageIds, fetchThread, fetchAttachment, type InboundMessage } from './gmail'
 import { POST as intakePost } from '@/app/api/quote-intake/route'
@@ -34,6 +34,8 @@ import { SITE_DOMAINS } from './sitedomains'
 import { QUOTE_SITE_CODES } from './quoteintake'
 import { isOwnGroupRelay, senderDisplayName } from './grouprelay'
 import { customerVerdict } from './spamgate'
+import { parseNotALead } from './notalead'
+import { CRM_NOT_A_LEAD_ROLE, CRM_EMAIL_ROLE } from './crm'
 
 // The owners' own Gmail inboxes, which forward customer mail to the intake box.
 // No person reads or writes from these: noreply.activation@trustpilot.com,
@@ -131,12 +133,28 @@ async function processedIds(retryNotAForm = false, days = 4, ignoreFresh = false
   return out
 }
 
-/** True when this address already has a lead on any packaging-kind site. */
-async function knownCustomer(email: string): Promise<boolean> {
+/**
+ * True when this address is a customer we are already working on THIS site:
+ * a lead here that we have emailed and nobody has marked "not a lead". Any
+ * looser test lets pitches back in, because sellers' mail was filed as leads
+ * before (a re-ask on 16 Dec 2026 filed two through "has a lead somewhere").
+ */
+async function knownCustomer(email: string, siteId: string): Promise<boolean> {
   const e = email.trim().toLowerCase()
   if (!e || !e.includes('@') || isOurAddress(e)) return false
-  const { data } = await supabase.from('leads').select('site_id').ilike('email', e.replace(/[%_\\]/g, (c) => `\\${c}`)).limit(20)
-  return (data ?? []).some((r: { site_id: string }) => !isRetiredLeadSite(r.site_id) && workspaceKind(siteWorkspace(r.site_id) ?? 'sports') === 'packaging')
+  const { data } = await supabase.from('leads').select('id').eq('site_id', siteId)
+    .ilike('email', e.replace(/[%_\\]/g, (c) => `\\${c}`)).limit(10)
+  for (const r of (data ?? []) as { id: string }[]) {
+    const { data: rows } = await supabase.from('chat_logs').select('role, message').eq('session_id', quoteSessionId(r.id))
+      .in('role', [CRM_NOT_A_LEAD_ROLE, CRM_EMAIL_ROLE]).order('created_at', { ascending: true }).limit(500)
+    let emailed = false, notALead = false
+    for (const x of (rows ?? []) as { role: string; message: string }[]) {
+      if (x.role === CRM_EMAIL_ROLE) emailed = true
+      else notALead = parseNotALead(x.message)?.spam ?? notALead
+    }
+    if (emailed && !notALead) return true
+  }
+  return false
 }
 
 async function remember(gmailId: string, result: string, extra: Record<string, unknown> = {}): Promise<void> {
@@ -306,7 +324,7 @@ export async function runIntakePull(origin: string, opts: { dryRun?: boolean; da
         // lead whatever they ask; a seller is not.
         // Somebody who already has a lead with us is a customer: their reply
         // ("The mini is not necessary", 8 Dec 2026) has no question to judge.
-        const known = await knownCustomer(String(parsed.email ?? ''))
+        const known = await knownCustomer(String(parsed.email ?? ''), siteId)
         const verdict = known ? { customer: true, reason: 'already a customer' } : await customerVerdict({ site: SITE_DOMAINS[siteId] ?? siteId, from: `${parsed.name ?? ''} <${String(parsed.email ?? '')}>`, subject: m.subject, body: m.bodyText })
         if (!verdict) { out.skipped++; continue }
         if (!verdict.customer) {
