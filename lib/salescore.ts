@@ -235,10 +235,9 @@ export interface Sale {
   /** YYYY-MM-DD the parcel left, set the first time production says shipped. */
   shippedAt?: string
   /**
-   * The month its PROFIT counts in, when that is not the order's month.
-   * 'pending' while only samples are out: the profit belongs to the month the
-   * real order is made, which is not known yet (owner, 25 Nov: Krystian paid in
-   * October, production later). Set by settleProfitMonth(); absent = order month.
+   * Legacy: the month its PROFIT used to count in when production came later
+   * (owner, 25 Nov). Owner, 16 Dec 2026: profit ALWAYS counts in the ORDER's
+   * month, so this field is ignored and no longer written.
    */
   profitMonth?: string | null
   /**
@@ -467,19 +466,15 @@ function toUsd(amount: number, currency: SaleCurrency, suggested: PkrRates | nul
 
 const MADE = ['completed', 'shipped', 'delivered']
 
-/** YYYY-MM whose profit this sale counts in; null while it waits at the sample stage. */
+/** YYYY-MM whose profit this sale counts in: always the order's month (owner,
+ *  16 Dec 2026, replacing the 25 Nov "month it ships" rule that put May Chen's
+ *  November order into December). */
 export function profitMonthOf(s: Pick<Sale, 'orderDate' | 'production' | 'profitMonth'>): string | null {
-  if (s.profitMonth === 'pending') return null
-  if (s.profitMonth) return s.profitMonth
-  if (s.production === 'sample_sent') return null
-  return (s.orderDate || '').slice(0, 7)
+  return (s.orderDate || '').slice(0, 7) || null
 }
 
-/** A sale that reaches the sample stage waits; once the real order is made its
- *  profit is dated to that month. Every door that writes production calls this. */
-export function settleProfitMonth<T extends Pick<Sale, 'production' | 'profitMonth'>>(s: T, day: string): T {
-  if (s.production === 'sample_sent' && !s.profitMonth) return { ...s, profitMonth: 'pending' }
-  if (s.profitMonth === 'pending' && MADE.includes(s.production ?? '')) return { ...s, profitMonth: day.slice(0, 7) }
+/** Kept for the doors that call it; profit no longer moves with production. */
+export function settleProfitMonth<T extends Pick<Sale, 'production' | 'profitMonth'>>(s: T, _day: string): T {
   return s
 }
 
