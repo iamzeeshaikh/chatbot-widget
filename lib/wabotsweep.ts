@@ -176,6 +176,7 @@ async function handleLead(leadId: string, siteId: string, now: Date, cfg: WaBotC
   let model = ''
   for (let attempt = 0; attempt < 2; attempt++) {
     const r = await llmComplete({
+      feature: 'wabot', cache: 'off',
       system,
       messages: [{ role: 'user', content: `THE WHATSAPP CHAT SO FAR (newest last):\n${convo}\n\nWrite your next message as the JSON object.${feedback}` }],
       model: WA_BOT_MODEL, maxTokens: 1500, anthropicMaxTokens: 1500, effort: 'low', noFallback: true, timeoutMs: 30000,

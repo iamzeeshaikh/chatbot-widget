@@ -132,6 +132,7 @@ export async function answerAsk(member: Member, question: string, history: AskTu
   ]
 
   const r = await llmComplete({
+    feature: 'askops',
     system: askSystem(productName(member.workspace)), messages: [{ role: 'user', content: question }], anthropicMessages: messages,
     model: ASK_OPS_MODEL, maxTokens: 4000, effort: 'low', noFallback: true, serverFallback: true, timeoutMs: 75_000,
   })

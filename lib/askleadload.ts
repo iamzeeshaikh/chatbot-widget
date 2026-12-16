@@ -105,6 +105,7 @@ export async function answerLeadAsk(member: Member, id: string, question: string
     { role: 'user', content: [...attach, { type: 'text', text: `Now: ${formatDateTime(new Date().toISOString())} (Pakistan time).${files.length ? ` ${files.length} file(s) attached above.` : ''}\n\nQuestion: ${question}` }] },
   ]
   const r = await llmComplete({
+    feature: 'asklead',
     system: leadAskSystem(productName(member.workspace)), messages: [{ role: 'user', content: question }], anthropicMessages: messages,
     model: ASK_OPS_MODEL, maxTokens: 4000, effort: 'low', noFallback: true, serverFallback: true, timeoutMs: 75_000,
   })
@@ -152,6 +153,7 @@ export async function composeForLead(member: Member, id: string, action: Compose
     const left = deadline - Date.now()
     if (left < 15_000) { outOfTime = attempt > 0 || left <= 0; break }
     const r = await llmComplete({
+      feature: 'asklead-compose',
       system, messages: [{ role: 'user', content: composeUserBlock(l.ctx, l.facts, action, instruction, draftText, problem ?? undefined) }],
       model: ASK_OPS_MODEL, maxTokens: 4000, effort: 'low', noFallback: true, serverFallback: true, timeoutMs: Math.min(75_000, left),
     })

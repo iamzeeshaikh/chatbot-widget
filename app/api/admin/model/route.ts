@@ -23,6 +23,7 @@ export async function GET(req: NextRequest) {
 
   const started = Date.now()
   const r = await llmComplete({
+    feature: 'admin-model-check',
     system: 'You are a test. Reply with exactly: ready',
     messages: [{ role: 'user', content: 'Say ready.' }],
     maxTokens: 20,

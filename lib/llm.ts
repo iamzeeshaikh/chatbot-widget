@@ -101,10 +101,97 @@ interface CompleteOpts {
    * failure must mean silence (an agent answers), never a Groq answer.
    */
   noFallback?: boolean
+  /**
+   * Prompt caching (16 Dec 2026), to cut the Claude bill without changing a
+   * word of what the model reads. Caching is a PREFIX match: Anthropic keeps
+   * the processed prompt for 5 minutes and a later request that starts with
+   * the very same bytes pays 0.1x for that part (the first write pays 1.25x).
+   *
+   *   'system'  (default) - the system prompt is marked. Pays off whenever the
+   *             same system prompt is sent twice within 5 minutes.
+   *   'history' - the system prompt AND the newest message are marked, so the
+   *             next turn of the same conversation reads everything before
+   *             its own new message from cache (the website chat).
+   *   'off'     - nothing marked: a one-off call (a daily review, a system
+   *             prompt written for one lead) would only pay the 1.25x write.
+   *
+   * The text sent is identical in every mode: a marker is not content, and a
+   * string is sent as the same single text block. Groq never sees any of it.
+   * A prompt shorter than the model's minimum (512 tokens on Claude 5, 4096 on
+   * Haiku 4.5) is simply not cached; the API neither errors nor charges more.
+   */
+  cache?: 'system' | 'history' | 'off'
+  /** Which feature made the call. Logged with the token usage ([llm-usage]). */
+  feature?: string
+}
+
+const EPHEMERAL = { type: 'ephemeral' } as const
+
+type AnthropicMessage = { role: 'user' | 'assistant'; content: string | Record<string, unknown>[] }
+
+/**
+ * The same messages, with a cache marker on the newest one. A string becomes
+ * the one text block it already was on the wire; a block list gets the marker
+ * on its last block. An empty message is left alone (a marker on an empty
+ * text block is a 400).
+ */
+function markNewest(messages: AnthropicMessage[]): AnthropicMessage[] {
+  if (!messages.length) return messages
+  const out = messages.slice()
+  const last = out[out.length - 1]
+  if (typeof last.content === 'string') {
+    if (!last.content) return messages
+    out[out.length - 1] = { role: last.role, content: [{ type: 'text', text: last.content, cache_control: EPHEMERAL }] }
+  } else if (last.content.length) {
+    const blocks = last.content.slice()
+    blocks[blocks.length - 1] = { ...blocks[blocks.length - 1], cache_control: EPHEMERAL }
+    out[out.length - 1] = { role: last.role, content: blocks }
+  }
+  return out
+}
+
+/** Already-marked blocks in a caller's own message list (Ask uses one). */
+function countMarks(messages: AnthropicMessage[]): number {
+  let n = 0
+  for (const m of messages) if (Array.isArray(m.content)) for (const b of m.content) if (b && (b as { cache_control?: unknown }).cache_control) n++
+  return n
+}
+
+type AnthropicUsage = {
+  input_tokens?: number; output_tokens?: number
+  cache_creation_input_tokens?: number; cache_read_input_tokens?: number
+}
+
+/**
+ * One line per Claude call, so the bill can be checked from the runtime logs:
+ *   [llm-usage] feature=chat-reply model=claude-haiku-5-5 in=212 out=88 cache_write=95 cache_read=2410 cached=88%
+ * `in` is the uncached input; `cached` is the share of ALL input served from cache.
+ * Console only on purpose: the app keeps its internal state as chat_logs rows,
+ * and a row there could surface in a chat list; this must never show anywhere.
+ */
+function logUsage(feature: string, model: string, u: AnthropicUsage | undefined): void {
+  const inT = Number(u?.input_tokens ?? 0)
+  const out = Number(u?.output_tokens ?? 0)
+  const cw = Number(u?.cache_creation_input_tokens ?? 0)
+  const cr = Number(u?.cache_read_input_tokens ?? 0)
+  const total = inT + cw + cr
+  const pct = total ? Math.round((cr / total) * 100) : 0
+  console.log(`[llm-usage] feature=${feature} model=${model} in=${inT} out=${out} cache_write=${cw} cache_read=${cr} cached=${pct}%`)
 }
 
 async function callAnthropic(o: CompleteOpts): Promise<{ text: string; model: string; stopReason: string }> {
   const model = o.model || CLAUDE_CHAT_MODEL
+  const cache = o.cache ?? 'system'
+  // The system prompt goes as the one text block a string already is, with
+  // the marker on it. Nothing volatile may sit in it for this to pay: callers
+  // put the time, ids and per-request facts in the user turn.
+  const system = cache !== 'off' && o.system
+    ? [{ type: 'text', text: o.system, cache_control: EPHEMERAL }]
+    : o.system
+  let messages: AnthropicMessage[] = o.anthropicMessages ?? o.messages
+  // At most 4 markers per request: the system one, plus the newest message
+  // only while the caller's own blocks leave room for it.
+  if (cache === 'history' && countMarks(messages) < 3) messages = markNewest(messages)
   const res = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: {
@@ -121,8 +208,8 @@ async function callAnthropic(o: CompleteOpts): Promise<{ text: string; model: st
       // Haiku/Groq fallback until 2026-10-15. Only older models get one.
       ...(/-5(-|$)/.test(model) ? {} : { temperature: o.temperature ?? 0.7 }),
       ...(o.effort ? { output_config: { effort: o.effort } } : {}),
-      system: o.system,
-      messages: o.anthropicMessages ?? o.messages,
+      system,
+      messages,
       ...(o.serverFallback ? { fallbacks: 'default' } : {}),
     }),
     signal: AbortSignal.timeout(o.timeoutMs ?? 20000),
@@ -136,6 +223,7 @@ async function callAnthropic(o: CompleteOpts): Promise<{ text: string; model: st
     .filter((p: { type?: string }) => p?.type === 'text')
     .map((p: { text?: string }) => p.text ?? '')
     .join('')
+  logUsage(o.feature || 'unlabelled', String(j?.model || model), j?.usage)
   return { text, model, stopReason: String(j?.stop_reason ?? '') }
 }
 
@@ -148,6 +236,8 @@ async function callGroq(o: CompleteOpts): Promise<{ text: string; model: string;
     reasoning_effort: 'low',
   })
   const choice = completion.choices[0]
+  const u = completion.usage
+  console.log(`[llm-usage] feature=${o.feature || 'unlabelled'} model=${GROQ_MODEL} in=${u?.prompt_tokens ?? 0} out=${u?.completion_tokens ?? 0} cache_write=0 cache_read=0 cached=0%`)
   return {
     text: choice?.message?.content ?? '',
     model: GROQ_MODEL,

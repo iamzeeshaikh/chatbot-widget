@@ -373,6 +373,7 @@ export function isVendorPitch(reason: string): boolean {
 export async function assessQuote(message: string, name: string | null, siteId?: string | null): Promise<QuoteAssessment | null> {
   const site = siteId ? [siteId, SITE_DOMAINS[siteId]].filter(Boolean).join(' / ') : null
   const r = await llmComplete({
+    feature: 'quotebot-assess',
     system: ASSESS_SYSTEM,
     messages: [{ role: 'user', content: quoteTextForAssessment(message, name, site) }],
     maxTokens: 1200, anthropicMaxTokens: 400, temperature: 0,
@@ -1065,6 +1066,7 @@ export async function answerReply(
   if (!dryRun) await closeBotCallTasks(id, siteId)
 
   const decided = await llmComplete({
+    feature: 'quotebot-reply',
     system: REPLY_SYSTEM, messages: [{ role: 'user', content: latest.body.slice(0, 4000) || '(empty reply — attachment only)' }],
     maxTokens: 600, anthropicMaxTokens: 150, temperature: 0, model: CLAUDE_CHAT_MODEL, timeoutMs: 25000,
   })

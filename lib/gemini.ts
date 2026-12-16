@@ -130,6 +130,7 @@ export async function generateReply(
   console.log(`[llm] generateReply msgs=${chat.length} promptChars=${last?.content.length ?? 0}`)
 
   const r = await llmComplete({
+    feature: 'chat-reply', cache: 'history',
     system: system.content,
     messages: chat,
     // A ceiling, not the target: the prompt asks for <=45 words (~60 tokens),

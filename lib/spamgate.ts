@@ -28,6 +28,7 @@ export interface SpamVerdict { customer: boolean; reason: string }
 /** null = the model gave no usable answer; the caller records nothing and asks again next run. */
 export async function customerVerdict(o: { site: string; from: string; subject: string; body: string }): Promise<SpamVerdict | null> {
   const r = await llmComplete({
+    feature: 'spamgate',
     system: SYSTEM,
     messages: [{ role: 'user', content: `Website: ${o.site}\nFrom: ${o.from}\nSubject: ${o.subject}\n\n${o.body.slice(0, 5000)}` }],
     maxTokens: 800, anthropicMaxTokens: 200, temperature: 0,

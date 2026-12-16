@@ -199,6 +199,7 @@ export async function draftCustomerEmail(i: DraftInput): Promise<{ text: string;
   for (const a of attempts) {
     const content = lastProblem ? `${user}\n\nYOUR PREVIOUS DRAFT WAS REJECTED: ${lastProblem}. Rewrite it following every rule.` : user
     const r = await llmComplete({
+      feature: 'quotebotdraft',
       system, messages: [{ role: 'user', content }],
       maxTokens: 500, anthropicMaxTokens: 450, model: a.model, timeoutMs: 30000,
     })
