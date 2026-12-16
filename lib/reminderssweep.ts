@@ -39,7 +39,7 @@ import {
 // months ago still matters, and the staleness cap in decideForTask() is what
 // actually stops ancient reminders firing.
 const TASK_WINDOW_DAYS = 400
-const TASK_ROW_CAP = 8000
+const TASK_ROW_CAP = 30000
 const LEDGER_WINDOW_DAYS = 60
 const LEDGER_ROW_CAP = 20000
 
@@ -106,8 +106,12 @@ async function loadLiveTasks(): Promise<LiveTask[]> {
       .select('session_id, site_id, message, created_at')
       .eq('role', CRM_TASK_ROLE)
       .gte('created_at', since)
-      .order('created_at', { ascending: true }),
+      // Newest first under the cap, turned round for the fold: oldest-first
+      // silently dropped every task written after 27 Oct 2026 (16 Dec fix).
+      .order('created_at', { ascending: false }).order('id', { ascending: false }),
     TASK_ROW_CAP)
+  warnIfCapped('reminders: tasks', rows.length, TASK_ROW_CAP)
+  rows.reverse()
 
   const byId = new Map<string, LiveTask>()
   for (const r of rows) {

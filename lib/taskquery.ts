@@ -11,7 +11,7 @@
 // and must not be polled hard.
 
 import { isOwnLeadsOnly, isOwnedBy, ownedSessions } from './ownleads'
-import { supabase, fetchAllPages, fetchAllPagesSerial } from './supabase'
+import { supabase, fetchAllPages, fetchAllPagesSerial, warnIfCapped } from './supabase'
 import { memberSites, type Member } from './auth'
 import { CONTACT_ROLE } from './visitor'
 import { LEAD_CAPTURE_ROLE } from './leadtracking'
@@ -25,7 +25,11 @@ import {
 // long ago is not surfaced — deliberately generous, because an open task from
 // six months ago must still appear, unlike a chat message.
 const TASK_WINDOW_DAYS = 400
-const TASK_ROW_CAP = 8000
+// Newest first under the cap, then turned round for the fold. Oldest-first with
+// a cap of 8,000 hid EVERY task written after 27 Oct 2026 once the table held
+// 15,300 task rows (found 16 Dec: Mark's list was empty, Samir's ended in
+// October) — CLAUDE.md §6, the cap ate the newest data.
+const TASK_ROW_CAP = 30000
 
 export interface TaskWithLead extends CrmTaskEntry {
   /** The record id — /leads/<leadId> opens it. */
@@ -64,8 +68,10 @@ export async function loadMemberTasks(member: Member): Promise<TaskWithLead[]> {
       .eq('role', CRM_TASK_ROLE)
       .in('site_id', allowed)
       .gte('created_at', since)
-      .order('created_at', { ascending: true }),
+      .order('created_at', { ascending: false }).order('id', { ascending: false }),
     TASK_ROW_CAP)
+  warnIfCapped('member tasks', rows.length, TASK_ROW_CAP)
+  rows.reverse()
 
   // Ascending → the last revision of each id wins, same rule as everywhere else.
   const byId = new Map<string, { task: CrmTaskEntry; sessionId: string; siteId: string }>()

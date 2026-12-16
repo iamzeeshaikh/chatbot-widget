@@ -563,6 +563,9 @@ pushes the owner. The Overview leads table (and ZeeDesk's list) puts pinned lead
 whatever the date filter, red row + badge. The pin **clears itself on read** once any
 `crm_email` goes out after it (`pinStillOpen`); "Answered elsewhere — clear" on the
 record (`DELETE`) clears it by hand. Never emails anyone. `npm run test:missedpin`.
+The same day showed `/tasks` (and the reminder sweep) had hidden **every task written
+after 27 Oct 2026**: 15,300 task rows, an 8,000 cap, oldest-first. Both loaders now read
+newest-first under a 30,000 cap and reverse for the fold, with `warnIfCapped`.
 
 ## 4. Conventions
 
