@@ -8,8 +8,9 @@
 // stranger's email found in Spam becomes a lead only on a yes here, and a no
 // is recorded with its reason where a person can list it.
 //
-// Used by the sports mailbox mirror (lib/emailsweep.ts). The packaging intake
-// asks its own, older question (assessQuote, lib/quotebot.ts) for the same job.
+// Used by the sports mailbox mirror (lib/emailsweep.ts) and, since 16 Dec 2026,
+// by the packaging intake (lib/gmailintake.ts), which used to ask assessQuote
+// ("is this a quote request?") and so turned real customers away.
 
 import { llmComplete, CLAUDE_CHAT_MODEL } from './llm'
 
@@ -19,7 +20,7 @@ Decide whether the sender is a CUSTOMER of that business: a person, team, school
 
 NOT a customer: anyone offering or selling something TO the business (manufacturers, factories, exporters, suppliers, wholesalers, SEO, web or app development, design, guest posts, backlinks, lead or contact lists, marketing, logistics), newsletters and automated notices, investment or partnership offers, job seekers, and payment scams (a message that only asks whether you ship and take credit cards and names no product).
 
-A sender who wants our product made for them is a customer even when they are a reseller. If it is genuinely unclear, answer true.
+A sender who wants our product made for them is a customer even when they are a reseller. A buyer is still a customer when what they ask for may be outside the business's range, when they ask about stock, delivery, samples or how to order rather than for a price, and when they follow up on an earlier quote or order. If it is genuinely unclear, answer true.
 
 Reply with JSON only: {"customer": boolean, "reason": "one short sentence"}`
 

@@ -531,8 +531,11 @@ mailbox's Spam for a week and reached nobody. So the pull also searches the Spam
 `SPAM_ONLY_MAILBOXES` (the shared info@ mailbox), reached with the Workspace service
 account (`lib/gmaildwd.ts`, env `GOOGLE_DWD_SA_JSON`; only the mailboxes named in
 `DWD_MAILBOXES`, read only). Anything in Spam, in either mailbox, that is not one of
-our own sites' form notices is filed only when `assessQuote` says it is a customer
-asking us for packaging; the lead's text then ends "(Gmail had filed this email under
+our own sites' form notices is filed only when `customerVerdict` (`lib/spamgate.ts`)
+says the sender is a customer, or the address already has a packaging lead
+(16 Dec 2026: `assessQuote` asked "is this a quote request?" and turned away a buyer
+of an out-of-range product, a stock question and customers' replies; `?reask=1` on an
+admin run re-asks those old verdicts); the lead's text then ends "(Gmail had filed this email under
 Spam.)". The rest stays in Spam with a `spam-folder` ledger row (sender, subject, the
 model's reason), and `?dryRun=1` prints the same verdicts ("would-leave in spam: …").
 No answer from the model records nothing, so the next run asks again. A missing key or
@@ -540,6 +543,13 @@ a refused read is an entry in the run's `errors`, every run. Mail older than
 `SPAM_PASS_START` was read by hand that day. Do NOT make the intake mailbox a member of
 the info@ Google Groups to get the same effect: group mail carries list headers, is not
 `direct`, and for nine minutes that day it would have been filed without the question.
+**Group relays are not bulk (16 Dec 2026).** Most site addresses are aliases of the
+info@ Google Group, which stamps List-ID/List-Unsubscribe on every stranger's email it
+relays. `isOwnGroupRelay` (`lib/grouprelay.ts`, `m.listId`) lets those through the
+direct-email checks; one that names the site only in its delivery headers (a Bcc) must
+also pass the customer question, Spam or not. Before this, every Bcc'd enquiry to a
+group alias was dropped as not-a-form (Stephen Plume, Tom Mundy, Heck Tick). Intake
+searches are paged now (`searchIntakeMessageIds`); a single 500-id page cut backfills.
 The sports inbox's Spam is read by its mirror (`lib/emailsweep.ts`) through
 `lib/spamgate.ts`, the same question in general words.
 

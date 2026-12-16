@@ -32,6 +32,8 @@ import { isOurAddress } from './customercc'
 import { isDwdMailbox } from './gmaildwd'
 import { SITE_DOMAINS } from './sitedomains'
 import { QUOTE_SITE_CODES } from './quoteintake'
+import { isOwnGroupRelay, senderDisplayName } from './grouprelay'
+import { customerVerdict } from './spamgate'
 
 // The owners' own Gmail inboxes, which forward customer mail to the intake box.
 // No person reads or writes from these: noreply.activation@trustpilot.com,
@@ -61,6 +63,9 @@ export const INTAKE_MAILBOX = 'dev@zeecustomboxes.com'
 // filed; the pass starts from that moment so they are not filed twice.
 export const SPAM_ONLY_MAILBOXES: readonly string[] = ['info@zeecustomboxes.com']
 const SPAM_PASS_START = '2026-12-04T11:30:00.000Z'
+/** Spam verdicts before this were given by assessQuote, which turned customers
+ *  away for asking about something other than a fresh quote. */
+const REASK_BEFORE = '2026-12-16T13:00:00.000Z'
 export const CRM_INTAKE_PULL_ROLE = 'crm_intake_pull'
 const SESSION = 'zeeops-intake-pull'
 /** How far back each run looks. Two days covers a weekend outage of the cron. */
@@ -103,7 +108,7 @@ export interface PullResult {
   notForms?: { gmailId: string; from: string; subject: string; to: string; routedTo: string; at: string; excerpt: string }[]
 }
 
-async function processedIds(retryNotAForm = false, days = 4, ignoreFresh = false): Promise<Set<string>> {
+async function processedIds(retryNotAForm = false, days = 4, ignoreFresh = false, reaskSpam = false): Promise<Set<string>> {
   const since = new Date(Date.now() - Math.max(4, days + 1) * 864e5).toISOString()
   // Paged: 732 rows in five days already, and a plain select stops at 1,000 —
   // past that the oldest-first page would hide the newest pulls and re-import them.
@@ -117,8 +122,21 @@ async function processedIds(retryNotAForm = false, days = 4, ignoreFresh = false
   // A not-a-form re-read in the last 6 hours stays done, or a backfill would
   // re-open the same newest 40 on every call and never get further back.
   const fresh = ignoreFresh ? new Date().toISOString() : new Date(Date.now() - 6 * 3600_000).toISOString()
-  for (const [id, v] of last) if (!(retryNotAForm && v.result === 'not-a-form' && v.at < fresh)) out.add(id)
+  // reaskSpam: Spam verdicts given by the old question ("is this a quote
+  // request?") are asked again with the customer question (16 Dec 2026).
+  for (const [id, v] of last) {
+    const retry = (retryNotAForm && v.result === 'not-a-form') || (reaskSpam && v.result === 'spam-folder' && v.at < REASK_BEFORE)
+    if (!(retry && v.at < fresh)) out.add(id)
+  }
   return out
+}
+
+/** True when this address already has a lead on any packaging-kind site. */
+async function knownCustomer(email: string): Promise<boolean> {
+  const e = email.trim().toLowerCase()
+  if (!e || !e.includes('@') || isOurAddress(e)) return false
+  const { data } = await supabase.from('leads').select('site_id').ilike('email', e.replace(/[%_\\]/g, (c) => `\\${c}`)).limit(20)
+  return (data ?? []).some((r: { site_id: string }) => !isRetiredLeadSite(r.site_id) && workspaceKind(siteWorkspace(r.site_id) ?? 'sports') === 'packaging')
 }
 
 async function remember(gmailId: string, result: string, extra: Record<string, unknown> = {}): Promise<void> {
@@ -133,7 +151,7 @@ async function remember(gmailId: string, result: string, extra: Record<string, u
  * re-reads messages earlier skipped as not-a-form — for when a site was
  * missing from the intake maps and has just been added (2026-10-26).
  */
-export async function runIntakePull(origin: string, opts: { dryRun?: boolean; days?: number; retryNotAForm?: boolean; force?: boolean } = {}): Promise<PullResult> {
+export async function runIntakePull(origin: string, opts: { dryRun?: boolean; days?: number; retryNotAForm?: boolean; reaskSpam?: boolean; force?: boolean } = {}): Promise<PullResult> {
   const dryRun = !!opts.dryRun
   const out: PullResult = { ranAt: new Date().toISOString(), dryRun, found: 0, opened: 0, posted: [], skipped: 0, errors: [] }
   const cfg = googleConfig(origin)
@@ -144,20 +162,22 @@ export async function runIntakePull(origin: string, opts: { dryRun?: boolean; da
   const days = Math.min(30, Math.max(0, Math.round(opts.days ?? 0)))
   type Ref = { id: string; threadId: string; box: string }
   const tag = (box: string) => (m: { id: string; threadId: string }): Ref => ({ ...m, box })
-  const ids: Ref[] = (await searchIntakeMessageIds(INTAKE_MAILBOX, cfg, `${days ? `newer_than:${days}d` : WINDOW} -in:sent -in:chats`, days ? 500 : 300)).map(tag(INTAKE_MAILBOX))
+  const ids: Ref[] = (await searchIntakeMessageIds(INTAKE_MAILBOX, cfg, `${days ? `newer_than:${days}d` : WINDOW} -in:sent -in:chats`, days ? 5000 : 1000)).map(tag(INTAKE_MAILBOX))
   // Spam too. Gmail files a brand-new site's first form mails there (a
   // greaseproof-paper quote, 5 Nov 2026, never reached ZeeOps), and a plain
   // search never sees spam. Same parser and spam checks apply to these.
-  const spam = await searchIntakeMessageIds(INTAKE_MAILBOX, cfg, `in:spam ${days ? `newer_than:${days}d` : WINDOW}`, 500, true).catch(() => [])
-  for (const m of spam) if (!ids.some((x) => x.id === m.id)) ids.push(tag(INTAKE_MAILBOX)(m))
+  const seen = new Set(ids.map((x) => x.id))
+  const spam = await searchIntakeMessageIds(INTAKE_MAILBOX, cfg, `in:spam ${days ? `newer_than:${days}d` : WINDOW}`, days ? 5000 : 1000, true).catch(() => [])
+  for (const m of spam) if (!seen.has(m.id)) { seen.add(m.id); ids.push(tag(INTAKE_MAILBOX)(m)) }
   // And the Spam of the shared info@ mailbox, which no filter ever forwards.
   // A failure here is reported, never swallowed: it is the only way that
   // mail is seen at all.
   for (const box of SPAM_ONLY_MAILBOXES) {
     if (!isDwdMailbox(box)) { out.errors.push(`${box}: its Spam is not being read (GOOGLE_DWD_SA_JSON is not set)`); continue }
     try {
-      const more = await searchIntakeMessageIds(box, cfg, `in:spam ${days ? `newer_than:${days}d` : WINDOW}`, 500, true)
-      for (const m of more) if (!ids.some((x) => x.id === m.id)) ids.push(tag(box)(m))
+      // About 190 a day: a single 500-id page cut a backfill to its newest 500.
+      const more = await searchIntakeMessageIds(box, cfg, `in:spam ${days ? `newer_than:${days}d` : WINDOW}`, days ? 8000 : 1500, true)
+      for (const m of more) if (!seen.has(m.id)) { seen.add(m.id); ids.push(tag(box)(m)) }
     } catch (e) {
       out.errors.push(`${box}: its Spam could not be read: ${e instanceof Error ? e.message : 'failed'}`)
     }
@@ -165,7 +185,7 @@ export async function runIntakePull(origin: string, opts: { dryRun?: boolean; da
   out.found = ids.length
   // A dry run writes nothing, so it may re-read everything; `force` lets an
   // admin re-file a message skipped within the last six hours.
-  const done = await processedIds(!!opts.retryNotAForm, days || 4, dryRun || !!opts.force)
+  const done = await processedIds(!!opts.retryNotAForm, days || 4, dryRun || !!opts.force, !!opts.reaskSpam)
   const todo = ids.filter((m) => !done.has(m.id)).slice(0, PER_RUN)
   const threads = new Map<string, InboundMessage[]>()
   const g = script()
@@ -202,14 +222,21 @@ export async function runIntakePull(origin: string, opts: { dryRun?: boolean; da
       // an enquiry like any other and used to be passed over in silence.
       // Filed only when a stranger sent it, it is not a bulk or robot send,
       // and it was addressed or delivered to one of our own site addresses.
-      let direct: { domain: string } | null = null
+      let direct: { domain: string; bcc?: boolean } | null = null
+      // Relayed by our own info@ Google Group: list headers, but a stranger's
+      // own email, not a mailing (lib/grouprelay.ts).
+      const relay = isOwnGroupRelay(m.listId)
+      const notBulk = !m.bulk || relay
       if (!code) {
         const sender = (`${m.replyTo} ${m.from}`.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/) ?? [''])[0]
         const chain = `${m.to} ${m.cc} ${m.routedTo}`.toLowerCase()
         const hit = Object.entries(SITE_DOMAINS).find(([sid, d]) => chain.includes(`@${d.toLowerCase()}`) && !isRetiredLeadSite(sid) && workspaceKind(siteWorkspace(sid) ?? 'sports') === 'packaging')
         const c = hit ? Object.entries(QUOTE_SITE_CODES).find(([, sid]) => sid === hit[0])?.[0] : undefined
-        if (sender && !ours(sender) && !automatedSender(sender) && !m.bulk && !m.labelIds.includes('SENT') && c && m.bodyText.trim().length > 20) {
-          code = c; direct = { domain: hit![1] }
+        if (sender && !ours(sender) && !automatedSender(sender) && notBulk && !m.labelIds.includes('SENT') && c && m.bodyText.trim().length > 20) {
+          // A group-relayed email that names the site only in its delivery
+          // headers is how one email to many suppliers reaches us, and most of
+          // those are pitches: such a one asks the customer question below.
+          code = c; direct = { domain: hit![1], bcc: relay }
         }
       } else if (!fwdEmail) {
         // The same kind of email with the site address in plain sight on the
@@ -228,7 +255,7 @@ export async function runIntakePull(origin: string, opts: { dryRun?: boolean; da
         // those as direct emails lost the phone and product (reviewer, 2 Dec 2026).
         const fromAddr = (m.from.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/) ?? [''])[0].toLowerCase()
         const fromOurForm = !!fromAddr && ours(fromAddr) && !/^info-all@/i.test(fromAddr)
-        if (domain && !fromOurForm && !looksLikeFormBody(m.bodyText) && sender && !ours(sender) && !automatedSender(sender) && !m.bulk && !m.labelIds.includes('SENT') && m.bodyText.trim().length > 20) {
+        if (domain && !fromOurForm && !looksLikeFormBody(m.bodyText) && sender && !ours(sender) && !automatedSender(sender) && notBulk && !m.labelIds.includes('SENT') && m.bodyText.trim().length > 20) {
           direct = { domain }
         }
       }
@@ -245,7 +272,7 @@ export async function runIntakePull(origin: string, opts: { dryRun?: boolean; da
       }
       // The same shim the Apps Script hands leadFromMessage_: a Gmail message.
       const parsed = direct ? {
-        name: m.from.replace(/<[^>]*>/, '').replace(/["']/g, '').trim() || null,
+        name: senderDisplayName(m.from, m.replyTo) || null,
         email: (`${m.replyTo} ${m.from}`.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/) ?? [''])[0],
         phone: null, product: null, unreadable: false,
         message: `Direct email to info@${direct.domain} (not a website form).\nSubject: ${m.subject}\n\n${m.bodyText.trim()}`,
@@ -271,18 +298,25 @@ export async function runIntakePull(origin: string, opts: { dryRun?: boolean; da
       let spamNote = ''
       const fromA = (m.from.match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/) ?? [''])[0].toLowerCase()
       const ownNotice = !!fromA && (OWNER_INBOXES.test(fromA) || (isOurAddress(fromA) && !/^info-all@/i.test(fromA) && !/\svia\s/i.test(m.from)))
-      if (m.labelIds.includes('SPAM') && (direct || !ownNotice)) {
-        const { assessQuote } = await import('./quotebot')
-        const verdict = await assessQuote(String(parsed.message ?? ''), parsed.name ? String(parsed.name) : null, siteId)
+      const inSpam = m.labelIds.includes('SPAM')
+      if ((inSpam && (direct || !ownNotice)) || direct?.bcc) {
+        // The customer question, not "is this a quote request": that one
+        // turned away Robert Viens (booklets, "outside our range", 15 Dec
+        // 2026) and Sebastian Digby (a stock question, 9 Dec). A customer is a
+        // lead whatever they ask; a seller is not.
+        // Somebody who already has a lead with us is a customer: their reply
+        // ("The mini is not necessary", 8 Dec 2026) has no question to judge.
+        const known = await knownCustomer(String(parsed.email ?? ''))
+        const verdict = known ? { customer: true, reason: 'already a customer' } : await customerVerdict({ site: SITE_DOMAINS[siteId] ?? siteId, from: `${parsed.name ?? ''} <${String(parsed.email ?? '')}>`, subject: m.subject, body: m.bodyText })
         if (!verdict) { out.skipped++; continue }
-        if (!verdict.isQuote) {
+        if (!verdict.customer) {
           const why = String(verdict.reason ?? '').slice(0, 200)
-          if (!dryRun) await remember(ref.id, 'spam-folder', { siteId, from: String(parsed.email ?? ''), subject: m.subject.slice(0, 120), detail: why })
-          else out.posted.push({ gmailId: m.gmailId, site: siteId, name: String(parsed.name ?? ''), email: String(parsed.email ?? ''), result: `would-leave in spam: ${why}` })
+          if (!dryRun) await remember(ref.id, inSpam ? 'spam-folder' : 'not-a-customer', { siteId, from: String(parsed.email ?? ''), subject: m.subject.slice(0, 120), detail: why })
+          else out.posted.push({ gmailId: m.gmailId, site: siteId, name: String(parsed.name ?? ''), email: String(parsed.email ?? ''), result: `${inSpam ? 'would-leave in spam' : 'would-skip, not a customer'}: ${why}` })
           out.skipped++
           continue
         }
-        spamNote = '\n\n(Gmail had filed this email under Spam.)'
+        if (inSpam) spamNote = '\n\n(Gmail had filed this email under Spam.)'
       }
       // Sign-up and account mail from outside services (Trustpilot's
       // noreply.activation@ to four sites' info@, 29 Oct 2026) is nobody's

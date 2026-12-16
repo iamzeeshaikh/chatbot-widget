@@ -875,6 +875,9 @@ export interface InboundMessage {
   routedTo: string
   /** A mailing-list or bulk send (List-Unsubscribe / Precedence: bulk). */
   bulk: boolean
+  /** The List-ID header, '' when none. Our own info@ Google Group stamps one
+   *  on every stranger's email it relays (lib/grouprelay.ts). */
+  listId?: string
   subject: string
   bodyText: string
   /** The raw HTML part, only when the caller asked fetchThread for it. The
@@ -1000,12 +1003,21 @@ export class GmailScopeError extends Error {
  */
 export async function searchIntakeMessageIds(agentEmail: string, cfg: GoogleConfig, q: string, max = 100, includeSpam = false): Promise<{ id: string; threadId: string }[]> {
   const token = await accessTokenFor(agentEmail, cfg)
-  const { res, json: j } = await gapi(`${API}/messages?maxResults=${Math.min(max, 500)}&q=${encodeURIComponent(q)}${includeSpam ? '&includeSpamTrash=true' : ''}`, {
-    headers: { Authorization: `Bearer ${token}` },
-  }, 'the intake mailbox could not be searched')
-  if (res.status === 401) { forgetAccessToken(agentEmail); throw new GmailAuthError('Gmail refused the request. Reconnect Gmail.') }
-  if (!res.ok) throw new Error(`Intake search failed (${res.status})`)
-  return ((j as { messages?: { id: string; threadId: string }[] }).messages ?? [])
+  // Paged. Gmail gives at most 500 ids a page, and a single page silently cut
+  // an admin backfill of the info@ Spam (about 190 a day) to its newest 500.
+  const out: { id: string; threadId: string }[] = []
+  let pageToken = ''
+  do {
+    const { res, json: j } = await gapi(`${API}/messages?maxResults=${Math.min(max - out.length, 500)}&q=${encodeURIComponent(q)}${includeSpam ? '&includeSpamTrash=true' : ''}${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    }, 'the intake mailbox could not be searched')
+    if (res.status === 401) { forgetAccessToken(agentEmail); throw new GmailAuthError('Gmail refused the request. Reconnect Gmail.') }
+    if (!res.ok) throw new Error(`Intake search failed (${res.status})`)
+    const page = j as { messages?: { id: string; threadId: string }[]; nextPageToken?: string }
+    out.push(...(page.messages ?? []))
+    pageToken = page.nextPageToken ?? ''
+  } while (pageToken && out.length < max)
+  return out
 }
 
 /**
@@ -1071,6 +1083,7 @@ export async function fetchThread(agentEmail: string, cfg: GoogleConfig, threadI
       replyTo: headerOf(headers, 'Reply-To'),
       routedTo: routedAddresses(headers),
       bulk: !!headerOf(headers, 'List-Unsubscribe') || /bulk|list|junk/i.test(headerOf(headers, 'Precedence')),
+      listId: headerOf(headers, 'List-ID'),
       subject: headerOf(headers, 'Subject'),
       bodyText: extractBody(m.payload),
       ...(opts.withHtml ? { bodyHtml: findPart(m.payload, 'text/html') ?? '' } : {}),
