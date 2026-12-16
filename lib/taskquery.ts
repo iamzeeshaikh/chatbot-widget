@@ -11,7 +11,9 @@
 // and must not be polled hard.
 
 import { isOwnLeadsOnly, isOwnedBy, ownedSessions } from './ownleads'
-import { supabase, fetchAllPages, fetchAllPagesSerial, warnIfCapped } from './supabase'
+import { supabase, fetchAllPages, fetchAllPagesSerial, warnIfCapped, inChunks } from './supabase'
+
+const sliceIds = (ids: string[]) => { const out: string[][] = []; for (let i = 0; i < ids.length; i += 150) out.push(ids.slice(i, i + 150)); return out }
 import { memberSites, type Member } from './auth'
 import { CONTACT_ROLE } from './visitor'
 import { LEAD_CAPTURE_ROLE } from './leadtracking'
@@ -127,14 +129,17 @@ async function loadLeadNames(sessionIds: string[]): Promise<Record<string, strin
     chatIds.length
       // Paged: 950 such rows exist in all (Nov 2026), a response holds 1,000,
       // and oldest-first the newest leads would be the ones left nameless.
-      ? fetchAllPagesSerial<{ session_id: string; role: string; message: string; created_at: string }>(() => supabase.from('chat_logs')
+      // In slices of 150 ids: one .in() over hundreds of ids is a URL Supabase
+      // answers 414, and every task then read "Unnamed lead" (16 Dec 2026).
+      ? Promise.all(sliceIds(chatIds).map((ids) => fetchAllPagesSerial<{ session_id: string; role: string; message: string; created_at: string }>(() => supabase.from('chat_logs')
           .select('session_id, role, message, created_at')
-          .in('session_id', chatIds)
+          .in('session_id', ids)
           .in('role', [LEAD_CAPTURE_ROLE, CONTACT_ROLE])
-          .order('created_at', { ascending: true }).order('id', { ascending: true }), 50000).then((data) => ({ data }))
+          .order('created_at', { ascending: true }).order('id', { ascending: true }), 50000)))
+          .then((parts) => ({ data: parts.flat().sort((a, b) => String(a.created_at).localeCompare(String(b.created_at))) }))
       : Promise.resolve({ data: [] as { session_id: string; role: string; message: string; created_at: string }[] }),
     quoteLeadIds.length
-      ? supabase.from('leads').select('id, name, email, phone').in('id', quoteLeadIds)
+      ? inChunks<{ id: string; name: string | null; email: string | null; phone: string | null }>(quoteLeadIds, (ids) => supabase.from('leads').select('id, name, email, phone').in('id', ids))
       : Promise.resolve({ data: [] as { id: string; name: string | null; email: string | null; phone: string | null }[] }),
   ])
 
