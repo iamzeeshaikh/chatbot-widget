@@ -86,6 +86,12 @@ export const BOT_EMAIL_MODE: 'send' | 'draft' = 'draft'
 function emailModeFor(team: { workspace: Workspace }): 'send' | 'draft' {
   return team.workspace === 'zeedesk' ? 'send' : BOT_EMAIL_MODE
 }
+/** Owner, 2026-12-18: the FIRST reply to a new enquiry is sent by the bot
+ *  itself on ZeeOps too (drafts waited a median 5.5 h in December). The reply
+ *  to a customer's answer still follows emailModeFor (ZeeOps: draft). */
+function firstEmailModeFor(team: { workspace: Workspace }): 'send' | 'draft' {
+  return team.workspace === 'sports' ? emailModeFor(team) : 'send'
+}
 
 /** After a price goes out, the first follow-up the NEXT day; then every
  *  FOLLOW_UP_GAP_DAYS (Saifullah, 2026-10-22: "quote sent ko 1st followup next
@@ -633,7 +639,7 @@ export async function runQuoteBot(origin: string, now = new Date(), opts: { dryR
     if (sends >= MAX_SENDS_PER_RUN) { act({ state: 'retry-later', why: 'per-run send cap reached' }); continue }
 
     const cc = await ccForLead(id, lead.message, to)
-    if (emailModeFor(team) === 'draft') {
+    if (firstEmailModeFor(team) === 'draft') {
       // Park it for the agent (owner, 2026-10-22). The lead is theirs from now
       // on, with a task and a push; nothing reaches the customer until they
       // press Send on the record.
