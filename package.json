@@ -22,7 +22,9 @@
     "test:botprice": "node --import ./scripts/ts-resolve.mjs scripts/botprice.test.ts",
     "test:grouprelay": "node --import ./scripts/ts-resolve.mjs scripts/grouprelay.test.ts",
     "test:missedpin": "node --import ./scripts/ts-resolve.mjs scripts/missedpin.test.ts",
-    "test:invoicestate": "node --import ./scripts/ts-resolve.mjs scripts/invoicestate.test.ts"
+    "test:invoicestate": "node --import ./scripts/ts-resolve.mjs scripts/invoicestate.test.ts",
+    "test:ownerdigest": "node --import ./scripts/ts-resolve.mjs scripts/ownerdigest.test.ts",
+    "test:speedladder": "node --import ./scripts/ts-resolve.mjs scripts/speedladder.test.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.108.0",

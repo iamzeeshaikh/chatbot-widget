@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getMember } from '@/lib/auth'
 import { runOppAlerts, OPP_WORKSPACES, type OppWorkspace } from '@/lib/oppalertsweep'
 import { safeEqual } from '@/lib/safeequal'
+import { runOwnerDigest } from '@/lib/ownerdigest'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
@@ -47,6 +48,14 @@ export async function GET(req: NextRequest) {
         if (ws === runs[0]) Object.assign(out, err)
         else out[ws] = err
       }
+    }
+    // The owner's evening email (lib/ownerdigest.ts): from 20:00 PKT, once per
+    // desk per day. `?digest=preview` on a dry run builds it whatever the hour.
+    try {
+      out.ownerDigest = await runOwnerDigest({ dry, now, force: dry && sp.get('digest') === 'preview', ...(only ? { only } : {}) })
+    } catch (e) {
+      console.error('[opp-alerts] owner digest failed:', e)
+      out.ownerDigest = { error: e instanceof Error ? e.message : String(e) }
     }
     return NextResponse.json(out)
   } catch (e) {
