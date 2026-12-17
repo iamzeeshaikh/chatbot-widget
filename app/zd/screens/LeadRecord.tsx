@@ -14,7 +14,7 @@ import {
   Phone, PlayCircle, Plus, Receipt, RefreshCw, Reply, RotateCcw, Search, Send, Sparkles, StickyNote, Target, Trash2, TriangleAlert, UserCheck, X,
 } from 'lucide-react'
 import { dateDividerLabel, formatDateTime, formatDueLabel, formatShortDateTime, formatTime, timeAgo } from '@/lib/datetime'
-import { hasFeature, type Workspace } from '@/lib/workspaces'
+import { hasFeature, siteWorkspace, type Workspace } from '@/lib/workspaces'
 import LeadJobs from './LeadJobs'
 import AskBox from '../AskBox'
 import AiHelp from '../AiHelp'
@@ -46,6 +46,8 @@ import WaAssistant from '../WaAssistant'
 import { LeadTierControl } from '../LeadTier'
 import { VOICE_NOTE_NAME, VoiceBar, VoiceButton, useVoiceNote } from '../WaVoice'
 import { requestBrowserCall, watchSoftphoneReady } from '@/lib/softphonebus'
+import { missedCallsApply } from '@/lib/missedcallcore'
+import LogCall from '../LogCall'
 import { plainToHtml } from '@/lib/richtext'
 import { draftHtmlToText, draftTextToHtml } from '@/lib/draftrich'
 
@@ -595,6 +597,9 @@ function RecordView({ me, openLead, openChat, id, onBack }: ZdScreenProps & { id
                 </button>
                 {callNote && <p role={callNote.bad ? 'alert' : 'status'} className={`mt-1 text-[12px] ${callNote.bad ? 'text-[#cc3340]' : 'text-[#68737d]'}`}>{callNote.text}</p>}
               </div>
+            )}
+            {canCall && missedCallsApply(siteWorkspace(record.siteId)) && (
+              <LogCall key={record.id} leadId={id} missedCall={record.missedCall} onLogged={() => void load()} />
             )}
             {canWa && record.contact.phone && record.whatsapp && (
               <p className="mt-2 flex items-center gap-1.5 text-[12px] text-[#49545c]" title={record.whatsapp.reason}>
