@@ -69,6 +69,17 @@ export async function POST(req: NextRequest) {
         }
         const why = offUntilError(until)
         if (why) return NextResponse.json({ error: why }, { status: 400 })
+        // Never switch off the last agent still taking new leads: the
+        // assistant would have nobody to hand a new enquiry to (ZeeDesk has
+        // one agent today).
+        {
+          const offMap = await loadAgentOff(true)
+          const nowD = new Date()
+          const stillOn = botAgentsFor(r.member.workspace).filter((a) => a.toLowerCase() !== email && !isOffAt(offMap, a, nowD))
+          if (stillOn.length === 0) {
+            return NextResponse.json({ error: 'This is the last agent taking new leads on this team, so they cannot be switched off. Add or switch on another agent first.' }, { status: 409 })
+          }
+        }
         await setAgentOff(email, true, by, { until, note: typeof body.note === 'string' ? body.note : undefined })
         break
       }
