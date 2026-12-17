@@ -4,6 +4,7 @@ import { guardLeadAccess, writeControlRow, leadPhone } from '@/lib/leadrecord'
 import { twilioConfig, placeCall } from '@/lib/twilio'
 import { memberCallPhone } from '@/lib/membername'
 import { CRM_CALL_ROLE } from '@/lib/crm'
+import { closeCallbackTasks } from '@/lib/missedcall'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
@@ -57,6 +58,9 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       sid: placed.sid, by: access.member.email, at: new Date().toISOString(), status: 'ringing',
     }),
   })
+  // A callback: closes this lead's open missed-call tasks (packaging +
+  // ZeeDesk only; a no-op on a sports lead).
+  await closeCallbackTasks(id, access.siteId, access.member.email)
 
   // Neither number is echoed back — the agent is not allowed to read either of
   // them, and a response is as good a leak as a page.
