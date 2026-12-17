@@ -429,6 +429,34 @@ written BEFORE the push. A wait older than 72 h is backlog (digest only, no
 nudge) and nudges are capped at 5 per recipient per run — both exist so the
 first live run cannot push 139 notifications at once, which the dry run showed.
 
+### Parity batch with WizPack (packaging + ZeeDesk, 18 Dec 2026)
+- **Opportunity alerts cover ZeeDesk too**: `runOppAlerts({ws})` runs per desk
+  (`OPP_WORKSPACES`); ZeeDesk's ledger session is `zeedesk-opp-alerts`. The cron runs
+  both; an admin's manual run covers only their own desk (`?ws=`).
+- **Owner's evening email** (`lib/ownerdigest.ts`, pure `lib/ownerdigestcore.ts`,
+  `npm run test:ownerdigest`): from 20:00 PKT, once per desk per day, ALWAYS an email
+  (`lib/ownermail.ts`; packaging → shanimazhar82, ZeeDesk → shanzeeshan571,
+  `OWNER_MAIL_TO` overrides): unassigned, waiting, bot-only, unsent drafts, can close,
+  invoices unpaid 48h+ per agent. Run from the opp-alerts route
+  (`?dry=1&digest=preview`). Ledger key claimed before the send; a failure writes an
+  `ownerdigest-failed` row that health watch reports.
+- **Speed ladder** (`lib/speedladder.ts`, pure `lib/speedladdercore.ts`,
+  `/api/crm/speed-ladder`, cron every minute, `?dry=1`): a new chat/lead with no person
+  reply → push to online agents at 0 min (packaging quote leads only; chats already
+  push), admins + team leads at 5 min, owner email at 15 min (batched per desk). One
+  ledger row per lead per step on `zeeops-speed-ladder`, quiet hours skip, items older
+  than 60 min ignored. Health watch flags a missing hourly beat.
+- **Unsent bot drafts** (`lib/draftwait.ts`, pure `lib/draftwaitcore.ts`,
+  `npm run test:draftwait`): 24h / 48h push to the lead's owner from the opp-alerts
+  cron (ledger on the reminders ledger, max 5 per person per run), the draft's task is
+  red in Overdue, and `/api/tasks/pending-drafts` feeds the "Pending bot drafts" list on
+  both Tasks screens.
+- **PayPal invoice dates** (`lib/invoicestate.ts`, `npm run test:invoicestate`):
+  dated with PayPal's own day (Los Angeles), and a SCHEDULED status is shown.
+- **Missed calls** (`lib/missedcall*.ts`, `/calls`, `#calls`): a crm_call row with
+  status `inbound_missed` and no `by`. It is NOT a person's contact: quotebot
+  (`isPersonCallRow`), firstresponse and wabot skip it. Keep that in any new reader.
+
 ### Enforce access server-side
 Workspace isolation and per-member site access are decided **on the server**, in the
 API route — never only by hiding UI. A member without access to a lead's site gets
