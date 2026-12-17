@@ -250,6 +250,32 @@ async function inspect(now: number): Promise<Problem[]> {
       }
     } catch { /* PayPal unreachable is the invoice self-test's alert, not this one */ }
   }
+  // The owner's own emails (evening report, speed ladder): a send that failed
+  // leaves a "-failed" row. And the ladder itself must keep running.
+  try {
+    const { data: ownerRows } = await supabase.from('chat_logs').select('session_id, message, created_at')
+      .eq('site_id', REMINDER_SITE).eq('role', 'crm_opp_alert').in('session_id', ['zeeops-owner-digest', 'zeeops-speed-ladder'])
+      .gte('created_at', new Date(now - 26 * HOUR).toISOString()).order('created_at', { ascending: false }).limit(1000)
+    const failed = (ownerRows ?? []).filter((r) => /"kind":"(ownerdigest-failed|ladder-owner-failed)"/.test(String(r.message)))
+    if (failed.length) {
+      let why = ''
+      try { why = String(JSON.parse(String(failed[0].message)).error ?? '') } catch { /* keep empty */ }
+      problems.push({
+        key: 'ownermail',
+        title: 'Emails to the owner are failing',
+        body: `${failed.length} email${failed.length === 1 ? '' : 's'} to the owner (the evening report or a "no reply after 15 minutes" alert) could not be sent in the last day${why ? `: ${why}` : ''}. Check the Gmail connection of dev@zeecustomboxes.com.`,
+      })
+    }
+    const beats = (ownerRows ?? []).filter((r) => r.session_id === 'zeeops-speed-ladder')
+    const lastBeat = beats[0]?.created_at ? utcMs(beats[0].created_at) : 0
+    if (!lastBeat || now - lastBeat > 2 * HOUR) {
+      problems.push({
+        key: 'speedladder',
+        title: 'The fast-reply alerts have stopped',
+        body: `The check that pushes the team leads after 5 minutes and emails the owner after 15 minutes without a reply has not run for over 2 hours. New chats and enquiries are not being escalated.`,
+      })
+    }
+  } catch { /* the next run reads again */ }
   return problems
 }
 

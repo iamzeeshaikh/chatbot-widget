@@ -59,6 +59,10 @@
     {
       "path": "/api/crm/paypal-selftest",
       "schedule": "0 13 * * *"
+    },
+    {
+      "path": "/api/crm/speed-ladder",
+      "schedule": "* * * * *"
     }
   ]
 }
