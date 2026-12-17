@@ -8,7 +8,7 @@
 //   GET /api/crm/nothing-hidden          newest run, the run history, what the intake held back
 //   GET /api/crm/nothing-hidden?run=1    run it now (stored; the owner is emailed if red)
 //
-// The server runs it every 15 minutes and reads only this team's own sites.
+// The server runs it every hour and reads only this team's own sites.
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Loader2, RefreshCw } from 'lucide-react'
@@ -73,14 +73,14 @@ export default function NothingHidden({ openLead, openChat }: ZdScreenProps) {
   return (
     <div className="pb-10">
       <PageHead title="Nothing hidden"
-        sub="Every enquiry stored in the last 7 days, checked against the lists the team sees. Runs every 15 minutes; the owner is emailed when a check is red."
+        sub="Every enquiry stored in the last 7 days, checked against the lists the team sees. Runs every hour; the owner is emailed when a check is red."
         actions={<button type="button" className={BTN_PRIMARY} disabled={busy} onClick={() => { setBusy(true); void load(true) }}>
           {busy ? <Loader2 size={14} className="animate-spin" aria-hidden /> : <RefreshCw size={14} aria-hidden />}{busy ? 'Checking…' : 'Run now'}
         </button>} />
       <div className="px-6 space-y-5">
         {error && <Notice bad text={error} />}
         {status === 'loading' && !run && <p className="text-[13px] text-[#68737d]">Loading…</p>}
-        {status === 'ok' && !run && <Empty text="No run yet. The first scheduled run is within 15 minutes; Run now runs it at once." />}
+        {status === 'ok' && !run && <Empty text="No run yet. The first scheduled run is within the hour; Run now runs it at once." />}
         {run && (
           <p className="text-[13px] text-[#49545c]">
             {run.ok ? <Chip tone="green">All checks green</Chip> : <Chip tone="red">{run.checks.filter((c) => !c.ok).length} of {run.checks.length} checks red</Chip>}

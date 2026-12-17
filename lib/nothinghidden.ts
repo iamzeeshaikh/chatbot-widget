@@ -21,7 +21,7 @@
 // to the workspace's site roster, and the "on no dashboard" query excludes
 // every rostered site, sports' included.
 //
-// Runs from Vercel Cron (/api/crm/nothing-hidden, every 15 minutes) and when an
+// Runs from Vercel Cron (/api/crm/nothing-hidden, hourly at :07 — 18 Dec 2026, to keep the load off work hours) and when an
 // admin presses "Run now". It writes nothing but its own `crm_nh_run` /
 // `crm_nh_alert` rows (reserved zeeops-crm site) and the alert email/push.
 
@@ -418,7 +418,7 @@ async function tell(ws: NhWorkspace, red: Check[]): Promise<string[]> {
   const how: string[] = []
   const title = red.length === 1 ? `${PREFIX[ws]}: ${red[0].title} is red` : `${PREFIX[ws]}: ${red.length} checks are red`
   const lines = red.map((c) => `${c.title}: ${c.summary}${c.items.length ? `\n${c.items.slice(0, 8).map((i) => `  - ${i.label}${i.site ? ` (${i.site})` : ''}`).join('\n')}${c.count > 8 ? `\n  - and ${c.count - 8} more` : ''}` : ''}`)
-  const body = `${lines.join('\n\n')}\n\nOpen the check: ${PUBLIC_BASE[ws]}${PAGE_PATH[ws]}\n\nThis automatic check runs every 15 minutes. A red check is reported once a day, and again sooner only when it finds a new hidden record.`
+  const body = `${lines.join('\n\n')}\n\nOpen the check: ${PUBLIC_BASE[ws]}${PAGE_PATH[ws]}\n\nThis automatic check runs every hour. A red check is reported once a day, and again sooner only when it finds a new hidden record.`
   // Push: the health watch's people for packaging, that team's own admins for ZeeDesk.
   const pushTo = ws === 'packaging' ? PUSH_TO : (await zeedeskTeam()).admins
   for (const to of pushTo) {

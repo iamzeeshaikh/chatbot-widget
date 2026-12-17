@@ -79,7 +79,7 @@ export default function NothingHiddenPage() {
   }
 
   return (
-    <Shell subtitle="Every enquiry stored in the last 7 days, checked against the lists the team sees. Runs every 15 minutes; the owner is emailed when a check is red."
+    <Shell subtitle="Every enquiry stored in the last 7 days, checked against the lists the team sees. Runs every hour; the owner is emailed when a check is red."
       actions={<button type="button" disabled={busy} onClick={() => { setBusy(true); void load(true) }} className={`${BTN} bg-blue-600 text-white hover:bg-blue-700`}>
         <RefreshCw className={`w-3.5 h-3.5 ${busy ? 'animate-spin' : ''}`} aria-hidden />{busy ? 'Checking…' : 'Run now'}
       </button>}>
@@ -89,7 +89,7 @@ export default function NothingHiddenPage() {
         </div>
       )}
       {status === 'loading' && !run && <p className="text-xs text-gray-500">Loading…</p>}
-      {status === 'ok' && !run && <p className="text-xs text-gray-500">No run yet. The first scheduled run is within 15 minutes; Run now runs it at once.</p>}
+      {status === 'ok' && !run && <p className="text-xs text-gray-500">No run yet. The first scheduled run is within the hour; Run now runs it at once.</p>}
 
       {run && (
         <p className="mb-3 text-xs text-gray-600">

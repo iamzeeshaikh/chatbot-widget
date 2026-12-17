@@ -17,7 +17,7 @@
 //   • ppnumber     PayPal's own next invoice number is a test number, and the
 //                  reset that puts it back on the real series did not work
 //   • nothinghidden the "nothing hidden" watchman (lib/nothinghidden.ts) has not
-//                  stored a run for 45 minutes; it should every 15
+//                  stored a run for 150 minutes; it runs hourly
 //
 // An alert is claimed in the ledger before it is sent, and not repeated for the
 // same problem for six hours.
@@ -43,7 +43,7 @@ const DUP_WINDOW_MS = 3 * HOUR
 const RUNAWAY_PER_HOUR = 400
 const PAUSED_FOR_MS = 45 * 60_000
 const SWEEP_STALE_MS = 20 * 60_000
-const NH_STALE_MS = 45 * 60_000
+const NH_STALE_MS = 150 * 60_000
 /** Who hears about it: the mailbox the owner reads, and where it is sent from. */
 const ALERT_FROM = 'dev@zeecustomboxes.com'
 const ALERT_TO = ['dev@zeecustomboxes.com', 'shanimazhar82@gmail.com']

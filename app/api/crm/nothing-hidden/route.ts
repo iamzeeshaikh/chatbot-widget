@@ -6,8 +6,8 @@ import { safeEqual } from '@/lib/safeequal'
 export const dynamic = 'force-dynamic'
 export const maxDuration = 300
 
-// The "nothing hidden" watchman (lib/nothinghidden.ts). Vercel Cron every 15
-// minutes with CRON_SECRET checks packaging and ZeeDesk (never sports), stores
+// The "nothing hidden" watchman (lib/nothinghidden.ts). Vercel Cron hourly at :07
+// with CRON_SECRET checks packaging and ZeeDesk (never sports), stores
 // each run and emails the owner when a check is red (once a day per check,
 // sooner only for a newly hidden record). With the secret, ?dry=1 computes both
 // and sends and stores nothing.
