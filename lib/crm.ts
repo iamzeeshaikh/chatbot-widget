@@ -141,6 +141,9 @@ export const CRM_ROLES = [
   // The watchman's ledger (lib/healthwatch.ts) and the Gmail pause rows
   // (lib/gmail.ts), both on the reserved zeeops-crm site.
   'crm_health_alert', 'gmail_cooldown',
+  // The "nothing hidden" watchman's runs and alert ledger (lib/nothinghidden.ts),
+  // one session per workspace on the reserved zeeops-crm site.
+  'crm_nh_run', 'crm_nh_alert',
   // The sales ledger (lib/sales.ts) — one snapshot per save, on the reserved
   // zeeops-crm site. Registered here as the second line of defence.
   'crm_sale',
