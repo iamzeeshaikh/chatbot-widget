@@ -17,7 +17,7 @@ import {
   Trophy, Globe, Bot, BotOff, TrendingUp, Inbox, Pencil, Trash2, ChevronLeft,
   ChevronRight, Repeat, Eye, Contact, UserPlus, Languages, Pin, User, FileText,
   Paperclip, Ban, Flame, AlertTriangle, ChevronUp, ChevronDown, Download,
-  CreditCard, Info, Check, X, TrendingDown, LogOut, MessageCircle, PhoneCall, ExternalLink, type LucideIcon,
+  CreditCard, Info, Check, X, TrendingDown, LogOut, MessageCircle, PhoneCall, ExternalLink, ShieldCheck, type LucideIcon,
 } from 'lucide-react'
 import { parseAttachment, isImageMime } from '@/lib/attachment'
 import { LEAD_TRACKED_SITES, WORKSPACE_LABEL, hasFeature, type Workspace } from '@/lib/workspaces'
@@ -2943,6 +2943,14 @@ export default function Dashboard() {
                   {userRole === 'admin' && (
                     <a href="/members" className="flex items-center gap-2 px-3 py-2 text-xs text-gray-700 hover:bg-gray-100 transition-colors">
                       <Users size={14} strokeWidth={2} aria-hidden /> Members
+                    </a>
+                  )}
+                  {/* The "nothing hidden" watchman (lib/nothinghidden.ts): every stored
+                      enquiry checked against the lists the team sees. Packaging
+                      admins; the sports dashboard does not carry it. */}
+                  {userRole === 'admin' && workspace === 'packaging' && !isZeeDesk && (
+                    <a href="/nothing-hidden" className="flex items-center gap-2 px-3 py-2 text-xs text-gray-700 hover:bg-gray-100 transition-colors">
+                      <ShieldCheck size={14} strokeWidth={2} aria-hidden /> Nothing hidden
                     </a>
                   )}
                   {/* Take a copy off the platform. An account-level action, so

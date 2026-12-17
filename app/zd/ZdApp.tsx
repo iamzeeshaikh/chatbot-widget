@@ -15,7 +15,7 @@ import {
   LayoutDashboard, MessageSquare, Users, Inbox, KanbanSquare, CheckSquare, BarChart3, UserCog, LogOut, Volume2, VolumeX, Bell, BellOff,
   Paperclip, Send, Search, UserRound, Globe, Monitor, MapPin, Clock, FileText, X, ChevronRight, Contact, CircleDollarSign, Undo2,
   Bot, BotOff, UserCheck, Network, LogIn, Eye,
-  Tally5, MailCheck, GraduationCap, Target, Hammer, Calculator,
+  Tally5, MailCheck, GraduationCap, Target, Hammer, Calculator, ShieldCheck,
 } from 'lucide-react'
 import { parseAttachment, isImageMime } from '@/lib/attachment'
 import { hasFeature } from '@/lib/workspaces'
@@ -40,6 +40,7 @@ import Dashboard from './screens/Dashboard'
 import Billing from './screens/Billing'
 import Lessons from './screens/Lessons'
 import Followups from './screens/Followups'
+import NothingHidden from './screens/NothingHidden'
 import Opportunities from './screens/Opportunities'
 import Jobs from './screens/Jobs'
 import Costing from './screens/Costing'
@@ -61,9 +62,9 @@ interface VisitorDetail {
 
 interface TeamAgent { email: string; online: boolean; lastSeen: string | null }
 
-type Section = 'home' | 'chats' | 'visitors' | 'leads' | 'inbox' | 'pipeline' | 'tasks' | 'lost' | 'reports' | 'sales' | 'opportunities' | 'jobs' | 'job' | 'leadcount' | 'followups' | 'lessons' | 'costing' | 'team' | 'lead'
+type Section = 'home' | 'chats' | 'visitors' | 'leads' | 'inbox' | 'pipeline' | 'tasks' | 'lost' | 'reports' | 'sales' | 'opportunities' | 'jobs' | 'job' | 'leadcount' | 'followups' | 'lessons' | 'costing' | 'nothinghidden' | 'team' | 'lead'
 type View = 'unassigned' | 'mine' | 'all' | 'live'
-const SECTIONS: readonly Section[] = ['home', 'chats', 'visitors', 'leads', 'inbox', 'pipeline', 'tasks', 'lost', 'reports', 'sales', 'opportunities', 'jobs', 'leadcount', 'followups', 'lessons', 'costing', 'team']
+const SECTIONS: readonly Section[] = ['home', 'chats', 'visitors', 'leads', 'inbox', 'pipeline', 'tasks', 'lost', 'reports', 'sales', 'opportunities', 'jobs', 'leadcount', 'followups', 'lessons', 'costing', 'nothinghidden', 'team']
 
 /** The site's own icon beside its name; nothing at all when it will not load. */
 function SiteIcon({ siteId }: { siteId: string }) {
@@ -735,6 +736,7 @@ export default function ZdApp() {
         {me.role === 'admin' && <RailButton href="#leadcount" icon={<Tally5 size={20} />} label="Lead count: the month's leads by site" text="Count" active={section === 'leadcount'} onClick={() => setSection('leadcount')} />}
         {me.role === 'admin' && hasFeature(ws, 'followups') && <RailButton href="#followups" icon={<MailCheck size={20} />} label="Daily follow-ups" text="Follow-ups" active={section === 'followups'} onClick={() => setSection('followups')} />}
         {me.role === 'admin' && hasFeature(ws, 'botlessons') && <RailButton href="#lessons" icon={<GraduationCap size={20} />} label="Assistant lessons" text="Lessons" active={section === 'lessons'} onClick={() => setSection('lessons')} />}
+        {me.role === 'admin' && <RailButton href="#nothinghidden" icon={<ShieldCheck size={20} />} label="Nothing hidden: every stored enquiry checked against the lists the team sees" text="Checks" active={section === 'nothinghidden'} onClick={() => setSection('nothinghidden')} />}
         <div className="flex-1" />
         <RailButton icon={<UserCheck size={20} />} label={`Who is online: ${online} of ${team.length} teammate${team.length === 1 ? '' : 's'}`} text={`${online} online`} active={showTeam} expanded={showTeam} onClick={() => setShowTeam((v) => !v)} />
         <RailButton href="#team" icon={<UserCog size={20} />} label={me.role === 'admin' ? 'Team and settings' : 'Your profile'} text={me.role === 'admin' ? 'Team' : 'Profile'} active={section === 'team'} onClick={() => setSection('team')} />
@@ -1109,6 +1111,7 @@ export default function ZdApp() {
       {section === 'leadcount' && <Billing {...screen} />}
       {section === 'followups' && hasFeature(ws, 'followups') && <Followups {...screen} />}
       {section === 'lessons' && hasFeature(ws, 'botlessons') && <Lessons {...screen} />}
+      {section === 'nothinghidden' && me.role === 'admin' && <NothingHidden {...screen} />}
       {section === 'team' && <Team {...screen} />}
       {searching && <SearchPalette onClose={() => setSearching(false)} openLead={openLead} openChat={openChatWithHint} />}
     </div>
