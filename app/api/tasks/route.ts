@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getMember, memberSites } from '@/lib/auth'
-import { hasFeature } from '@/lib/workspaces'
+import { hasFeature, workspaceKind } from '@/lib/workspaces'
+import { loadPendingDrafts } from '@/lib/draftwait'
+import { draftTaskStep } from '@/lib/draftwaitcore'
 import { supabase } from '@/lib/supabase'
 import { loadMemberTasks, groupTasks, applyFilters } from '@/lib/taskquery'
 import { isTaskType, type TaskType } from '@/lib/tasks'
@@ -36,7 +38,24 @@ export async function GET(req: NextRequest) {
   // so it can never widen the result set.
   const siteId = rawSite && allowed.includes(rawSite) ? rawSite : ''
 
-  const all = await loadMemberTasks(member)
+  const loaded = await loadMemberTasks(member)
+  // Packaging and ZeeDesk: a bot draft unsent for 24h+ (lib/draftwait.ts) puts
+  // its "Review and send" task in Overdue, in red, with how long it has
+  // waited. Sports has no bot drafts and is not read at all.
+  const pending = workspaceKind(member.workspace) === 'packaging'
+    ? await loadPendingDrafts({ maxAgeMs: 180_000 }).catch(() => [])
+    : []
+  const waitBy = new Map<string, number>() // `${leadId}|${step}` → hours
+  for (const d of pending) {
+    if (d.stage === 0) continue
+    const k = `${d.leadId}|${d.step}`
+    waitBy.set(k, Math.max(waitBy.get(k) ?? 0, d.ageHours))
+  }
+  const all = waitBy.size === 0 ? loaded : loaded.map((t) => {
+    const step = t.status === 'open' ? draftTaskStep(t.title, t.created_by) : null
+    const h = step ? waitBy.get(`${t.leadId}|${step}`) : undefined
+    return h !== undefined ? { ...t, draftWaitH: h, bucket: 'overdue' as const } : t
+  })
   // The lead label falls back to the customer's EMAIL or PHONE when no name was
   // ever captured (lib/taskquery.ts), and titles are free text an agent may
   // have typed a number into — so for a contact-restricted member both are

@@ -40,6 +40,8 @@ export interface TaskWithLead extends CrmTaskEntry {
   siteName: string
   leadName: string
   bucket: TaskBucket
+  /** Packaging / ZeeDesk: the bot draft this task is for has waited this many hours (24+) unsent (lib/draftwait.ts). */
+  draftWaitH?: number
 }
 
 export interface TaskFilters {

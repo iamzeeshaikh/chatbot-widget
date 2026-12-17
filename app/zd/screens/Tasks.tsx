@@ -262,6 +262,7 @@ export default function Tasks({ me, openLead }: ZdScreenProps) {
       ? <Empty text={emptyText ?? 'Nothing open. Tasks added on a lead show up here.'} />
       : (
         <div className="space-y-5">
+          <PendingDrafts openLead={openLead} />
           <Section title="Overdue" tone="red" tasks={groups.overdue} empty="Nothing is late." {...rowProps} />
           <Section title="Due today" tone="amber" tasks={groups.today} empty="Nothing else is due today." {...rowProps} />
           <Section title="Upcoming" tone="grey" tasks={groups.upcoming} empty="Nothing is scheduled ahead." byDay {...rowProps} />
@@ -477,6 +478,44 @@ function ReplyRows({ rows, openLead }: { rows: UnreadLead[]; openLead: (recordId
   )
 }
 
+/** Assistant drafts nobody has sent (/api/tasks/pending-drafts): admins and
+ *  team leads see the whole desk, others their own. Hidden when empty. */
+interface PendingDraftRow { draftId: string; leadId: string; siteName: string; leadName: string; owner: string; kind: string; at: string; ageHours: number; stage: 0 | 1 | 2 }
+function PendingDrafts({ openLead }: { openLead: (recordId: string) => void }) {
+  const [rows, setRows] = useState<PendingDraftRow[] | null>(null)
+  const [scope, setScope] = useState<'all' | 'own'>('own')
+  useEffect(() => {
+    let alive = true
+    const load = () => fetch('/api/tasks/pending-drafts').then((r) => (r.ok ? r.json() : null)).then((j) => {
+      if (!alive || !j || !Array.isArray(j.rows)) return
+      setRows(j.rows as PendingDraftRow[]); setScope(j.scope === 'all' ? 'all' : 'own')
+    }).catch(() => {})
+    load()
+    const t = setInterval(load, 120_000)
+    return () => { alive = false; clearInterval(t) }
+  }, [])
+  if (!rows || rows.length === 0) return null
+  const late = rows.filter((r) => r.stage > 0).length
+  return (
+    <section>
+      <h2 className="flex items-center gap-2 text-[13px] font-semibold text-[#2f3941] mb-2">
+        Drafts not sent yet{scope === 'all' ? ' (team)' : ''} <Chip>{rows.length}</Chip>
+        {late > 0 && <Chip tone="red">{late} waiting 24h+</Chip>}
+      </h2>
+      <ul className="rounded-lg border border-[#d8dcde] overflow-hidden divide-y divide-[#e9ebed]">
+        {rows.map((d) => (
+          <li key={d.draftId} className="flex items-center gap-2 px-4 py-2 text-[13px]">
+            <LeadLink id={d.leadId} openLead={openLead} className="min-w-0 truncate font-medium text-[#1f73b7] hover:underline outline-none rounded focus-visible:ring-2 focus-visible:ring-[#1f73b7]/40">{d.leadName}</LeadLink>
+            <span className="truncate text-[12px] text-[#68737d]">{d.siteName} · {d.kind}</span>
+            <span className="ml-auto shrink-0">{d.stage > 0 ? <Chip tone="red">Draft waiting {d.stage === 2 ? 48 : 24}h — send it ({d.ageHours}h)</Chip> : <span className="text-[12px] text-[#87929d] tabular-nums">{d.ageHours}h</span>}</span>
+            <span className="hidden lg:block shrink-0 w-[90px] truncate text-right text-[12px] text-[#68737d]">{d.owner ? short(d.owner) : 'Unassigned'}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
 /** Upcoming, split into Karachi days so a week reads as a week. */
 function groupByDay(tasks: TaskWithLead[]): [string, TaskWithLead[]][] {
   const map = new Map<string, { label: string; list: TaskWithLead[] }>()
@@ -556,6 +595,11 @@ function Row({ task, busy, onToggle, onEdit, onPatch, members, openLead }: { tas
             {task.title}
           </button>
           <span className="shrink-0"><Chip>{TASK_TYPE_LABEL[task.type]}</Chip></span>
+          {task.draftWaitH !== undefined && !done && (
+            <span className="shrink-0" title={`The assistant's draft on this lead has waited ${task.draftWaitH} hours. Open the lead, check it and press Send.`}>
+              <Chip tone="red">Draft waiting {task.draftWaitH >= 48 ? 48 : 24}h — send it</Chip>
+            </span>
+          )}
         </div>
         <div className="flex items-center gap-1.5 min-w-0 text-[12px] text-[#68737d]">
           {/* A real link, so Ctrl/Cmd-click and middle-click open the lead in a new tab. */}

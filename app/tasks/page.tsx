@@ -306,6 +306,7 @@ export default function TasksPage() {
           </Panel>
         ) : (
           <>
+            <PendingDrafts />
             <Group title="Overdue" tone="overdue" tasks={groups.overdue} empty="Nothing is late." {...rowProps} />
             <Group title="Due today" tone="today" tasks={groups.today} empty="Nothing else due today." {...rowProps} />
             {/* Upcoming is split by Karachi day so a week reads as a week. */}
@@ -454,6 +455,12 @@ function Row({ task, busy, onToggle, onPatch, members }: { task: TaskWithLead } 
         {task.urgent && !done && (
           <span className="shrink-0 text-[9px] font-bold uppercase tracking-wide px-1 rounded border bg-red-100 border-red-300 text-red-700">Missed lead</span>
         )}
+        {task.draftWaitH !== undefined && !done && (
+          <span className="shrink-0 text-[9px] font-bold px-1 rounded border bg-red-100 border-red-300 text-red-700"
+            title={`The bot's draft on this lead has waited ${task.draftWaitH} hours. Open the lead, check it and press Send.`}>
+            Draft waiting {task.draftWaitH >= 48 ? 48 : 24}h — send it
+          </span>
+        )}
         <span className={`text-xs truncate ${done ? 'text-gray-500 line-through' : 'text-gray-900 font-medium'}`}
           title={task.title}>
           {task.title}
@@ -537,6 +544,53 @@ function Row({ task, busy, onToggle, onPatch, members }: { task: TaskWithLead } 
         </span>
       </span>
     </li>
+  )
+}
+
+// Bot drafts nobody has sent (lib/draftwait.ts, /api/tasks/pending-drafts).
+// Admins and team leads see every one on the desk, others their own. Hidden
+// when there are none, and on a workspace the route refuses (sports).
+interface PendingDraftRow { draftId: string; leadId: string; siteName: string; leadName: string; owner: string; kind: string; at: string; ageHours: number; stage: 0 | 1 | 2 }
+function PendingDrafts() {
+  const [rows, setRows] = useState<PendingDraftRow[] | null>(null)
+  const [scope, setScope] = useState<'all' | 'own'>('own')
+  const [open, setOpen] = useState(true)
+  useEffect(() => {
+    let alive = true
+    const load = () => fetch('/api/tasks/pending-drafts').then((r) => (r.ok ? r.json() : null)).then((j) => {
+      if (!alive || !j || !Array.isArray(j.rows)) return
+      setRows(j.rows as PendingDraftRow[]); setScope(j.scope === 'all' ? 'all' : 'own')
+    }).catch(() => {})
+    load()
+    const t = setInterval(load, 120_000)
+    return () => { alive = false; clearInterval(t) }
+  }, [])
+  if (!rows || rows.length === 0) return null
+  const late = rows.filter((r) => r.stage > 0).length
+  return (
+    <Panel>
+      <button onClick={() => setOpen((v) => !v)} aria-expanded={open}
+        className="w-full flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold text-gray-700 hover:bg-gray-100 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500">
+        Pending bot drafts{scope === 'all' ? ' (team)' : ''}
+        <span className="font-normal text-gray-500 tabular-nums">{rows.length}</span>
+        {late > 0 && <span className="text-[9px] font-bold px-1 rounded border bg-red-100 border-red-300 text-red-700">{late} waiting 24h+</span>}
+      </button>
+      {open && (
+        <ul className="divide-y divide-gray-100">
+          {rows.map((d) => (
+            <li key={d.draftId} className="flex items-center gap-2 px-3 py-1.5 text-xs" style={d.stage > 0 ? { boxShadow: 'inset 3px 0 0 #ef4444' } : undefined}>
+              <Link href={`/leads/${encodeURIComponent(d.leadId)}`} className="font-medium text-gray-900 hover:text-blue-700 hover:underline truncate">{d.leadName}</Link>
+              <span className="text-[10px] text-gray-500 truncate">{d.siteName}</span>
+              <span className="text-[10px] text-gray-500 shrink-0">{d.kind}</span>
+              <span className={`ml-auto text-[10px] tabular-nums shrink-0 ${d.stage > 0 ? 'text-red-700 font-semibold' : 'text-gray-500'}`}>
+                {d.stage > 0 ? `Draft waiting ${d.stage === 2 ? 48 : 24}h — send it (${d.ageHours}h)` : `${d.ageHours}h`}
+              </span>
+              <span className="hidden lg:block text-[10px] text-gray-400 truncate w-[72px] shrink-0 text-right">{d.owner ? d.owner.split('@')[0] : 'Unassigned'}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Panel>
   )
 }
 

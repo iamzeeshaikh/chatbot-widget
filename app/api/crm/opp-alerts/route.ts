@@ -3,6 +3,7 @@ import { getMember } from '@/lib/auth'
 import { runOppAlerts, OPP_WORKSPACES, type OppWorkspace } from '@/lib/oppalertsweep'
 import { safeEqual } from '@/lib/safeequal'
 import { runOwnerDigest } from '@/lib/ownerdigest'
+import { runDraftWaitAlerts } from '@/lib/draftwait'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 120
@@ -48,6 +49,12 @@ export async function GET(req: NextRequest) {
         if (ws === runs[0]) Object.assign(out, err)
         else out[ws] = err
       }
+    }
+    // Bot drafts unsent 24 h / 48 h: a push to the lead's owner (lib/draftwait.ts).
+    // Covers both desks in one pass, so only the cron (or a dry run) does it.
+    if (cron || dry) {
+      try { out.draftWait = await runDraftWaitAlerts(now ?? new Date(), { dryRun: dry }) }
+      catch (e) { console.error('[opp-alerts] draft wait failed:', e); out.draftWait = { error: e instanceof Error ? e.message : String(e) } }
     }
     // The owner's evening email (lib/ownerdigest.ts): from 20:00 PKT, once per
     // desk per day. `?digest=preview` on a dry run builds it whatever the hour.
