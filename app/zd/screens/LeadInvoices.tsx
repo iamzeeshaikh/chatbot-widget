@@ -304,7 +304,7 @@ function Builder({ leadId, startId, contactsHidden, onClose, onList, onLinkChang
   const [ask, setAsk] = useState<Ask | null>(null)
   const [deposit, setDeposit] = useState('')
   /** The payer link PayPal returned for the invoice just sent. */
-  const [payLink, setPayLink] = useState<{ number: string; url: string } | null>(null)
+  const [payLink, setPayLink] = useState<{ number: string; url: string; scheduledFor?: string | null } | null>(null)
   const [wordmark, setWordmark] = useState(false)
   const [logoOk, setLogoOk] = useState(true)
   const api = `/api/leads/${encodeURIComponent(leadId)}/invoices`
@@ -389,8 +389,13 @@ function Builder({ leadId, startId, contactsHidden, onClose, onList, onLinkChang
       }
       setAsk(null)
       const how = j.oneLine ? ' as a one-line invoice' : j.simplified ? ` in a simplified layout (PayPal refused the original: ${j.refusal}); the total is the same` : ''
-      setMsg({ ok: true, text: `Sent through PayPal as invoice ${j.paypalNumber}${how}. The payer link is saved on the lead; payment will be recorded by itself.` })
-      setPayLink({ number: String(j.paypalNumber ?? ''), url: typeof j.link === 'string' ? j.link : '' })
+      // PayPal's own answer after the send. SCHEDULED means the customer has
+      // no email yet, so it is never called sent.
+      const sendsOn = j.scheduled ? (typeof j.sendsOn === 'string' && j.sendsOn ? dateLabel(j.sendsOn) : 'its invoice date') : null
+      setMsg(sendsOn
+        ? { ok: false, text: `PayPal has SCHEDULED invoice ${j.paypalNumber}${how}, it has not emailed the customer. PayPal will send it on ${sendsOn}. If the customer is waiting, share the payment link below yourself. The link is saved on the lead; payment will be recorded by itself.` }
+        : { ok: true, text: `Sent through PayPal as invoice ${j.paypalNumber}${how}. The payer link is saved on the lead; payment will be recorded by itself.` })
+      setPayLink({ number: String(j.paypalNumber ?? ''), url: typeof j.link === 'string' ? j.link : '', scheduledFor: sendsOn })
       onLinkChanged()
     } catch { setMsg({ ok: false, text: 'PayPal did not take the invoice.' }) } finally { setBusy(false) }
   }
@@ -533,7 +538,9 @@ function Builder({ leadId, startId, contactsHidden, onClose, onList, onLinkChang
 
         {payLink && (
           <div className="rounded-lg border border-[#b7dfcf] bg-[#edf8f4] px-3 py-3 space-y-2">
-            <p className="font-medium text-[#038153]">PayPal invoice {payLink.number} is with the customer.</p>
+            {payLink.scheduledFor
+              ? <p className="font-medium text-[#ad5918]">PayPal invoice {payLink.number} is scheduled (PayPal sends it on {payLink.scheduledFor}). The customer has no email yet.</p>
+              : <p className="font-medium text-[#038153]">PayPal invoice {payLink.number} is with the customer.</p>}
             {payLink.url && !contactsHidden ? (
               <>
                 <label className={LABEL} htmlFor="zd-inv-paylink">Payment link</label>

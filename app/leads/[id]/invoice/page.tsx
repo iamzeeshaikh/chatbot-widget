@@ -106,7 +106,12 @@ export default function InvoicePage() {
         return
       }
       const how = j.oneLine ? ' as a one-line invoice' : j.simplified ? ` in a simplified layout (PayPal refused the original: ${j.refusal}); the total is the same` : ''
-      setMsg({ ok: true, text: `Sent through PayPal as invoice ${j.paypalNumber}${how}. The payer link is saved on the lead; payment will be recorded by itself.` })
+      // PayPal's own answer after the send. SCHEDULED means the customer has
+      // no email yet, so it is never called sent.
+      const sendsOn = j.scheduled ? (typeof j.sendsOn === 'string' && j.sendsOn ? dateLabel(j.sendsOn) : 'its invoice date') : null
+      setMsg(sendsOn
+        ? { ok: false, text: `PayPal has SCHEDULED invoice ${j.paypalNumber}${how}, it has not emailed the customer. PayPal will send it on ${sendsOn}. If the customer is waiting, share the payment link from the lead yourself. The link is saved on the lead; payment will be recorded by itself.` }
+        : { ok: true, text: `Sent through PayPal as invoice ${j.paypalNumber}${how}. The payer link is saved on the lead; payment will be recorded by itself.` })
     } catch { setMsg({ ok: false, text: 'PayPal did not take the invoice.' }) } finally { setBusy(false) }
   }
 

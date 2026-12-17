@@ -165,7 +165,7 @@ export async function gbpPkrOn(day: string): Promise<number | null> {
 export interface NewPpInvoice {
   number?: string
   currency: string
-  date: string            // YYYY-MM-DD
+  date: string            // YYYY-MM-DD; never later than PayPal's today (paypalDates in lib/invoicestate.ts) or PayPal schedules instead of sending
   dueDate?: string
   recipient: { email: string; name: string; company: string; address: string; phone: string }
   shipTo?: { name: string; company: string; address: string } | null
@@ -207,11 +207,21 @@ export async function createDraft(i: NewPpInvoice, shape: Shape = 'normal'): Pro
   return { id, number: r.json?.detail?.invoice_number ?? i.number ?? '' }
 }
 
-/** Send a draft: PayPal emails the customer. Returns the payer link. */
-export async function sendInvoice(id: string): Promise<string> {
+/**
+ * Send a draft and say what PayPal did with it. PayPal emails the customer at
+ * once only when the invoice date is today or earlier for PayPal; a date in
+ * its future makes the same call SCHEDULE the invoice instead (no email until
+ * that day). So the status is read back, never assumed: `status` is PayPal's
+ * own (SENT, or SCHEDULED with `date` the day it will go out). Ported from
+ * WizPack 131c655 (2026-12-18).
+ */
+export async function sendInvoice(id: string): Promise<{ link: string; status: string; date: string }> {
   await call('POST', `/v2/invoicing/invoices/${encodeURIComponent(id)}/send`, { send_to_invoicer: true, send_to_recipient: true })
-  const d = await get<{ detail?: { metadata?: { recipient_view_url?: string } } }>(`/v2/invoicing/invoices/${encodeURIComponent(id)}`)
-  return d.detail?.metadata?.recipient_view_url ?? `https://www.paypal.com/invoice/p/#${shortCode(id)}`
+  const d = await get<{ status?: string; detail?: { invoice_date?: string; metadata?: { recipient_view_url?: string } } }>(`/v2/invoicing/invoices/${encodeURIComponent(id)}`)
+  return {
+    link: d.detail?.metadata?.recipient_view_url ?? `https://www.paypal.com/invoice/p/#${shortCode(id)}`,
+    status: String(d.status ?? ''), date: String(d.detail?.invoice_date ?? ''),
+  }
 }
 
 /** Delete a DRAFT (tests, or an agent changing their mind before sending). */
