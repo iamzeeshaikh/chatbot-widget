@@ -21,6 +21,7 @@ import {
 } from 'lucide-react'
 import { parseAttachment, isImageMime } from '@/lib/attachment'
 import { LEAD_TRACKED_SITES, WORKSPACE_LABEL, hasFeature, type Workspace } from '@/lib/workspaces'
+import { missedCallsApply } from '@/lib/missedcallcore'
 import { canUseCosting } from '@/lib/costing'
 import { canSeeGrowth } from '@/lib/salescore'
 import { isBotOffBySchedule, isBotOffByScheduleForWorkspace } from '@/lib/botschedule'
@@ -2476,6 +2477,8 @@ export default function Dashboard() {
   // Lost leads to win back (packaging only). Own-leads-only members get it
   // too — /api/lost narrows them to their own Lost leads.
   const canLost = hasFeature(team, 'lost')
+  // Missed calls (packaging + ZeeDesk; never sports, which has 'calls' too).
+  const canMissedCalls = missedCallsApply(team)
   const showFirstResponse = hasFeature(team, 'quotebot')
   // The product is a chat inbox, a pipeline, tasks and email now, so the old
   // "Chat Widget" undersold it. Confirmed with the user before changing.
@@ -2747,6 +2750,12 @@ export default function Dashboard() {
               <span className="truncate">WhatsApp</span>
               <span className={`${NAV_COUNT} ${waWaitingCount > 0 ? 'bg-green-600 text-white' : 'bg-gray-100 text-gray-500'}`}>{!countsReady ? '…' : waWaitingCount > 999 ? '999+' : waWaitingCount}</span>
             </a>
+          )}
+          {canMissedCalls && (
+            // Every unanswered call of the last 60 days (lib/missedcalls.ts).
+            // Text only, no count, so nothing in the bar moves when it loads.
+            <a href="/calls" onClick={(e) => { if (!e.metaKey && !e.ctrlKey && !e.shiftKey) { e.preventDefault(); navigateTo('/calls') } }}
+              className={`${NAV_TAB} ${NAV_TAB_OFF}`} title="Calls nobody answered, and whether anyone called back">Missed calls</a>
           )}
           {/* Billing is the month's revenue view and it carries the CSV export
               of every lead — an owner's page, not an agent's. Admins only here,

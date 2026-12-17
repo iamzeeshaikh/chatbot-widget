@@ -15,10 +15,11 @@ import {
   LayoutDashboard, MessageSquare, Users, Inbox, KanbanSquare, CheckSquare, BarChart3, UserCog, LogOut, Volume2, VolumeX, Bell, BellOff,
   Paperclip, Send, Search, UserRound, Globe, Monitor, MapPin, Clock, FileText, X, ChevronRight, Contact, CircleDollarSign, Undo2,
   Bot, BotOff, UserCheck, Network, LogIn, Eye,
-  Tally5, MailCheck, GraduationCap, Target, Hammer, Calculator,
+  Tally5, MailCheck, GraduationCap, Target, Hammer, Calculator, PhoneMissed,
 } from 'lucide-react'
 import { parseAttachment, isImageMime } from '@/lib/attachment'
 import { hasFeature } from '@/lib/workspaces'
+import { missedCallsApply } from '@/lib/missedcallcore'
 import { canUseCosting } from '@/lib/costing'
 import { dateDividerLabel, formatDateTime, formatTime, timeAgo } from '@/lib/datetime'
 import { chatDing, replyDing, visitorDing, unlockSound } from './sound'
@@ -32,6 +33,7 @@ import LeadRecord from './screens/LeadRecord'
 import Pipeline from './screens/Pipeline'
 import Tasks from './screens/Tasks'
 import Lost from './screens/Lost'
+import MissedCalls from './screens/MissedCalls'
 import InboxScreen from './screens/Inbox'
 import Reports from './screens/Reports'
 import Sales from './screens/Sales'
@@ -61,9 +63,9 @@ interface VisitorDetail {
 
 interface TeamAgent { email: string; online: boolean; lastSeen: string | null }
 
-type Section = 'home' | 'chats' | 'visitors' | 'leads' | 'inbox' | 'pipeline' | 'tasks' | 'lost' | 'reports' | 'sales' | 'opportunities' | 'jobs' | 'job' | 'leadcount' | 'followups' | 'lessons' | 'costing' | 'team' | 'lead'
+type Section = 'home' | 'chats' | 'visitors' | 'leads' | 'inbox' | 'calls' | 'pipeline' | 'tasks' | 'lost' | 'reports' | 'sales' | 'opportunities' | 'jobs' | 'job' | 'leadcount' | 'followups' | 'lessons' | 'costing' | 'team' | 'lead'
 type View = 'unassigned' | 'mine' | 'all' | 'live'
-const SECTIONS: readonly Section[] = ['home', 'chats', 'visitors', 'leads', 'inbox', 'pipeline', 'tasks', 'lost', 'reports', 'sales', 'opportunities', 'jobs', 'leadcount', 'followups', 'lessons', 'costing', 'team']
+const SECTIONS: readonly Section[] = ['home', 'chats', 'visitors', 'leads', 'inbox', 'calls', 'pipeline', 'tasks', 'lost', 'reports', 'sales', 'opportunities', 'jobs', 'leadcount', 'followups', 'lessons', 'costing', 'team']
 
 /** The site's own icon beside its name; nothing at all when it will not load. */
 function SiteIcon({ siteId }: { siteId: string }) {
@@ -722,6 +724,7 @@ export default function ZdApp() {
         {hasFeature(ws, 'email') && <RailButton href="#inbox" icon={<Inbox size={20} />} text="Inbox" active={section === 'inbox'} onClick={() => setSection('inbox')}
           label={counts.unread || counts.wa ? `Inbox: ${counts.unread} unread customer email${counts.unread === 1 ? '' : 's'}, ${counts.wa} WhatsApp conversation${counts.wa === 1 ? '' : 's'} waiting on a reply` : 'Inbox'}
           badge={counts.unread} badge2={hasFeature(ws, 'whatsapp') ? counts.wa : 0} />}
+        {missedCallsApply(ws) && <RailButton href="#calls" icon={<PhoneMissed size={20} />} label="Missed calls: calls nobody answered, and whether anyone called back" text="Missed" active={section === 'calls'} onClick={() => setSection('calls')} />}
         {hasFeature(ws, 'pipeline') && <RailButton href="#pipeline" icon={<KanbanSquare size={20} />} label="Pipeline" text="Pipeline" active={section === 'pipeline'} onClick={() => setSection('pipeline')} />}
         {hasFeature(ws, 'tasks') && <RailButton href="#tasks" icon={<CheckSquare size={20} />} text="Tasks" active={section === 'tasks'} onClick={() => setSection('tasks')}
           label={counts.tasks ? `Tasks: ${counts.overdue} overdue, ${counts.tasks - counts.overdue} due today` : 'Tasks: nothing due'}
@@ -1097,6 +1100,7 @@ export default function ZdApp() {
 
       {section === 'lead' && leadId && <LeadRecord key={leadId} me={me} recordId={leadId} openLead={openLead} openChat={openChatFromScreen} onBack={() => { if (backTo.current === 'job' && backJob.current) window.location.hash = `job/${encodeURIComponent(backJob.current)}`; else setSection(backTo.current) }} />}
       {section === 'inbox' && hasFeature(ws, 'email') && <InboxScreen {...screen} />}
+      {section === 'calls' && missedCallsApply(ws) && <MissedCalls {...screen} />}
       {section === 'pipeline' && hasFeature(ws, 'pipeline') && <Pipeline {...screen} />}
       {section === 'tasks' && hasFeature(ws, 'tasks') && <Tasks {...screen} />}
       {section === 'lost' && hasFeature(ws, 'lost') && <Lost {...screen} />}
