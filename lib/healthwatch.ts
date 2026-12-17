@@ -16,6 +16,8 @@
 //                  keeps one out of every reply; this is for the day it fails)
 //   • ppnumber     PayPal's own next invoice number is a test number, and the
 //                  reset that puts it back on the real series did not work
+//   • nothinghidden the "nothing hidden" watchman (lib/nothinghidden.ts) has not
+//                  stored a run for 45 minutes; it should every 15
 //
 // An alert is claimed in the ledger before it is sent, and not repeated for the
 // same problem for six hours.
@@ -30,6 +32,7 @@ import { formatDateTime } from './datetime'
 import { HARDCODED_ACCOUNTS } from './auth'
 import { priceIn } from './botprice'
 import { paypalConfigured, restoreNumberSeries } from './paypalapi'
+import { NH_RUN_ROLE, NH_WORKSPACES, nhSession } from './nothinghiddencore'
 
 export const CRM_HEALTH_ALERT_ROLE = 'crm_health_alert'
 export const HEALTH_ALERT_SESSION = 'zeeops-crm-health'
@@ -40,6 +43,7 @@ const DUP_WINDOW_MS = 3 * HOUR
 const RUNAWAY_PER_HOUR = 400
 const PAUSED_FOR_MS = 45 * 60_000
 const SWEEP_STALE_MS = 20 * 60_000
+const NH_STALE_MS = 45 * 60_000
 /** Who hears about it: the mailbox the owner reads, and where it is sent from. */
 const ALERT_FROM = 'dev@zeecustomboxes.com'
 const ALERT_TO = ['dev@zeecustomboxes.com', 'shanimazhar82@gmail.com']
@@ -204,6 +208,27 @@ async function inspect(now: number): Promise<Problem[]> {
       },
     })
   }
+  // The "nothing hidden" watchman itself (cron every 15 minutes). A watchman
+  // that stopped would leave every hidden record hidden again, silently.
+  for (const ws of NH_WORKSPACES) {
+    const { data: nh } = await supabase
+      .from('chat_logs')
+      .select('created_at')
+      .eq('site_id', REMINDER_SITE)
+      .eq('session_id', nhSession(ws))
+      .eq('role', NH_RUN_ROLE)
+      .order('created_at', { ascending: false })
+      .limit(1)
+    const lastNh = nh?.[0]?.created_at ? utcMs(nh[0].created_at) : 0
+    if (lastNh && now - lastNh > NH_STALE_MS) {
+      problems.push({
+        key: `nothinghidden:${ws}`,
+        title: `The "nothing hidden" check has stopped (${ws === 'zeedesk' ? 'ZeeDesk' : 'packaging'})`,
+        body: `The check that every stored enquiry is on a screen last ran ${Math.round((now - lastNh) / 60_000)} minutes ago; it should run every 15. Until it runs again, a lead or reply that no list shows would go unnoticed.`,
+      })
+    }
+  }
+
   // A bot that told a visitor a price. Every reply is checked before it is
   // shown, so a hit here means that check was bypassed or has a blind spot.
   const { data: said } = await supabase
