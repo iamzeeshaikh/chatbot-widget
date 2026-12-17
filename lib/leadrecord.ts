@@ -23,7 +23,7 @@ import { canSeeAllLeads, visibleToMember } from './teamlead'
 import { isOwnLeadsOnly, ownedSessions } from './ownleads'
 import { getAssignment } from './assignment'
 import { digitsOnly, samePhone } from './identity'
-import { workspaceSites, hasFeature, type WorkspaceFeature, defaultOwnerForSite } from './workspaces'
+import { workspaceSites, hasFeature, type WorkspaceFeature, defaultOwnerForSite, siteWorkspace } from './workspaces'
 import {
   CRM_STAGE_ROLE, CRM_NOTE_ROLE, CRM_FIELD_ROLE, CRM_VALUE_ROLE,
   parseCrmStage, parseCrmNote, parseCrmField, parseCrmValue,
@@ -44,7 +44,8 @@ import { googleConfig } from './gmail'
 
 import { CRM_NOT_A_LEAD_ROLE } from './crm'
 import { phoneKey } from './identity'
-import { parseCall, callDurationLabel, type CallEntry } from './call'
+import { parseCall, callDurationLabel, isManualCallOutcome, MANUAL_CALL_OUTCOMES, type CallEntry } from './call'
+import { MISSED_CALL_STATUS, MISSED_WINDOW_DAYS, missedCallsApply, openMissedCall } from './missedcallcore'
 import { parseWaMessage, waDeliveryLabel, waErrorHint, isBotWaRow, type WaMessage } from './whatsapp'
 import {
   CRM_EMAIL_IN_ROLE, CRM_EMAIL_READ_ROLE, parseCrmEmailIn, parseCrmEmailRead,
@@ -146,6 +147,9 @@ export interface LeadRecord {
   firstSeenAt: string | null
   lastActivityAt: string | null
   lastContactedAt: string | null
+  /** Packaging + ZeeDesk: the newest unanswered inbound call (last 60 days)
+   *  nobody has called back yet — placing a call or "Log a call" clears it. */
+  missedCall?: { at: string; kind: 'missed' | 'voicemail' } | null
   /** When the customer last emailed back, if ever. */
   lastReplyAt: string | null
   /** Replies nobody has opened yet — what makes a lead "waiting on us". */
@@ -881,7 +885,9 @@ export async function loadLeadRecord(member: Member, id: string): Promise<LeadRe
     // message — it is us reaching the customer.
     // A voicemail is the customer reaching US, so it is deliberately not an
     // outbound touch — the same rule an inbound email follows.
-    if (answered && c.status !== 'voicemail' && !c.status.startsWith('inbound')) {
+    // A call logged by hand ("Log a call") is our outreach whatever happened
+    // on it — the agent rang the customer from their own phone.
+    if ((answered || c.manual) && c.status !== 'voicemail' && !c.status.startsWith('inbound') && c.direction !== 'inbound') {
       outboundAt.push(at)
       if (!lastContactedAt || at > lastContactedAt) lastContactedAt = at
     }
@@ -1032,6 +1038,12 @@ export async function loadLeadRecord(member: Member, id: string): Promise<LeadRe
     firstSeenAt,
     lastActivityAt,
     lastContactedAt,
+    missedCall: (() => {
+      if (!missedCallsApply(siteWorkspace(siteId))) return null
+      const m = openMissedCall([...calls.values()], Date.now() - MISSED_WINDOW_DAYS * 86_400_000)
+      const at = m ? asUtcIso(m.at) : null
+      return m && at ? { at, kind: m.status === 'voicemail' ? 'voicemail' as const : 'missed' as const } : null
+    })(),
     lastReplyAt,
     unreadReplies,
     country: visRes.data?.country ?? null,
@@ -1129,6 +1141,9 @@ function hideContacts(rec: LeadRecord, payLinks: string[] = []): LeadRecord {
       actor: scrub(e.actor) ?? '',
       title: scrub(e.title) ?? '',
       body: e.body === undefined ? undefined : (scrub(e.body) ?? ''),
+      // A logged call's note is free text an agent typed; the dialled number
+      // on a missed call is OUR line, but masked anyway (fails closed).
+      call: e.call && { ...e.call, ...(e.call.note ? { note: scrub(e.call.note) ?? '' } : {}), ...(e.call.to ? { to: '' } : {}) },
       email: e.email && {
         ...e.email,
         to: HIDDEN_EMAIL,
@@ -1200,12 +1215,22 @@ function foldCall(prev: CallEntry | undefined, c: CallEntry): CallEntry {
 function callEventShape(c: CallEntry): Pick<TimelineEvent, 'kind' | 'group' | 'actor' | 'title' | 'call'> {
   const len = callDurationLabel(c.duration)
   const answered = (c.duration ?? 0) > 0
+  if (c.manual) {
+    // Logged by hand on the lead ("Log a call"): the agent's own phone.
+    const what = isManualCallOutcome(c.status) ? MANUAL_CALL_OUTCOMES[c.status] : 'Call'
+    return {
+      kind: 'call', group: 'messages', actor: AGENT_LABEL(c.by),
+      title: `${c.direction === 'inbound' ? 'Call from the customer' : 'Called'} — ${what.toLowerCase()}${len ? `, ${len}` : ''} (logged)${c.note ? `: ${c.note}` : ''}`,
+      call: c,
+    }
+  }
   return {
     kind: 'call', group: 'messages',
     // 'voicemail' and 'inbound' are the customer reaching US; everything
     // else is a call an agent placed.
     actor: c.status === 'voicemail' || c.status.startsWith('inbound') ? 'Customer' : AGENT_LABEL(c.by),
     title: c.status === 'voicemail' ? `Voicemail${len ? ` — ${len}` : ''}`
+      : c.status === MISSED_CALL_STATUS ? 'Missed call — nobody answered, no message left. Call back.'
       : c.status === 'inbound_whatsapp' ? `WhatsApp call${len ? ` — ${len}` : ''}`
       : c.status === 'inbound' ? `Incoming call${len ? ` — ${len}` : ''}`
       : c.status === 'ringing' ? 'Calling…'

@@ -5,6 +5,7 @@ import { memberByEmail } from '@/lib/auth'
 import { guardLeadAccess, writeControlRow, leadPhone } from '@/lib/leadrecord'
 import { CRM_CALL_ROLE } from '@/lib/crm'
 import { recordAttrs } from '@/lib/callrecording'
+import { closeCallbackTasks } from '@/lib/missedcall'
 
 export const dynamic = 'force-dynamic'
 
@@ -89,6 +90,9 @@ export async function POST(req: NextRequest) {
         sid, by: member.email, at: new Date().toISOString(), status: 'ringing', via: 'browser',
       }),
     })
+    // A callback: closes this lead's open missed-call tasks (packaging +
+    // ZeeDesk only; a no-op on a sports lead).
+    await closeCallbackTasks(leadId, access.siteId, member.email)
   }
 
   const origin = `${proto}://${host}`

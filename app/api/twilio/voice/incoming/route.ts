@@ -7,6 +7,7 @@ import type { Workspace } from '@/lib/workspaces'
 import { voicemailTwiml } from '@/lib/voicemail'
 import { recordAttrs, RECORDING_NOTICE } from '@/lib/callrecording'
 import { HARDCODED_ACCOUNTS } from '@/lib/auth'
+import { fileMissedCall } from '@/lib/missedcall'
 
 export const dynamic = 'force-dynamic'
 
@@ -93,6 +94,10 @@ export async function POST(req: NextRequest) {
   // only — exactly as it behaved before the softphone existed.
   const agents = voiceTokenConfig() ? await ringableAgents(workspace) : []
   if (agents.length === 0) {
+    // Nobody to ring: the call is already a missed one, voicemail or not.
+    // Packaging + ZeeDesk only — fileMissedCall refuses a sports number.
+    await fileMissedCall({ caller, called: params.To || '', callSid: params.CallSid ?? '' })
+      .catch((e) => console.error('[missed-call] incoming', e))
     return xml(`<Response>${voicemailTwiml(origin, caller, params.To || req.nextUrl.searchParams.get('to') || '')}</Response>`)
   }
 

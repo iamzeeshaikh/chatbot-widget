@@ -61,8 +61,11 @@ export function isCheckoutLeadMessage(message: string | null | undefined): boole
 export const CALL_LEAD_MESSAGE = 'Called the phone line and spoke to the team.'
 export const WHATSAPP_CALL_LEAD_MESSAGE = 'Called on WhatsApp and spoke to the team.'
 export const VOICEMAIL_LEAD_MESSAGE = 'Voicemail — the caller left a message on the phone line.'
+/** A call nobody answered and no message was left on (lib/missedcall.ts,
+ *  packaging + ZeeDesk only). Still a 'call' lead for the source badge. */
+export const MISSED_CALL_LEAD_MESSAGE = 'Missed call — the caller rang the phone line, nobody answered and no message was left. Please call back.'
 
-const CALL_LEAD_OPENINGS = [CALL_LEAD_MESSAGE, WHATSAPP_CALL_LEAD_MESSAGE, VOICEMAIL_LEAD_MESSAGE]
+const CALL_LEAD_OPENINGS = [CALL_LEAD_MESSAGE, WHATSAPP_CALL_LEAD_MESSAGE, VOICEMAIL_LEAD_MESSAGE, MISSED_CALL_LEAD_MESSAGE]
 
 export function isCallLeadMessage(message: string | null | undefined): boolean {
   if (!isQuoteLeadMessage(message)) return false

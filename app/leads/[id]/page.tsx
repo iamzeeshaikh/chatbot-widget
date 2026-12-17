@@ -40,6 +40,7 @@ import AskOps from '@/app/components/AskOps'
 import LeadTierControl from './LeadTier'
 import LeadPriorityControl from './LeadPriority'
 import MissedPinBanner from './MissedPin'
+import LogCall from './LogCall'
 import Tasks, { type TaskDraft } from './Tasks'
 import Invoices from './Invoices'
 import Invoice, { PaymentLink } from './Invoice'
@@ -69,6 +70,8 @@ export default function LeadRecordPage() {
   // The 2026-10-13 additions (Price sent, invoices page, payment-link card,
   // jobs) are the packaging team's; a sports record stays as it was.
   const isPackagingLead = !!record && siteWorkspace(record.siteId) === 'packaging'
+  // Log a call + the missed-call line: packaging and ZeeDesk leads, never sports.
+  const canLogCall = !!record && !!siteWorkspace(record.siteId) && siteWorkspace(record.siteId) !== 'sports'
   const [markingRead, setMarkingRead] = useState(false)
   const [status, setStatus] = useState<'loading' | 'ok' | 'forbidden' | 'missing' | 'error'>('loading')
   const [me, setMe] = useState('')
@@ -649,6 +652,7 @@ export default function LeadRecordPage() {
             {callError && (
               <p role="alert" className="px-3 pb-2 text-[11px] text-red-700">{callError}</p>
             )}
+            {canLogCall && <LogCall key={record.id} leadId={id} missedCall={record.missedCall} onLogged={load} />}
             {/* Whether this number is even on WhatsApp. Meta offers no way to
                 test that without messaging, so the wording never claims more
                 than the evidence supports — and the Check button asks Twilio

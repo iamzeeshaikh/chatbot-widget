@@ -30,6 +30,28 @@ export interface CallEntry {
   /** Set on a voicemail — the recording, fetched back through our own endpoint
    *  because Twilio's media URL needs the account's credentials. */
   recordingSid?: string
+  /** A call the agent made or took on their own phone and logged by hand
+   *  ("Log a call" on the lead). `sid` is `manual-…`, `by` the agent, and the
+   *  status one of MANUAL_CALL_OUTCOMES — never 'inbound…' or 'voicemail', so
+   *  every "has a person answered?" reader counts it as the agent's call. */
+  manual?: boolean
+  direction?: 'outbound' | 'inbound'
+  note?: string
+  /** An inbound missed call: the business number the customer dialled. */
+  to?: string
+}
+
+/** What happened on a logged call. The keys are the stored status. */
+export const MANUAL_CALL_OUTCOMES = {
+  talked: 'Talked',
+  'no-answer': 'No answer',
+  'left-voicemail': 'Left a voicemail',
+  busy: 'Busy',
+  'wrong-number': 'Wrong number',
+} as const
+export type ManualCallOutcome = keyof typeof MANUAL_CALL_OUTCOMES
+export function isManualCallOutcome(v: unknown): v is ManualCallOutcome {
+  return typeof v === 'string' && Object.prototype.hasOwnProperty.call(MANUAL_CALL_OUTCOMES, v)
 }
 
 export function parseCall(message: string | null | undefined): CallEntry | null {
@@ -44,6 +66,12 @@ export function parseCall(message: string | null | undefined): CallEntry | null 
       status: typeof o.status === 'string' ? o.status : '',
       duration: typeof o.duration === 'number' ? o.duration : undefined,
       recordingSid: typeof o.recordingSid === 'string' && o.recordingSid ? o.recordingSid : undefined,
+      ...(typeof o.to === 'string' && o.to ? { to: o.to } : {}),
+      ...(o.manual === true ? {
+        manual: true,
+        direction: o.direction === 'inbound' ? 'inbound' as const : 'outbound' as const,
+        note: typeof o.note === 'string' && o.note ? o.note : undefined,
+      } : {}),
     }
   } catch {
     return null
