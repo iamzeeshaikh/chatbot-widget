@@ -553,12 +553,28 @@ searches are paged now (`searchIntakeMessageIds`); a single 500-id page cut back
 The sports inbox's Spam is read by its mirror (`lib/emailsweep.ts`) through
 `lib/spamgate.ts`, the same question in general words.
 
+### "Off for new leads" (packaging + ZeeDesk, 18 Dec 2026)
+Replaces the hard-coded `AGENTS_AWAY` map in `lib/quotebot.ts` with the same meaning:
+an agent who is off gets no NEW lead dealt by the quote bot until the end time an
+admin set (or until switched back); their existing leads stay theirs and everyone else
+keeps the usual even daily split. Rules in `lib/agentoffcore.ts` (pure,
+`npm run test:agentoff`, which pins the pick to the old code on fixtures), storage in
+`lib/agentoff.ts`: `crm_agent_off` rows (in `CRM_ROLES`) on the reserved `zeeops-crm`
+site, session `zeeops-crm-agent-off`, newest per agent wins. A failed read = nobody off
+(the old default), logged. `/api/admin/agent-off` — admins only, only their own
+workspace's bot agents (`botAgentsFor`), 403 for sports. UI: the packaging Members page
+(`app/members/NewLeadsSwitch.tsx`) and ZeeDesk Team → People (`app/zd/NewLeadsSwitch.tsx`).
+"Move their open leads" (`lib/agentoffmove.ts`) is admin-triggered only: a dry preview
+(count + per-receiver split), then a confirm that writes ordinary `assignment` rows
+(+ a CRM note) in `BULK_CONCURRENCY` waves to the other bot agents taking new leads.
+Tasks do not follow (same as the owner route). No teams, presence or online-first logic.
+
 ### "Missed — reply now" pin (16 Dec 2026)
 A lead ZeeOps filed late (a Bcc'd enquiry, a Spam-folder email found days on) keeps
 its real `created_at` — billing months hang on it — so a date sort buries it. An admin
 pins it: `POST /api/leads/<id>/missed` (`lib/missedlead.ts`) writes a `crm_missed` row,
 gives the lead an owner if it has none (the quote bot's late-lead owner, skipping
-`AGENTS_AWAY`), opens an `urgent` task (sorts above every other task in its group) and
+anyone switched off for new leads), opens an `urgent` task (sorts above every other task in its group) and
 pushes the owner. The Overview leads table (and ZeeDesk's list) puts pinned leads first
 whatever the date filter, red row + badge. The pin **clears itself on read** once any
 `crm_email` goes out after it (`pinStillOpen`); "Answered elsewhere — clear" on the
