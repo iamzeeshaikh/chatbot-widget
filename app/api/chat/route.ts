@@ -14,7 +14,7 @@ import { isTestSubmission } from '@/lib/quoteintake'
 import { isBotEnabled, BOT_OFF_ACK_MESSAGE } from '@/lib/botflag'
 import { getBlockedIps, requestIp } from '@/lib/blocklist'
 import { sendPushToWorkspace } from '@/lib/push'
-import { siteWorkspace, isRetiredLeadSite } from '@/lib/workspaces'
+import { siteWorkspace, workspaceKind, isRetiredLeadSite } from '@/lib/workspaces'
 import { isVisitorSessionId, existingSessionSite } from '@/lib/visitorgate'
 
 export const maxDuration = 30
@@ -271,11 +271,14 @@ export async function POST(req: NextRequest) {
           const allMessages = [...history, { role: 'assistant', content: reply }]
           const fields = await extractLeadFields(allMessages)
           const score = Object.values(fields).filter((v) => v !== null).length
-          // Packaging: a chat that gives an email IS a lead for the quote bot,
-          // which reads only the `leads` table (lib/chatleads.ts has the
-          // story). The seven-field rule below stays for every other
-          // workspace, so sports is untouched.
-          if (siteWorkspace(siteId) === 'packaging') {
+          // Packaging and ZeeDesk: a chat that gives an email IS a lead for
+          // the quote bot, which reads only the `leads` table (lib/chatleads.ts
+          // has the story). ZeeDesk joined 2026-12-18 (owner OK): its chats
+          // fell to the seven-field rule, so 0 of 10 December chat leads ever
+          // reached its email assistant. The seven-field rule below stays for
+          // sports alone, so sports is untouched.
+          const chatWs = siteWorkspace(siteId)
+          if (chatWs && workspaceKind(chatWs) === 'packaging') {
             const typed = history.filter((m) => m.role === 'user').map((m) => m.content).join('\n')
             const email = (fields.email && isValidEmail(fields.email) ? fields.email.trim().toLowerCase() : null)
               ?? extractEmail(typed)

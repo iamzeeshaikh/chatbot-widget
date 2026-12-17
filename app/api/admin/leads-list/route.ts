@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { defaultOwnerForSite, siteWorkspace, hasFeature } from '@/lib/workspaces'
+import { defaultOwnerForSite, siteWorkspace, workspaceKind, hasFeature } from '@/lib/workspaces'
 import { firstResponses } from '@/lib/firstresponse'
 import { loadAgentSignatures } from '@/lib/signature'
 import { quoteSessionId } from '@/lib/quoteintake'
@@ -299,12 +299,13 @@ export async function GET(req: NextRequest) {
   }
   for (const l of merged as Array<Record<string, unknown>>) {
     const own = stageOf[sessionForLead(l as { id: string; session_id?: string | null })]
-    // Packaging only: a chat lead also has a `leads` row, and the quote bot
-    // works that row's quote-<id> record — so its "Contacted" lives there, not
-    // on the chat session this list resolves the lead to. The newer of the two
-    // wins. Sports is left exactly as it was.
+    // Packaging and ZeeDesk: a chat lead also has a `leads` row, and the quote
+    // bot works that row's quote-<id> record — so its "Contacted" lives there,
+    // not on the chat session this list resolves the lead to. The newer of
+    // the two wins. Sports is left exactly as it was.
     const qid = typeof l.id === 'string' && !l.id.startsWith('cap-') ? quoteSessionId(l.id) : null
-    const viaQuote = qid && l.session_id && siteWorkspace(String(l.site_id ?? '')) === 'packaging' ? stageOf[qid] : undefined
+    const lws = siteWorkspace(String(l.site_id ?? ''))
+    const viaQuote = qid && l.session_id && lws && workspaceKind(lws) === 'packaging' ? stageOf[qid] : undefined
     const pick = own && viaQuote ? (viaQuote.at > own.at ? viaQuote : own) : (own ?? viaQuote)
     l.stage = pick?.stage ?? 'new'
   }
