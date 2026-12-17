@@ -37,6 +37,7 @@ import { supabase, fetchAllPages, fetchAllPagesSerial, warnIfCapped } from './su
 import { isUkSite } from './metawa'
 import { recentIntakeLags } from './intakelag'
 import { workspaceSites, hasFeature, siteWorkspace, type Workspace } from './workspaces'
+import { loadAgentOffSafe, isOffAt, orderBotCandidates, type AgentOffEntry } from './agentoff'
 import { quoteSessionId, leadSource, isMerchantTestOrder } from './quoteintake'
 import { leadRecipient, writeControlRow, markThreadRepliesRead } from './leadrecord'
 import { notALeadSessions, parseNotALead } from './notalead'
@@ -107,16 +108,19 @@ export const BOT_AGENTS = [
 ] as const
 
 /**
- * Agents on leave: no NEW lead is dealt to them until the time given (UTC).
- * Leads they already hold stay theirs. Owner 2026-12-10: Steve (Saifullah) is
- * away for two days, new leads go to Samir and Mark only.
+ * Agents off for new leads: no NEW lead is dealt to them until the time an
+ * admin set (or until switched back). Leads they already hold stay theirs.
+ * Owner 2026-12-10 started this as a hard-coded map for Steve's two days
+ * away; since 2026-12-18 admins flip it on the Members / Team screen
+ * (lib/agentoff.ts, `crm_agent_off` rows). `off` is the folded switch map
+ * (loadAgentOff); with no rows nobody is away, exactly as before.
  */
-export const AGENTS_AWAY: Record<string, string> = {
-  'stevehayes@shopcardboardboxes.com': '2026-12-13T01:00:00Z', // 6:00 am PKT on 13 Dec (owner 12-10)
+export function isAway(agent: string, now: Date = new Date(), off: ReadonlyMap<string, AgentOffEntry> = new Map()): boolean {
+  return isOffAt(off, agent, now)
 }
-export function isAway(agent: string, now: Date = new Date()): boolean {
-  const until = AGENTS_AWAY[agent]
-  return !!until && now.getTime() < Date.parse(until)
+/** The bot agents of one workspace (packaging or ZeeDesk); none for any other. */
+export function botAgentsFor(ws: Workspace): readonly string[] {
+  return BOT_TEAMS.find((t) => t.workspace === ws)?.agents ?? []
 }
 
 /**
@@ -449,6 +453,8 @@ export async function runQuoteBot(origin: string, now = new Date(), opts: { dryR
   // Counted up as this run hands leads out, not just read once — otherwise a
   // run with five new leads gives all five to whoever was lighter at the start.
   let load: Map<string, { day: number; week: number }> | null = null
+  // Who an admin switched off for new leads (lib/agentoff.ts), read once a run.
+  let offMap: Map<string, AgentOffEntry> | null = null
   let sends = 0
   // Leads that reached the CRM late (lib/intakelag.ts: 45+ minutes after the
   // customer wrote). By then a person may already have answered from Gmail —
@@ -586,11 +592,9 @@ export async function runQuoteBot(origin: string, now = new Date(), opts: { dryR
     }
     if (!cfg) { act({ state: 'retry-later', why: 'Google OAuth is not configured' }); continue }
     load ??= await weeklyLoad(now)
-    const tally = load
-    const candidates = preset ? [preset] : [...team.agents].filter((a) => !isAway(a, now)).sort((a, b) => {
-      const x = tally.get(a)!, y = tally.get(b)!
-      return (x.day - y.day) || (x.week - y.week)
-    })
+    offMap ??= await loadAgentOffSafe()
+    const tally = load, off = offMap
+    const candidates = preset ? [preset] : orderBotCandidates(team.agents, tally, (a) => isAway(a, now, off))
     let agent: string | null = null
     let alias: SendAsAlias | null = null
     for (const who of candidates) {

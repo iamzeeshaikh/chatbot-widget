@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react'
 import Signatures from './Signatures'
+import NewLeadsSwitch from './NewLeadsSwitch'
 import { useRouter } from 'next/navigation'
 import { Trophy, Package, Pencil, Trash2 } from 'lucide-react'
 
@@ -408,6 +409,13 @@ export default function MembersPage() {
               </tbody>
             </table>
           </div>
+        )}
+
+        {/* Who the quote bot deals new leads to (lib/agentoff.ts). Packaging
+            admins only; the route refuses sports too. */}
+        {!loading && (
+          <NewLeadsSwitch enabled={isAdmin && workspace === 'packaging'}
+            nameOf={(e) => members.find((m) => m.email.toLowerCase() === e.toLowerCase())?.display_name || e} />
         )}
 
         {/* Signatures live here rather than on their own page: this is already

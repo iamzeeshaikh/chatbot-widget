@@ -4,6 +4,7 @@ import { guardLeadAccess, writeControlRow } from '@/lib/leadrecord'
 import { readMissedPin, writeMissedPin } from '@/lib/missedlead'
 import { getAssignment, setAssignment } from '@/lib/assignment'
 import { botTeamFor, isAway } from '@/lib/quotebot'
+import { loadAgentOffSafe } from '@/lib/agentoff'
 import { isQuoteSessionId } from '@/lib/quoteintake'
 import { CRM_TASK_ROLE, newTaskId, type CrmTaskEntry } from '@/lib/tasks'
 import { sendPushToMember } from '@/lib/push'
@@ -43,7 +44,9 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   let assigned = false
   if (!owner) {
     const team = botTeamFor(siteId)
-    owner = !isAway(team.lateOwner) ? team.lateOwner : (team.agents.find((a) => !isAway(a)) ?? team.lateOwner)
+    const off = await loadAgentOffSafe()
+    const now = new Date()
+    owner = !isAway(team.lateOwner, now, off) ? team.lateOwner : (team.agents.find((a) => !isAway(a, now, off)) ?? team.lateOwner)
     await setAssignment(id, siteId, owner)
     assigned = true
   }

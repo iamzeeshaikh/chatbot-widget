@@ -21,6 +21,7 @@ import {
 import { formatDate, formatDateTime, timeAgo } from '@/lib/datetime'
 import { hasFeature, isWorkspace } from '@/lib/workspaces'
 import { replyDing, unlockSound } from '../sound'
+import NewLeadsSwitch from '../NewLeadsSwitch'
 import {
   Avatar, Chip, Drawer, Empty, Notice, PageHead, Table, postJson, short,
   BTN_DANGER, BTN_PLAIN, BTN_PRIMARY, CARD, INPUT, LABEL, TEXTAREA,
@@ -505,6 +506,10 @@ function People({ me, members, setMembers, error, sites, presence, leads, setLea
           </div>
         </div>
       )}
+
+      {/* Who the assistant gives new leads to (lib/agentoff.ts). */}
+      <NewLeadsSwitch enabled={me.role === 'admin'}
+        nameOf={(e) => members.find((m) => same(m.email, e))?.display_name || short(e)} />
 
       {adding && (
         <AddMember sites={sites} onClose={() => setAdding(false)}

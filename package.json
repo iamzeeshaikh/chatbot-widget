@@ -25,7 +25,8 @@
     "test:invoicestate": "node --import ./scripts/ts-resolve.mjs scripts/invoicestate.test.ts",
     "test:ownerdigest": "node --import ./scripts/ts-resolve.mjs scripts/ownerdigest.test.ts",
     "test:speedladder": "node --import ./scripts/ts-resolve.mjs scripts/speedladder.test.ts",
-    "test:draftwait": "node --import ./scripts/ts-resolve.mjs scripts/draftwait.test.ts"
+    "test:draftwait": "node --import ./scripts/ts-resolve.mjs scripts/draftwait.test.ts",
+    "test:agentoff": "node --import ./scripts/ts-resolve.mjs scripts/agentoff.test.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.108.0",
