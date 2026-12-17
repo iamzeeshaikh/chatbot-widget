@@ -1,7 +1,9 @@
 // The Opportunities alert sweep — loads, decides (lib/oppalerts.ts), sends.
-// PACKAGING ONLY: the data module it reads is gated to the packaging
-// workspace and the recipients are packaging members, so nothing here can
-// reach a sports device.
+// PACKAGING AND ZEEDESK, one run per workspace (ZeeDesk joined 2026-12-18 —
+// owner: ZeeDesk gets whatever packaging gets). Each run reads its own
+// workspace's data as that workspace's admin, writes its own ledger session
+// and pushes only its own members, so nothing here can reach a sports device
+// or cross from one desk to the other. Sports is never a run (OPP_WORKSPACES).
 //
 // Runs every 5 minutes from Vercel Cron (vercel.json). Each run:
 //   1. reads the Opportunities data as the packaging admin sees it — the same
@@ -27,17 +29,35 @@ import { agentDisplayName } from './agentname'
 import { sendPushToMember } from './push'
 import { connectionFor, googleConfig, sendEmail } from './gmail'
 import { loadOpportunities } from './opportunityload'
+import type { Workspace } from './workspaces'
 import { agentKey } from './opportunities'
 import {
   CRM_OPP_ALERT_ROLE, OPP_ALERT_SESSION, planAlerts, uniqueByKey,
   type AgentInfo, type AgentCounts, type WaitingLead, type Plan, type Held,
 } from './oppalerts'
 
+/** The desks that get these alerts. Sports is deliberately absent. */
+export const OPP_WORKSPACES = ['packaging', 'zeedesk'] as const
+export type OppWorkspace = (typeof OPP_WORKSPACES)[number]
+
+/** Packaging keeps the session it always had, so its ledger is untouched. */
+export function oppAlertSession(ws: OppWorkspace): string {
+  return ws === 'packaging' ? OPP_ALERT_SESSION : 'zeedesk-opp-alerts'
+}
+
+/** The built-in admin of each desk: every site of the desk is in its scope. */
+export function deskAdmin(ws: OppWorkspace): Member {
+  return ws === 'packaging'
+    ? { id: 'builtin:packaging@zeeops.dev', email: 'packaging@zeeops.dev', workspace: 'packaging', role: 'admin', assigned_sites: [] }
+    : { id: 'builtin:admin@zeedesk.dev', email: 'admin@zeedesk.dev', workspace: 'zeedesk', role: 'admin', assigned_sites: [] }
+}
+
 const LEDGER_DAYS = 45
 const LEDGER_CAP = 20_000
 
 export interface OppAlertRun {
   ok: boolean
+  workspace: OppWorkspace
   dry: boolean
   now: string
   pktTime: string
@@ -51,64 +71,75 @@ export interface OppAlertRun {
   errors: string[]
 }
 
-async function loadLedger(): Promise<Set<string>> {
+async function loadLedger(ws: OppWorkspace): Promise<Set<string>> {
   const since = new Date(Date.now() - LEDGER_DAYS * 86_400_000).toISOString()
   const rows = await fetchAllPages<{ message: string; created_at: string }>(
     () => supabase.from('chat_logs').select('message, created_at')
-      .eq('site_id', REMINDER_SITE).eq('session_id', OPP_ALERT_SESSION).eq('role', CRM_OPP_ALERT_ROLE)
+      .eq('site_id', REMINDER_SITE).eq('session_id', oppAlertSession(ws)).eq('role', CRM_OPP_ALERT_ROLE)
       .gte('created_at', since).order('created_at', { ascending: true }),
     LEDGER_CAP)
-  warnIfCapped('opp alerts ledger', rows.length, LEDGER_CAP)
+  warnIfCapped(`opp alerts ledger (${ws})`, rows.length, LEDGER_CAP)
   const out = new Set<string>()
   for (const r of rows) { try { const o = JSON.parse(r.message); if (o?.k) out.add(String(o.k)) } catch { /* skip */ } }
   return out
 }
 
-async function claim(p: Plan, now: Date): Promise<string | null> {
+async function claim(p: Plan, now: Date, ws: OppWorkspace): Promise<string | null> {
   const { error } = await supabase.from('chat_logs').insert({
-    site_id: REMINDER_SITE, session_id: OPP_ALERT_SESSION, role: CRM_OPP_ALERT_ROLE,
+    site_id: REMINDER_SITE, session_id: oppAlertSession(ws), role: CRM_OPP_ALERT_ROLE,
     message: JSON.stringify({ k: p.key, kind: p.kind, to: p.to, title: p.title, body: p.body, url: p.url, at: now.toISOString() }),
   })
   return error?.message ?? null
 }
 
 export async function packagingAgents(): Promise<AgentInfo[]> {
+  return workspaceAgents('packaging')
+}
+
+/** One desk's members (and its built-in admin), with display names. */
+export async function workspaceAgents(ws: OppWorkspace): Promise<AgentInfo[]> {
   const [{ data }, names] = await Promise.all([
     supabase.from('members').select('email, role, workspace'),
     storedMemberNames(),
   ])
   const out: AgentInfo[] = []
   for (const m of data ?? []) {
-    if (m.workspace !== 'packaging' || !m.email) continue
+    if (m.workspace !== ws || !m.email) continue
     const email = String(m.email).toLowerCase()
     out.push({ email, key: agentKey(email), name: names.get(email) || agentDisplayName(email), role: m.role === 'admin' ? 'admin' : 'standard' })
   }
-  // The built-in packaging admin account can hold a push subscription too.
+  // The desk's built-in admin account can hold a push subscription too.
   for (const a of HARDCODED_ACCOUNTS) {
-    if (a.workspace !== 'packaging') continue
+    if (a.workspace !== ws) continue
     out.push({ email: a.email.toLowerCase(), key: agentKey(a.email), name: names.get(a.email.toLowerCase()) || 'Admin', role: 'admin' })
   }
   return out
 }
 
 const PUBLIC_BASE = (process.env.NEXT_PUBLIC_BASE_URL || 'https://chat.zeeops.dev').replace(/\/$/, '')
+const ZEEDESK_BASE = 'https://app.zeedesk.dev'
+/** Where a desk's links open, and what its emails call it. */
+export function deskBase(ws: Workspace): string { return ws === 'zeedesk' ? ZEEDESK_BASE : PUBLIC_BASE }
+export function deskName(ws: Workspace): string { return ws === 'zeedesk' ? 'ZeeDesk' : 'ZeeOps' }
 
 // No push device for this agent: put the alert in their own inbox, from their
 // own connected Gmail (a note to self — the only mailbox we can send from on
 // their behalf). Gmail on a phone rings for it, which is the point.
-export async function emailFallback(p: Pick<Plan, 'to' | 'title' | 'body' | 'url'>, alsoPushed = false): Promise<{ email?: boolean; unreachable?: string }> {
-  const cfg = googleConfig(PUBLIC_BASE)
+export async function emailFallback(p: Pick<Plan, 'to' | 'title' | 'body' | 'url'>, alsoPushed = false, ws: Workspace = 'packaging'): Promise<{ email?: boolean; unreachable?: string }> {
+  const base = deskBase(ws)
+  const name = deskName(ws)
+  const cfg = googleConfig(base)
   if (!cfg) return { unreachable: 'Google OAuth is not configured' }
   const conn = await connectionFor(p.to)
   if (!conn) return { unreachable: 'no push device and no connected Gmail' }
-  const link = `${PUBLIC_BASE}${p.url}`
+  const link = `${base}${p.url}`
   try {
     await sendEmail(p.to, cfg, {
       from: p.to, to: p.to,
-      subject: `ZeeOps: ${p.title}`,
+      subject: `${name}: ${p.title}`,
       body: alsoPushed
         ? `${p.body}\n\nOpen: ${link}`
-        : `${p.body}\n\nOpen: ${link}\n\n(Notifications are not turned on in your ZeeOps dashboard — click the bell there to also get these as push alerts.)`,
+        : `${p.body}\n\nOpen: ${link}\n\n(Notifications are not turned on in your ${name} dashboard — click the bell there to also get these as push alerts.)`,
     })
     return { email: true }
   } catch (e) {
@@ -116,16 +147,16 @@ export async function emailFallback(p: Pick<Plan, 'to' | 'title' | 'body' | 'url
   }
 }
 
-export async function runOppAlerts(opts: { dry?: boolean; now?: Date } = {}): Promise<OppAlertRun> {
+export async function runOppAlerts(opts: { dry?: boolean; now?: Date; ws?: OppWorkspace } = {}): Promise<OppAlertRun> {
   const now = opts.now ?? new Date()
   const dry = !!opts.dry
+  const ws: OppWorkspace = opts.ws ?? 'packaging'
   const pkt = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Karachi', dateStyle: 'medium', timeStyle: 'short' }).format(now)
-  const result: OppAlertRun = { ok: true, dry, now: now.toISOString(), pktTime: pkt, agents: [], counts: {}, sent: [], would: [], held: [], alreadySent: 0, errors: [] }
+  const result: OppAlertRun = { ok: true, workspace: ws, dry, now: now.toISOString(), pktTime: pkt, agents: [], counts: {}, sent: [], would: [], held: [], alreadySent: 0, errors: [] }
 
-  // The numbers come from the same loader the page uses, read as the
-  // packaging admin so every site is in scope. Packaging only by construction.
-  const admin: Member = { id: 'builtin:packaging@zeeops.dev', email: 'packaging@zeeops.dev', workspace: 'packaging', role: 'admin', assigned_sites: [] }
-  const [data, agents, ledger] = await Promise.all([loadOpportunities(admin), packagingAgents(), loadLedger()])
+  // The numbers come from the same loader the page uses, read as the desk's
+  // own admin so every site of that desk (and no other) is in scope.
+  const [data, agents, ledger] = await Promise.all([loadOpportunities(deskAdmin(ws)), workspaceAgents(ws), loadLedger(ws)])
 
   const counts = new Map<string, AgentCounts>()
   const bump = (key: string | null, f: keyof AgentCounts) => {
@@ -167,17 +198,17 @@ export async function runOppAlerts(opts: { dry?: boolean; now?: Date } = {}): Pr
 
   const roleOf = new Map(agents.map((a) => [a.email.toLowerCase(), a.role]))
   for (const p of todo) {
-    const err = await claim(p, now)
+    const err = await claim(p, now, ws)
     if (err) { result.errors.push(`${p.key}: ${err}`); continue }
     try {
-      const devices = await sendPushToMember(p.to, 'packaging', { title: p.title, body: p.body, url: p.url, tag: `opp-${p.kind}-${p.to}`, sticky: p.kind !== 'morning' })
+      const devices = await sendPushToMember(p.to, ws, { title: p.title, body: p.body, url: p.url, tag: `opp-${p.kind}-${p.to}`, sticky: p.kind !== 'morning' })
       // An agent gets every alert in their inbox as well as on their devices
       // (owner, 2026-11-19: Steve turned the bell on, the emails stopped, and he
       // took that for a fault). Admins keep email as the fallback only: their
       // escalations are many, and dev@ is the mailbox the quote intake reads.
       const isAgent = roleOf.get(p.to.toLowerCase()) === 'standard'
       if (devices > 0 && !isAgent) { result.sent.push({ ...p, devices }); continue }
-      const mail = await emailFallback(p, devices > 0)
+      const mail = await emailFallback(p, devices > 0, ws)
       // A failed copy to the inbox is not a failed alert when a device got it.
       result.sent.push(devices > 0 ? { ...p, devices, ...(mail.email ? { email: true } : {}) } : { ...p, devices: 0, ...mail })
     } catch (e) {
