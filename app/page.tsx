@@ -35,6 +35,7 @@ import { memberPhotoUrl } from '@/lib/memberphoto'
 import type { LostReason } from '@/lib/lostreasons'
 import LostReasonDialog from '@/app/components/LostReasonPicker'
 import AskOps from '@/app/components/AskOps'
+import NavGroup, { type NavGroupItem } from '@/app/components/NavGroup'
 
 const SITE_URLS: Record<string, string> = {
   texasfootball: 'texasfootballuniforms.com',
@@ -2480,6 +2481,34 @@ export default function Dashboard() {
   // Missed calls (packaging + ZeeDesk; never sports, which has 'calls' too).
   const canMissedCalls = missedCallsApply(team)
   const showFirstResponse = hasFeature(team, 'quotebot')
+  // Header dropdown groups (owner, 18 Dec 2026, like WizPack's "More"):
+  // packaging and ZeeDesk only. Sports keeps its flat bar unchanged. The
+  // entries with a live count (Chats, Visitors, Inbox, WhatsApp, Tasks) stay
+  // on the bar itself so no count is ever hidden inside a menu.
+  const groupedNav = workspace !== 'sports'
+  const plainRoute = (href: string) => (e: React.MouseEvent<HTMLAnchorElement>) => {
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+    e.preventDefault(); navigateTo(href)
+  }
+  const plainTab = (t: 'billing' | 'performance') => (e: React.MouseEvent<HTMLAnchorElement>) => {
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+    e.preventDefault(); setTab(t)
+  }
+  const navGroups: { label: string; title: string; items: NavGroupItem[] }[] = [
+    { label: 'More', title: 'Opportunities, missed calls, lost leads, jobs and costing', items: [
+      ...(canOpportunities ? [{ href: '/opportunities', label: 'Opportunities', title: 'Deals that can close, invoices due, customers waiting', onPlainClick: plainRoute('/opportunities') }] : []),
+      ...(canMissedCalls ? [{ href: '/calls', label: 'Missed calls', title: 'Calls nobody answered, and whether anyone called back', onPlainClick: plainRoute('/calls') }] : []),
+      ...(canLost ? [{ href: '/lost', label: 'Lost', title: 'Lost inquiries to win back', onPlainClick: plainRoute('/lost') }] : []),
+      ...(canJobs ? [{ href: '/jobs', label: 'Jobs', title: 'Estimates, designs and production', onPlainClick: plainRoute('/jobs') }] : []),
+      ...(canCosting ? [{ href: '/costing', label: 'Costing', title: 'Production cost of each order', onPlainClick: plainRoute('/costing') }] : []),
+    ] },
+    { label: 'Reports', title: 'Reports, billing, sales and growth', items: [
+      ...(userRole === 'admin' ? [{ href: '/?tab=performance', label: 'Reports', active: tab === 'performance', onPlainClick: plainTab('performance') }] : []),
+      ...(hasTrackedSite && userRole === 'admin' ? [{ href: '/?tab=billing', label: 'Billing', active: tab === 'billing', onPlainClick: plainTab('billing') }] : []),
+      ...(canSales ? [{ href: '/sales', label: 'Sales', onPlainClick: plainRoute('/sales') }] : []),
+      ...(canSeeGrowth({ role: userRole, workspace, email: userEmail }) ? [{ href: '/growth', label: 'Growth', title: 'Monthly sales target and what moves it', onPlainClick: plainRoute('/growth') }] : []),
+    ] },
+  ]
   // The product is a chat inbox, a pipeline, tasks and email now, so the old
   // "Chat Widget" undersold it. Confirmed with the user before changing.
   // The product's name. Do not change it without asking — it was renamed to
@@ -2751,6 +2780,9 @@ export default function Dashboard() {
               <span className={`${NAV_COUNT} ${waWaitingCount > 0 ? 'bg-green-600 text-white' : 'bg-gray-100 text-gray-500'}`}>{!countsReady ? '…' : waWaitingCount > 999 ? '999+' : waWaitingCount}</span>
             </a>
           )}
+          {/* Sports keeps its flat bar exactly as it was (it has few entries);
+              packaging and ZeeDesk get these under the More / Reports groups. */}
+          {!groupedNav && (<>
           {canMissedCalls && (
             // Every unanswered call of the last 60 days (lib/missedcalls.ts).
             // Text only, no count, so nothing in the bar moves when it loads.
@@ -2767,10 +2799,12 @@ export default function Dashboard() {
           {userRole === 'admin' && (
             <a href="/?tab=performance" onClick={(e) => { if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); setTab('performance') }} aria-current={tab === 'performance' ? 'page' : undefined} className={`${NAV_TAB} ${tab === 'performance' ? NAV_TAB_ON : NAV_TAB_OFF}`}>Reports</a>
           )}
+          </>)}
           {canPipeline && (
             <a href="/pipeline" onClick={(e) => { if (!e.metaKey && !e.ctrlKey && !e.shiftKey) { e.preventDefault(); navigateTo('/pipeline') } }}
               className={`${NAV_TAB} ${NAV_TAB_OFF}`}>Pipeline</a>
           )}
+          {!groupedNav && (<>
           {canOpportunities && (
             // Which deals can close (packaging only) — a real <a> like the
             // other routes, so it middle-clicks into a new tab.
@@ -2783,6 +2817,7 @@ export default function Dashboard() {
             <a href="/lost" onClick={(e) => { if (!e.metaKey && !e.ctrlKey && !e.shiftKey) { e.preventDefault(); navigateTo('/lost') } }}
               className={`${NAV_TAB} ${NAV_TAB_OFF}`} title="Lost inquiries to win back">Lost</a>
           )}
+          </>)}
           {canTasks && (
             <a href="/tasks" onClick={(e) => { if (!e.metaKey && !e.ctrlKey && !e.shiftKey) { e.preventDefault(); navigateTo('/tasks') } }}
               className={`${NAV_TAB} ${NAV_TAB_OFF}`}>
@@ -2794,6 +2829,7 @@ export default function Dashboard() {
               </span>
             </a>
           )}
+          {!groupedNav && (<>
           {canJobs && (
             // A real <a> like every tab here: middle-click opens a new tab, a
             // plain click goes through navigateTo's stale-tab safety net.
@@ -2814,6 +2850,14 @@ export default function Dashboard() {
             <a href="/growth" onClick={(e) => { if (!e.metaKey && !e.ctrlKey && !e.shiftKey) { e.preventDefault(); navigateTo('/growth') } }}
               className={`${NAV_TAB} ${NAV_TAB_OFF}`} title="Monthly sales target and what moves it">Growth</a>
           )}
+          </>)}
+          {groupedNav && navGroups.map((g) => g.items.length === 1 ? (
+            <a key={g.items[0].href} href={g.items[0].href} onClick={g.items[0].onPlainClick} title={g.items[0].title}
+              aria-current={g.items[0].active ? 'page' : undefined}
+              className={`${NAV_TAB} ${g.items[0].active ? NAV_TAB_ON : NAV_TAB_OFF}`}>{g.items[0].label}</a>
+          ) : g.items.length > 1 ? (
+            <NavGroup key={g.label} label={g.label} title={g.title} items={g.items} tabClass={NAV_TAB} onClass={NAV_TAB_ON} offClass={NAV_TAB_OFF} />
+          ) : null)}
         </nav>
 
         {/* ── 3. Controls ── */}

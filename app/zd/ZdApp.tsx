@@ -29,6 +29,7 @@ import { BlockVisitor, ChatTags, ContactCard, MarkLead, MessageTranslation, Quic
 import LeadsList, { type LeadsPreset } from './LeadsList'
 import VisitorsScreen, { sourceOf, spanOf, type ChatHint, type LiveChatState } from './VisitorHistory'
 import SearchPalette from './Search'
+import RailGroup, { type RailGroupItem } from './RailGroup'
 import LeadRecord from './screens/LeadRecord'
 import Pipeline from './screens/Pipeline'
 import Tasks from './screens/Tasks'
@@ -681,6 +682,22 @@ export default function ZdApp() {
   // The server decides again on every request; this only hides the button.
   const mayCost = canUseCosting({ role: me.role === 'admin' ? 'admin' : 'standard', workspace: ws, email: me.email })
   const screen = { me, openLead, openChat: openChatFromScreen }
+  const railGroups: { text: string; label: string; icon: React.ReactNode; items: RailGroupItem[] }[] = [
+    { text: 'Deals', label: 'Deals, lost leads, jobs and costing', icon: <Target size={20} />, items: [
+      ...(hasFeature(ws, 'opportunities') && !me.ownLeadsOnly ? [{ href: '#opportunities', icon: <Target size={16} />, railIcon: <Target size={20} />, label: 'Deals', title: 'Opportunities: who is waiting, what can close this month', active: section === 'opportunities', onClick: () => setSection('opportunities') }] : []),
+      ...(hasFeature(ws, 'lost') ? [{ href: '#lost', icon: <Undo2 size={16} />, railIcon: <Undo2 size={20} />, label: 'Lost', title: 'Lost leads', active: section === 'lost', onClick: () => setSection('lost') }] : []),
+      ...(hasFeature(ws, 'jobs') ? [{ href: '#jobs', icon: <Hammer size={16} />, railIcon: <Hammer size={20} />, label: 'Jobs', title: 'Jobs: design, estimation and production work', active: section === 'jobs' || section === 'job', onClick: () => setSection('jobs') }] : []),
+      ...(mayCost ? [{ href: '#costing', icon: <Calculator size={16} />, railIcon: <Calculator size={20} />, label: 'Costing', title: 'Costing: what each order cost to make, and its shipping status', active: section === 'costing', onClick: () => setSection('costing') }] : []),
+    ] },
+    { text: 'Reports', label: 'Reports, sales, lead count, follow-ups, lessons and checks', icon: <BarChart3 size={20} />, items: [
+      ...(hasFeature(ws, 'reports') ? [{ href: '#reports', icon: <BarChart3 size={16} />, railIcon: <BarChart3 size={20} />, label: 'Reports', active: section === 'reports', onClick: () => setSection('reports') }] : []),
+      ...(me.role === 'admin' ? [{ href: '#sales', icon: <CircleDollarSign size={16} />, railIcon: <CircleDollarSign size={20} />, label: 'Sales', active: section === 'sales', onClick: () => setSection('sales') }] : []),
+      ...(me.role === 'admin' ? [{ href: '#leadcount', icon: <Tally5 size={16} />, railIcon: <Tally5 size={20} />, label: 'Lead count', title: "Lead count: the month's leads by site", active: section === 'leadcount', onClick: () => setSection('leadcount') }] : []),
+      ...(me.role === 'admin' && hasFeature(ws, 'followups') ? [{ href: '#followups', icon: <MailCheck size={16} />, railIcon: <MailCheck size={20} />, label: 'Daily follow-ups', active: section === 'followups', onClick: () => setSection('followups') }] : []),
+      ...(me.role === 'admin' && hasFeature(ws, 'botlessons') ? [{ href: '#lessons', icon: <GraduationCap size={16} />, railIcon: <GraduationCap size={20} />, label: 'Assistant lessons', active: section === 'lessons', onClick: () => setSection('lessons') }] : []),
+      ...(me.role === 'admin' ? [{ href: '#nothinghidden', icon: <ShieldCheck size={16} />, railIcon: <ShieldCheck size={20} />, label: 'Checks (nothing hidden)', title: 'Nothing hidden: every stored enquiry checked against the lists the team sees', active: section === 'nothinghidden', onClick: () => setSection('nothinghidden') }] : []),
+    ] },
+  ]
   const openPage = open ? visitors.find((v) => v.session_id === open.session_id)?.page_title : null
   const openIp = detail?.technical.ip ?? null
   const lockedByOther = !!open?.assignedTo && open.assignedTo !== me.email
@@ -730,16 +747,11 @@ export default function ZdApp() {
         {hasFeature(ws, 'tasks') && <RailButton href="#tasks" icon={<CheckSquare size={20} />} text="Tasks" active={section === 'tasks'} onClick={() => setSection('tasks')}
           label={counts.tasks ? `Tasks: ${counts.overdue} overdue, ${counts.tasks - counts.overdue} due today` : 'Tasks: nothing due'}
           badge={counts.tasks} badgeTone={counts.overdue > 0 ? 'alert' : 'warn'} />}
-        {hasFeature(ws, 'lost') && <RailButton href="#lost" icon={<Undo2 size={20} />} label="Lost leads" text="Lost" active={section === 'lost'} onClick={() => setSection('lost')} />}
-        {hasFeature(ws, 'reports') && <RailButton href="#reports" icon={<BarChart3 size={20} />} label="Reports" text="Reports" active={section === 'reports'} onClick={() => setSection('reports')} />}
-        {me.role === 'admin' && <RailButton href="#sales" icon={<CircleDollarSign size={20} />} label="Sales" text="Sales" active={section === 'sales'} onClick={() => setSection('sales')} />}
-        {hasFeature(ws, 'opportunities') && !me.ownLeadsOnly && <RailButton href="#opportunities" icon={<Target size={20} />} label="Opportunities: who is waiting, what can close this month" text="Deals" active={section === 'opportunities'} onClick={() => setSection('opportunities')} />}
-        {hasFeature(ws, 'jobs') && <RailButton href="#jobs" icon={<Hammer size={20} />} label="Jobs: design, estimation and production work" text="Jobs" active={section === 'jobs' || section === 'job'} onClick={() => setSection('jobs')} />}
-        {mayCost && <RailButton href="#costing" icon={<Calculator size={20} />} label="Costing: what each order cost to make, and its shipping status" text="Costing" active={section === 'costing'} onClick={() => setSection('costing')} />}
-        {me.role === 'admin' && <RailButton href="#leadcount" icon={<Tally5 size={20} />} label="Lead count: the month's leads by site" text="Count" active={section === 'leadcount'} onClick={() => setSection('leadcount')} />}
-        {me.role === 'admin' && hasFeature(ws, 'followups') && <RailButton href="#followups" icon={<MailCheck size={20} />} label="Daily follow-ups" text="Follow-ups" active={section === 'followups'} onClick={() => setSection('followups')} />}
-        {me.role === 'admin' && hasFeature(ws, 'botlessons') && <RailButton href="#lessons" icon={<GraduationCap size={20} />} label="Assistant lessons" text="Lessons" active={section === 'lessons'} onClick={() => setSection('lessons')} />}
-        {me.role === 'admin' && <RailButton href="#nothinghidden" icon={<ShieldCheck size={20} />} label="Nothing hidden: every stored enquiry checked against the lists the team sees" text="Checks" active={section === 'nothinghidden'} onClick={() => setSection('nothinghidden')} />}
+        {/* Grouped (owner, 18 Dec 2026, like WizPack's header): everything with a
+            live badge stays on the rail; the rest sits under Deals and Reports. */}
+        {railGroups.map((g) => g.items.length === 1
+          ? <RailButton key={g.items[0].href} href={g.items[0].href} icon={g.items[0].railIcon ?? g.items[0].icon} label={g.items[0].title ?? g.items[0].label} text={g.items[0].label} active={g.items[0].active} onClick={g.items[0].onClick} />
+          : g.items.length > 1 ? <RailGroup key={g.text} icon={g.icon} text={g.text} label={g.label} items={g.items} /> : null)}
         <div className="flex-1" />
         <RailButton icon={<UserCheck size={20} />} label={`Who is online: ${online} of ${team.length} teammate${team.length === 1 ? '' : 's'}`} text={`${online} online`} active={showTeam} expanded={showTeam} onClick={() => setShowTeam((v) => !v)} />
         <RailButton href="#team" icon={<UserCog size={20} />} label={me.role === 'admin' ? 'Team and settings' : 'Your profile'} text={me.role === 'admin' ? 'Team' : 'Profile'} active={section === 'team'} onClick={() => setSection('team')} />
