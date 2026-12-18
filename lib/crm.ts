@@ -118,6 +118,8 @@ export const CRM_ROLES = [
   'crm_chat_mistake', 'crm_chat_learn',
   // The 10-minute spam check's ledger, one row per lead read (lib/spamcheck.ts) — reserved site.
   'crm_spam_check',
+  // Email templates for the composer (lib/emailtemplates.ts) — reserved zeeops-crm site.
+  'crm_email_template',
   // Both live on the reserved zeeops-crm site, not on a lead — but registered
   // here anyway, as the second line of defence the reserved site is the first.
   CRM_SIGNATURE_ROLE, CRM_SITE_CONTACT_ROLE, CRM_TEAM_LEAD_ROLE,

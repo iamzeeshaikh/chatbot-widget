@@ -196,7 +196,7 @@ export function ownLeadsRefusal(extra: Record<string, unknown> = {}): Response {
 const OWN_LEADS_API = [
   // identity / account / plumbing
   '/api/auth/*', '/api/version', '/api/admin/push-subscribe', '/api/admin/presence', '/api/admin/sites',
-  '/api/signature', '/api/signature/site', '/api/google/gmail/*', '/api/tasks/prefs', '/api/twilio/voice/token',
+  '/api/signature', '/api/signature/site', '/api/google/gmail/*', '/api/email-templates', '/api/tasks/prefs', '/api/twilio/voice/token',
   '/api/admin/block',
   // filtered to his own leads
   '/api/admin/leads-list', '/api/admin/leads-billing', '/api/admin/conversations', '/api/admin/messages',

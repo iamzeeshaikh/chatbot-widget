@@ -36,6 +36,9 @@ import { customerVerdict } from './spamgate'
 import { currentStateForIds } from './leadstate'
 import { CRM_EMAIL_ROLE, parseCrmEmail, newEmailId, makeSnippet, type CrmEmailEntry } from './crmemail'
 import { harvestContact } from './contactharvest'
+import { isBounce } from './emailcheckcore'
+import { fileBounce } from './bouncefile'
+import { withdrawPendingDrafts } from './draftretire'
 import {
   CRM_EMAIL_IN_ROLE, parseCrmEmailIn, splitQuoted, inboundSnippet, parseFromHeader,
   MAX_INBOUND_BODY, CRM_EMAIL_SWEEP_ROLE, type CrmEmailInEntry, CRM_EMAIL_READ_ROLE } from './emailreply'
@@ -118,6 +121,10 @@ export interface SweepAgentResult {
   /** Mirrored mailbox only: other inbound threads read this run, and leads created for strangers. */
   mirrored?: number
   newLeads?: number
+  /** Pending bot drafts withdrawn because the customer wrote again. */
+  withdrawn?: number
+  /** Delivery failures filed on their leads this run (lib/bouncefile.ts). */
+  bounces?: number
 }
 
 export interface SweepResult {
@@ -750,12 +757,37 @@ export async function runEmailSweep(
                 sessionId: ref.sessionId, siteId: ref.siteId, role: CRM_EMAIL_READ_ROLE,
                 message: JSON.stringify({ gmailId: m.gmailId, by: 'system:noise', at: ranAt }),
               })
+              // A delivery failure: a note on the lead (and its chat twin) and a
+              // task for its owner (lib/bouncefile.ts). Packaging and ZeeDesk
+              // only — the sports dashboard was not asked for this.
+              const bws = siteWorkspace(ref.siteId)
+              if (bws && workspaceKind(bws) === 'packaging' && isBounce({ from: from.email, subject: m.subject, body: m.bodyText })) {
+                try {
+                  await fileBounce({ sessionId: ref.sessionId, siteId: ref.siteId, entry, agent, sentTo: ref.to })
+                  res.bounces = (res.bounces ?? 0) + 1
+                } catch (e) {
+                  res.error = `bounce filing: ${e instanceof Error ? e.message : 'failed'}`
+                }
+              }
             } else {
               // A reply saying "call me on …" fills the empty Phone field by
               // itself — from the UNQUOTED body only, because the quoted chain
               // carries OUR signature and our signature now carries our number.
               await harvestContact(ref.sessionId, ref.siteId, entry.body ?? '')
+              // The customer wrote after the bot parked a draft: that draft
+              // answers an older message, so it is withdrawn with its task and
+              // an agent reads the new email instead (lib/draftretire.ts —
+              // packaging and ZeeDesk only). The draft that answers this very
+              // email, if the bot already wrote one, stays.
+              const pulled = await withdrawPendingDrafts(ref.sessionId, ref.siteId, 'zeeops-bot',
+                'the customer wrote again after it was drafted, so it answers an older message; read their new email and reply',
+                { before: entry.at, keepInbound: entry.gmailId })
+              if (pulled) res.withdrawn = (res.withdrawn ?? 0) + pulled
             }
+          }
+          if (dryRun && isNoiseSender(from.email) && isBounce({ from: from.email, subject: m.subject, body: m.bodyText })) {
+            const bws = siteWorkspace(ref.siteId)
+            if (bws && workspaceKind(bws) === 'packaging') res.bounces = (res.bounces ?? 0) + 1
           }
           captured.add(m.gmailId)
           res.captured++
