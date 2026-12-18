@@ -97,6 +97,12 @@ export const BOT_EMAIL_MODE: 'send' | 'draft' = 'draft'
 function emailModeFor(team: { workspace: Workspace }): 'send' | 'draft' {
   return team.workspace === 'zeedesk' ? 'send' : BOT_EMAIL_MODE
 }
+/** Owner, 2026-12-18: the FIRST reply to a new enquiry is sent by the bot
+ *  itself on ZeeOps too (drafts waited a median 5.5 h in December). The reply
+ *  to a customer's answer still follows emailModeFor (ZeeOps: draft). */
+function firstEmailModeFor(team: { workspace: Workspace }): 'send' | 'draft' {
+  return team.workspace === 'sports' ? emailModeFor(team) : 'send'
+}
 
 /** After a price goes out, the first follow-up the NEXT day; then every
  *  FOLLOW_UP_GAP_DAYS (Saifullah, 2026-10-22: "quote sent ko 1st followup next
@@ -647,7 +653,7 @@ export async function runQuoteBot(origin: string, now = new Date(), opts: { dryR
     if (sends >= MAX_SENDS_PER_RUN) { act({ state: 'retry-later', why: 'per-run send cap reached' }); continue }
 
     const cc = await ccForLead(id, lead.message, to)
-    if (emailModeFor(team) === 'draft') {
+    if (firstEmailModeFor(team) === 'draft') {
       // Park it for the agent (owner, 2026-10-22). The lead is theirs from now
       // on, with a task and a push; nothing reaches the customer until they
       // press Send on the record.
@@ -733,8 +739,27 @@ export async function runQuoteBot(origin: string, now = new Date(), opts: { dryR
       }
       await writeControlRow({ sessionId: id, siteId: lead.site_id, role: CRM_TASK_ROLE, message: JSON.stringify(task) })
       await sendPushToMember(agent, team.workspace, {
-        title: 'Quote ready to price',
+        title: 'New enquiry — the bot emailed them, quote ready to price',
         body: `${who} (${siteName.get(lead.site_id) ?? lead.site_id}) sent everything. Send the price.`,
+        url: `/leads/${encodeURIComponent(id)}`, tag: `quotebot-${id}`,
+      }).catch(() => 0)
+    } else {
+      // Shahzi, 2026-12-18: when the bot sends the first email itself the
+      // agent must still hear about it, as they did when it was a draft —
+      // otherwise nobody knows which enquiries the bot answered and they get
+      // missed. Complete leads already get the price task above.
+      const who = lead.name || to
+      const task: CrmTaskEntry = {
+        id: newTaskId(),
+        title: `Check the enquiry from ${who} — the bot emailed them asking for ${missing.join(', ') || 'details'}; follow up when they reply`.slice(0, 200),
+        type: 'email',
+        due_at: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+        assignee: agent, status: 'open', created_by: BOT_ACTOR, created_at: at,
+      }
+      await writeControlRow({ sessionId: id, siteId: lead.site_id, role: CRM_TASK_ROLE, message: JSON.stringify(task) })
+      await sendPushToMember(agent, team.workspace, {
+        title: 'New enquiry — the bot emailed them',
+        body: `${who} (${siteName.get(lead.site_id) ?? lead.site_id}). The bot asked for ${missing.join(', ') || 'details'}. Check the enquiry.`,
         url: `/leads/${encodeURIComponent(id)}`, tag: `quotebot-${id}`,
       }).catch(() => 0)
     }
