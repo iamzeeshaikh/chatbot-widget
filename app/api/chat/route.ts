@@ -16,6 +16,10 @@ import { getBlockedIps, requestIp } from '@/lib/blocklist'
 import { sendPushToWorkspace } from '@/lib/push'
 import { siteWorkspace, workspaceKind, isRetiredLeadSite } from '@/lib/workspaces'
 import { isVisitorSessionId, existingSessionSite } from '@/lib/visitorgate'
+import { shapeReply, modelPrompt } from '@/lib/replyshape'
+import { loneMeasurement, measureTurnNote, withMeasureAsk } from '@/lib/onemeasure'
+import { asksOurNumber, numberTurnNote, withOurNumber } from '@/lib/chatnumber'
+import { chatContactFacts } from '@/lib/chatphone'
 
 export const maxDuration = 30
 export const dynamic = 'force-dynamic'
@@ -104,8 +108,13 @@ export async function POST(req: NextRequest) {
     // system_prompt is edited by hand per site and several older ones never
     // stated the company's website at all, so the model was free to invent one.
     // lib/sitedomains.ts is the single verified mapping.
+    // Packaging and ZeeDesk chats are shaped like WizPack's (18 Dec 2026): short
+    // replies, one question, the site's phone on "what number can I call", the
+    // size question first on a lone measurement. Sports is untouched.
+    const chatWsKind = siteWorkspace(siteId)
+    const shaped = !!chatWsKind && workspaceKind(chatWsKind) === 'packaging'
     const systemPrompt: string =
-      siteIdentityPrompt(siteId, siteRes.data.name ?? '') + siteRes.data.system_prompt
+      siteIdentityPrompt(siteId, siteRes.data.name ?? '') + (shaped ? modelPrompt(siteRes.data.system_prompt ?? '') : siteRes.data.system_prompt)
       // No bot states a price (lib/botprice.ts). Sports has its own wording
       // of the same rule; every other site gets the general one.
       + (siteWorkspace(siteId) === 'sports' ? SPORTS_SALES_RULES : NO_PRICE_RULES)
@@ -240,9 +249,28 @@ export async function POST(req: NextRequest) {
       .filter((m) => m && (m.role === 'user' || m.role === 'assistant'))
       .slice(-20)
       .map((m) => ({ role: m.role, content: String(m.content ?? '').slice(0, 2000) }))
-    const first = await generateReply(systemPrompt, history)
+    // ── This turn's one job (packaging + ZeeDesk only) ──────────────────────
+    const visitorSaid = String(lastUserMessage.content ?? '')
+    const earlier = history.filter((m) => m.role === 'assistant').map((m) => m.content)
+    const numberTurn = shaped && asksOurNumber(visitorSaid)
+    const contactFacts = numberTurn ? await chatContactFacts(siteId, String(siteRes.data.system_prompt ?? '')) : null
+    const oneMeasure = shaped && !numberTurn ? loneMeasurement(visitorSaid, earlier[earlier.length - 1] ?? '') : null
+    const turnNote = contactFacts ? numberTurnNote(contactFacts) : oneMeasure ? measureTurnNote(oneMeasure) : ''
+    const typedSoFar = history.filter((m) => m.role === 'user').map((m) => m.content).join('\n')
+    // Shaping (lib/replyshape.ts): the rule, not the prompt's wish, that a reply
+    // is one or two short sentences and at most one question.
+    const shape = (text: string): string => {
+      if (!shaped) return text
+      const r = shapeReply(text, { notFirst: earlier.length > 0, earlier, ...(contactFacts ? { maxStatements: 3, maxWords: 55 } : {}) })
+      let t = r.text
+      if (contactFacts) t = withOurNumber(t, contactFacts)
+      else if (oneMeasure) t = withMeasureAsk(t, oneMeasure, typedSoFar)
+      if (r.changes.length) console.log(`[Chat] reply shaped site=${siteId} (${r.changes.join(', ')})${contactFacts ? ' number-turn' : ''}${oneMeasure ? ' one-measure' : ''}`)
+      return t
+    }
+    const first = await generateReply(systemPrompt + turnNote, history)
     const replyError = first.error
-    let reply = first.text
+    let reply = first.error ? first.text : shape(first.text)
     // The prompt forbids a price; this is what makes it a rule. A reply that
     // states one is written again once, and failing that has the priced
     // sentences cut, before the visitor or the transcript sees it.
@@ -252,8 +280,8 @@ export async function POST(req: NextRequest) {
         visitorText,
         hasEmail: !!extractEmail(visitorText),
         rewrite: async () => {
-          const again = await generateReply(systemPrompt + PRICE_RETRY_NOTE, history)
-          return again.error ? null : again.text
+          const again = await generateReply(systemPrompt + turnNote + PRICE_RETRY_NOTE, history)
+          return again.error ? null : shape(again.text)
         },
       })
       if (safe.found) console.warn(`[Chat] price kept out of a bot reply (${safe.how}) site=${siteId} session=${sessionId} figure="${safe.found}"`)
