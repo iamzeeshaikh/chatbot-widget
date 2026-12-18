@@ -14,6 +14,11 @@ function audio(): AudioContext | null {
   return ctx
 }
 
+/** Whether the browser is letting this page play sound right now. */
+export function soundRunning(): boolean {
+  return audio()?.state === 'running'
+}
+
 /** Browsers only let a page make sound after a click or key press on it. */
 export function unlockSound() {
   const c = audio()

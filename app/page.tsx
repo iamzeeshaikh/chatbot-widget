@@ -36,6 +36,7 @@ import type { LostReason } from '@/lib/lostreasons'
 import LostReasonDialog from '@/app/components/LostReasonPicker'
 import AskOps from '@/app/components/AskOps'
 import NavGroup, { type NavGroupItem } from '@/app/components/NavGroup'
+import { ringOnce, countKey, visitorIdsOf } from '@/lib/chimegate'
 
 const SITE_URLS: Record<string, string> = {
   texasfootball: 'texasfootballuniforms.com',
@@ -1515,6 +1516,42 @@ export default function Dashboard() {
     } catch { /* ignore */ }
   }, [soundOn, getDashCtx])
 
+  // ── One sound per event (packaging + ZeeDesk, 18 Dec 2026, from WizPack) ──
+  // Every alert sound asks with the EVENTS it is about (lib/chimegate.ts): an
+  // event rings once per browser however many tabs or polls see it, and a burst
+  // is one sound. Sports is not gated and rings exactly as before.
+  // If the browser is holding sound back (no click on the page yet), the event
+  // is owed: a pill says so and the first click plays it once.
+  const chimeGated = workspace !== 'sports'
+  const [soundBlocked, setSoundBlocked] = useState(false)
+  const owedChime = useRef<(() => void) | null>(null)
+  const ringFor = useCallback((keys: string[], play: () => void): boolean => {
+    if (!chimeGated) { play(); return true }
+    return ringOnce('zee-chime-ledger', keys, () => {
+      play()
+      if (!soundOn) return
+      const ctx = getDashCtx()
+      if (!ctx) return
+      setTimeout(() => { if (ctx.state !== 'running') { owedChime.current = play; setSoundBlocked(true) } }, 400)
+    })
+  }, [chimeGated, soundOn, getDashCtx])
+  useEffect(() => {
+    if (!soundBlocked) return
+    const unlock = () => {
+      const ctx = getDashCtx()
+      if (!ctx) return
+      void Promise.resolve(ctx.resume?.()).then(() => {
+        if (ctx.state !== 'running') return
+        setSoundBlocked(false)
+        const owed = owedChime.current; owedChime.current = null
+        owed?.()
+      })
+    }
+    window.addEventListener('pointerdown', unlock, true)
+    window.addEventListener('keydown', unlock, true)
+    return () => { window.removeEventListener('pointerdown', unlock, true); window.removeEventListener('keydown', unlock, true) }
+  }, [soundBlocked, getDashCtx])
+
   // The 3-second re-chime that used to live here (ring until somebody replies)
   // was removed on the owner's ask, 2026-09-04: "beep continues wali khatam
   // karden". A waiting chat now rings ONCE — the new-message chime and the
@@ -1653,17 +1690,17 @@ export default function Dashboard() {
     // Detect new incoming visitor messages (a session whose latest message is
     // from the visitor, with a newer timestamp than we last saw) and chime.
     let hasNew = false
+    const newKeys: string[] = []
     const nextMap: Record<string, string> = {}
     for (const s of incoming) {
       if (s.last_role === 'user') {
         nextMap[s.session_id] = s.last_at
         const prev = lastUserMsgAt.current[s.session_id]
-        if (dashSoundReady.current && prev !== s.last_at) hasNew = true
+        if (dashSoundReady.current && prev !== s.last_at) { hasNew = true; newKeys.push(`m:${s.session_id}:${s.last_at}`) }
       }
     }
     lastUserMsgAt.current = nextMap
-    if (hasNew) {
-      playDashSound()
+    if (hasNew && ringFor(newKeys, playDashSound)) {
       const who = incoming.find((x) => x.last_role === 'user')
       awayAlert('New message from a customer',
         who ? `${who.lead?.name || who.lead?.email || 'A visitor'} · ${who.site_name}` : 'Someone is waiting for a reply',
@@ -1687,7 +1724,7 @@ export default function Dashboard() {
     })
     setSessionsLoaded(true)
     if (typeof data.bot_enabled === 'boolean') setBotGlobalOff(!data.bot_enabled)
-  }, [playDashSound])
+  }, [playDashSound, ringFor])
 
   // Poll sessions whenever signed in (not only on the Conversations tab) so the
   // new-visitor-message alert fires even while the agent is on Overview.
@@ -1718,8 +1755,8 @@ export default function Dashboard() {
         // noticing a small number change in the corner, so a reply sat unseen
         // unless somebody happened to refresh — which is exactly how it was
         // reported. Same chime as a waiting chat, through the same mute switch.
-        if (unreadSeeded.current && nextUnread > prevUnreadReplies.current) {
-          if (workspace === 'packaging') playReplyBell(); else playDashSound()
+        if (unreadSeeded.current && nextUnread > prevUnreadReplies.current
+          && ringFor([countKey('r', nextUnread, Date.now())], workspace === 'packaging' ? playReplyBell : playDashSound)) {
           awayAlert('A customer replied by email',
             `${nextUnread} repl${nextUnread === 1 ? 'y' : 'ies'} waiting on you`, '/inbox')
         }
@@ -1732,8 +1769,8 @@ export default function Dashboard() {
         // sound at all — the message landed on a lead record and nothing in
         // the dashboard moved. Same chime, same mute switch.
         const nextWa = typeof d.waWaiting === 'number' ? d.waWaiting : 0
-        if (waSeeded.current && nextWa > prevWaWaiting.current) {
-          if (workspace === 'packaging') playReplyBell(); else playDashSound()
+        if (waSeeded.current && nextWa > prevWaWaiting.current
+          && ringFor([countKey('w', nextWa, Date.now())], workspace === 'packaging' ? playReplyBell : playDashSound)) {
           awayAlert('A customer wrote on WhatsApp',
             `${nextWa} conversation${nextWa === 1 ? '' : 's'} waiting on a reply`, '/whatsapp')
         }
@@ -1745,7 +1782,7 @@ export default function Dashboard() {
     pull()
     const iv = setInterval(whenVisible(pull), 60000)
     return () => clearInterval(iv)
-  }, [authReady, visibleTick, workspace, playReplyBell, playDashSound])
+  }, [authReady, visibleTick, workspace, playReplyBell, playDashSound, ringFor])
 
   // Load the IP blocklist once for admins, so the "Ban / Unban" state is correct
   // on the conversation panel too (not just the Visitors tab).
@@ -1766,6 +1803,9 @@ export default function Dashboard() {
   const fetchVisitors = useCallback(async () => {
     const data = await fetch('/api/visitor/active').then((r) => r.json()).catch(() => ({ visitors: [] }))
     const incoming: Visitor[] = data.visitors ?? []
+    // A failed poll is not "everybody left": for the gated desks it changes
+    // nothing, or the next good poll would ring for every visitor on every site.
+    if (chimeGated && visitorIdsOf(data) === null) return
     const incomingIds = new Set(incoming.map((v) => v.session_id))
     // Any BRAND-NEW live visitor gets the full loud chime. (The old inline beep
     // created a fresh AudioContext per beep — browsers keep those suspended, so
@@ -1773,8 +1813,7 @@ export default function Dashboard() {
     // case entirely.) Seeded silently on the first fetch so a dashboard load
     // doesn't alert for visitors already known.
     const arrivals = incoming.filter((v) => !prevVisitorIds.current.has(v.session_id))
-    if (visitorsSeeded.current && arrivals.length > 0) {
-      playDashSound()
+    if (visitorsSeeded.current && arrivals.length > 0 && ringFor(arrivals.map((v) => `v:${v.session_id}`), playDashSound)) {
       awayAlert(
         arrivals.length === 1 ? 'Someone is on the site' : `${arrivals.length} visitors are on the site`,
         arrivals[0].site_name || 'A visitor just arrived',
@@ -1783,7 +1822,7 @@ export default function Dashboard() {
     visitorsSeeded.current = true
     prevVisitorIds.current = incomingIds
     setVisitors(incoming)
-  }, [playDashSound])
+  }, [playDashSound, ringFor, chimeGated])
 
   // Poll on EVERY tab (not just Conversations) so visitor alerts always fire.
   useEffect(() => {
@@ -2686,6 +2725,22 @@ export default function Dashboard() {
   }
   return (
     <div className="min-h-screen bg-gray-100 text-gray-900">
+
+      {/* Sound state, said where it cannot be missed (packaging + ZeeDesk,
+          18 Dec 2026). Fixed, so it never moves the header. Muted: new chats,
+          visitors and replies make no sound until it is turned back on.
+          Blocked: the browser is holding sound back until the page is clicked,
+          and the first click plays what was missed once. */}
+      {chimeGated && soundHydrated && (!soundOn || soundBlocked) && (
+        <button type="button" data-sound-pill={soundOn ? 'blocked' : 'off'}
+          onClick={() => { if (!soundOn) toggleSound() }}
+          className="print:hidden fixed bottom-4 left-4 z-[60] inline-flex items-center gap-2 rounded-full border border-amber-300 bg-amber-50 px-3.5 py-1.5 text-[12px] font-semibold text-amber-800 shadow-lg hover:bg-amber-100"
+          title={soundOn ? 'The browser blocks sound until you click the page' : 'Sound is off: new chats, visitors and customer replies are silent. Click to turn it on.'}
+          aria-live="polite">
+          {soundOn ? <Bell size={14} strokeWidth={2} aria-hidden /> : <BellOff size={14} strokeWidth={2} aria-hidden />}
+          {soundOn ? 'Sound blocked by the browser: click to turn it on' : 'Sound off: turn on'}
+        </button>
+      )}
 
       {/* ── Header ────────────────────────────────────────────────────────────
           Three bands, in order of how much authority each carries:

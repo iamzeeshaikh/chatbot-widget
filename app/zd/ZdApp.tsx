@@ -22,7 +22,8 @@ import { hasFeature } from '@/lib/workspaces'
 import { missedCallsApply } from '@/lib/missedcallcore'
 import { canUseCosting } from '@/lib/costing'
 import { dateDividerLabel, formatDateTime, formatTime, timeAgo } from '@/lib/datetime'
-import { chatDing, replyDing, visitorDing, unlockSound } from './sound'
+import { chatDing, replyDing, visitorDing, unlockSound, soundRunning } from './sound'
+import { ringOnce, countKey, visitorIdsOf } from '@/lib/chimegate'
 import { readPushState, enablePush, disablePush, mirrorSoundToWorker, type PushState } from './push'
 import { Avatar, KALE, PageLink, short, postJson as json, type Me } from './ui'
 import { BlockVisitor, ChatTags, ContactCard, MarkLead, MessageTranslation, QuickReplies, TranscriptButton, translateReply, useChatTranslation } from './ChatTools'
@@ -231,6 +232,31 @@ export default function ZdApp() {
   const lastUserAt = useRef<Record<string, string>>({})
   const seeded = useRef(false)
   const soundRef = useRef(sound)
+  // One sound per event across every open tab, a burst is one sound
+  // (lib/chimegate.ts, 18 Dec 2026). If the browser holds sound back, the event
+  // is owed: a pill says so and the first click plays it once.
+  const [soundBlocked, setSoundBlocked] = useState(false)
+  const owedChime = useRef<(() => void) | null>(null)
+  const ringFor = useCallback((keys: string[], play: () => void): boolean => ringOnce('zd-chime-ledger', keys, () => {
+    if (!soundRef.current) return
+    play()
+    setTimeout(() => { if (!soundRunning()) { owedChime.current = play; setSoundBlocked(true) } }, 400)
+  }), [])
+  useEffect(() => {
+    if (!soundBlocked) return
+    const unlock = () => {
+      unlockSound()
+      setTimeout(() => {
+        if (!soundRunning()) return
+        setSoundBlocked(false)
+        const owed = owedChime.current; owedChime.current = null
+        owed?.()
+      }, 150)
+    }
+    window.addEventListener('pointerdown', unlock, true)
+    window.addEventListener('keydown', unlock, true)
+    return () => { window.removeEventListener('pointerdown', unlock, true); window.removeEventListener('keydown', unlock, true) }
+  }, [soundBlocked])
   const scroller = useRef<HTMLDivElement | null>(null)
   const fileInput = useRef<HTMLInputElement | null>(null)
   const typingPing = useRef(0)
@@ -301,16 +327,16 @@ export default function ZdApp() {
     if (!data) return
     const list: Session[] = data.sessions ?? []
     let fresh = false
+    const keys: string[] = []
     const next: Record<string, string> = {}
     for (const s of list) {
       if (s.last_role !== 'user') continue
       next[s.session_id] = s.last_at
-      if (seeded.current && lastUserAt.current[s.session_id] !== s.last_at) fresh = true
+      if (seeded.current && lastUserAt.current[s.session_id] !== s.last_at) { fresh = true; keys.push(`m:${s.session_id}:${s.last_at}`) }
     }
     lastUserAt.current = next
     // Signing in to chats that were already waiting is not a new event.
-    if (fresh) {
-      if (soundRef.current) chatDing()
+    if (fresh && ringFor(keys, chatDing)) {
       const who = list.find((x) => x.last_role === 'user')
       awayAlert('New message from a customer', who ? `${who.lead?.name || who.lead?.email || 'A visitor'} · ${who.site_name}` : 'Someone is waiting for a reply', who ? `chats/${encodeURIComponent(who.session_id)}` : 'chats')
     }
@@ -320,7 +346,7 @@ export default function ZdApp() {
     const cutoff = Date.now() - 30 * 60 * 1000
     setLiveChatCount(list.filter((s) => Date.parse(s.last_at) > cutoff || (s.last_role === 'user' && !s.assignedTo)).length)
     setLoaded(true)
-  }, [])
+  }, [ringFor])
 
   useEffect(() => {
     if (!me) return
@@ -433,17 +459,16 @@ export default function ZdApp() {
   const visitorsSeeded = useRef(false)
   const loadVisitors = useCallback(async () => {
     const d = await fetch('/api/visitor/active').then((r) => (r.ok ? r.json() : null)).catch(() => null)
-    if (!d) return
+    if (!d || visitorIdsOf(d) === null) return
     const list: LiveVisitor[] = d.visitors ?? []
     const arrivals = list.filter((v) => !prevVisitorIds.current.has(v.session_id))
-    if (visitorsSeeded.current && arrivals.length > 0) {
-      if (soundRef.current) visitorDing()
+    if (visitorsSeeded.current && arrivals.length > 0 && ringFor(arrivals.map((v) => `v:${v.session_id}`), visitorDing)) {
       awayAlert(arrivals.length === 1 ? 'Someone is on your site' : `${arrivals.length} visitors are on your sites`, arrivals[0].site_name || 'A visitor just arrived', 'visitors')
     }
     visitorsSeeded.current = true
     prevVisitorIds.current = new Set(list.map((v) => v.session_id))
     setVisitors(list)
-  }, [])
+  }, [ringFor])
   useEffect(() => {
     if (!me) return
     const first = setTimeout(loadVisitors, 0)
@@ -473,8 +498,8 @@ export default function ZdApp() {
       const n = (v: unknown) => (typeof v === 'number' ? v : 0)
       const unread = n(d.unreadReplies), wa = n(d.waWaiting)
       const before = prevCounts.current
-      if (before && (unread > before.unread || wa > before.wa)) {
-        if (soundRef.current) replyDing()
+      if (before && (unread > before.unread || wa > before.wa)
+        && ringFor([...(unread > before.unread ? [countKey('r', unread, Date.now())] : []), ...(wa > before.wa ? [countKey('w', wa, Date.now())] : [])], replyDing)) {
         if (unread > before.unread) awayAlert('A customer replied by email', `${unread} repl${unread === 1 ? 'y' : 'ies'} waiting on you`, 'inbox')
         else awayAlert('A customer wrote on WhatsApp', `${wa} conversation${wa === 1 ? '' : 's'} waiting on a reply`, 'inbox')
       }
@@ -484,7 +509,7 @@ export default function ZdApp() {
     const first = setTimeout(pull, 0)
     const t = setInterval(whenVisible(pull), 60000)
     return () => { clearTimeout(first); clearInterval(t) }
-  }, [hasTasks])
+  }, [hasTasks, ringFor])
 
   // ── Blocked visitors ──
   // This desk's own blocked addresses (the server keeps one list per desk),
@@ -789,6 +814,17 @@ export default function ZdApp() {
             <button type="button" onClick={logout} className="w-full px-3 py-2 flex items-center gap-2.5 text-left text-[13px] text-[#2f3941] hover:bg-[#f8f9f9] border-t border-[#e9ebed]"><LogOut size={16} aria-hidden />Sign out</button>
           </div>
         </>
+      )}
+      {/* Sound state where it cannot be missed (18 Dec 2026): muted = new chats,
+          visitors and replies are silent; blocked = the browser holds sound
+          back until the page is clicked, and that click plays what was missed. */}
+      {(!sound || soundBlocked) && (
+        <button type="button" data-sound-pill={sound ? 'blocked' : 'off'} onClick={() => { if (!sound) toggleSound() }} aria-live="polite"
+          title={sound ? 'The browser blocks sound until you click the page' : 'Sound is off: new chats, visitors and customer replies are silent. Click to turn it on.'}
+          className={`absolute left-[96px] ${pushNote ? "bottom-24" : "bottom-4"} z-40 inline-flex items-center gap-2 rounded-full border border-[#f5d5a8] bg-[#fff3e4] px-3.5 py-1.5 text-[12px] font-semibold text-[#ad5918] shadow-lg hover:bg-[#ffe9cf]`}>
+          {sound ? <Volume2 size={14} aria-hidden /> : <VolumeX size={14} aria-hidden />}
+          {sound ? 'Sound blocked by the browser: click to turn it on' : 'Sound off: turn on'}
+        </button>
       )}
       {pushNote && (
         <div role="status" className="absolute left-[92px] bottom-4 z-40 max-w-[320px] rounded-lg border border-[#d8dcde] bg-white px-3 py-2.5 shadow-lg text-[13px] text-[#2f3941] flex items-start gap-2">
