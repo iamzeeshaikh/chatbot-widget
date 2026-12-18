@@ -134,7 +134,29 @@ export async function POST(req: NextRequest) {
     // THREE, not two: the widget's array on the first send is the
     // '(session started)' sentinel, the greeting, and what the visitor typed.
     // A tighter bound skipped this branch every single time.
-    const firstTurn = messages.length <= 3
+    // Packaging + ZeeDesk widgets show an opening SEQUENCE (lib/greetings.ts):
+    // every line the visitor saw sits before their first message, and all of
+    // them are stored, in order, so the transcript starts where their screen did.
+    const list = messages as { role: string; content: string }[]
+    const firstUserAt = list.findIndex((m) => m && m.role === 'user' && m.content !== '(session started)')
+    const seqFirstTurn = shaped && firstUserAt >= 0 && firstUserAt === list.length - 1
+    if (seqFirstTurn) {
+      const openers = list.slice(0, firstUserAt).filter((m) => m && m.role === 'assistant' && String(m.content ?? '').trim())
+        .slice(0, 5).map((m) => String(m.content).slice(0, 300))
+      if (openers.length) {
+        const { count } = await supabase.from('chat_logs')
+          .select('id', { count: 'exact', head: true }).eq('session_id', sessionId)
+        if (!count) {
+          // Seconds earlier, one apart: above the reply they prompted, in the order shown.
+          const now = Date.now()
+          await supabase.from('chat_logs').insert(openers.map((message, i) => ({
+            site_id: siteId, session_id: sessionId, role: 'assistant', message,
+            created_at: new Date(now - (openers.length - i) * 1000).toISOString(),
+          })))
+        }
+      }
+    }
+    const firstTurn = !shaped && messages.length <= 3
     if (firstTurn) {
       const opener = messages.find((m: { role: string; content: string }) => m.role === 'assistant')
       const { count } = await supabase.from('chat_logs')

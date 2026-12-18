@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { supabase } from '@/lib/supabase'
-import { siteWorkspace, isWidgetBlocked } from '@/lib/workspaces'
+import { siteWorkspace, isWidgetBlocked, workspaceKind } from '@/lib/workspaces'
+import { greetingFollowUps, GREETING_DELAYS_MS } from '@/lib/greetings'
 import { isBotOffBySchedule } from '@/lib/botschedule'
 import { resolveCountryCode } from '@/lib/geo'
 import { isBotEnabled } from '@/lib/botflag'
@@ -97,5 +98,11 @@ export async function GET(req: NextRequest) {
   // greeting a Tuesday visitor as the bot would promise a reply that no code
   // path can send. This is the greeting's view of "on", not the flag's.
   const botOn = isBotEnabled(siteId) && !isBotOffBySchedule(siteId)
-  return NextResponse.json({ ...data, blocked, bot_enabled: botOn, widget }, { headers: corsHeaders })
+  // The opening sequence (lib/greetings.ts): packaging + ZeeDesk only, and only
+  // while the assistant is on (an off assistant cannot answer a reply to it).
+  // Sports gets no new keys at all, so its widget behaves exactly as before.
+  const greet = botOn && ws && workspaceKind(ws) === 'packaging'
+    ? { greetSeq: true, greetings: greetingFollowUps(siteId, data.name), greetingDelays: GREETING_DELAYS_MS }
+    : {}
+  return NextResponse.json({ ...data, blocked, bot_enabled: botOn, widget, ...greet }, { headers: corsHeaders })
 }
