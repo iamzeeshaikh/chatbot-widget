@@ -23,4 +23,6 @@ assert.deepEqual(ids([own('amy@x.com'), task({ id: 't1', assignee: 'amy@x.com', 
 assert.deepEqual(ids([own('amy@x.com'), task({ id: 't1', assignee: '', created_by: 'amy@x.com' }), own('bob@x.com')], 'bob@x.com'), [])
 // Undo of a move: the task comes back with the lead.
 assert.deepEqual(ids([own('amy@x.com'), task({ id: 't1', assignee: 'amy@x.com', created_by: 'amy@x.com' }), own('bob@x.com'), task({ id: 't1', assignee: 'bob@x.com', created_by: 'amy@x.com' }), own('amy@x.com')], 'amy@x.com'), ['t1'])
+// The costing person's task is theirs, not the owner's (ZeeOps costing sweep).
+assert.deepEqual(ids([own('samir@x.com'), task({ id: 't1', assignee: 'samir@x.com', created_by: 'zeeops-bot', title: 'Enter the production cost for Ann — Hang Tags (open Costing)' }), own('mark@x.com')], 'mark@x.com'), [])
 console.log('taskfollow: all passed')

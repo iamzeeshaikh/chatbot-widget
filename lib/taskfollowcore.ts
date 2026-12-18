@@ -2,6 +2,7 @@
 // open tasks go to its new owner. No database, so scripts/taskfollow.test.ts runs it.
 
 import { CRM_TASK_ROLE, parseCrmTask, type CrmTaskEntry } from './tasks'
+import { isRoleTask } from './nothinghiddencore'
 
 export const TASK_FOLLOW_BY = 'zeeops-owner-follow'
 export const ASSIGNMENT = 'assignment' // ASSIGNMENT_ROLE; lib/assignment.ts imports lib/taskfollow.ts
@@ -24,6 +25,10 @@ export function tasksToFollow(rows: { role: string; message: string }[], next: s
     if (t.deleted || t.status !== 'open') continue
     const a = lc(t.assignee)
     if (!a || a === to) continue
+    // Not the owner's job even when the bot made it: the costing person's
+    // production-cost ask and a late lead's "check Gmail (dev@)" stay put —
+    // the same rule the nothing-hidden check uses (isRoleTask).
+    if (isRoleTask(t.title)) continue
     if (t.created_by === BOT || pastOwners.has(a)) out.push(t)
   }
   return out
