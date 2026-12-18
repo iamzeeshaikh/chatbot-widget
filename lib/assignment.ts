@@ -1,4 +1,5 @@
 import { supabase } from './supabase'
+import { followTasksToOwner } from './taskfollow'
 
 // Conversation assignment — which agent has "picked up" a chat — persisted as a
 // control row in chat_logs with role 'assignment' (no DDL, same pattern as
@@ -24,6 +25,8 @@ export async function getAssignment(sessionId: string): Promise<string | null> {
 
 // Claim (email) or release (null) a conversation. Writing a new control row —
 // last one wins — so history is preserved and no update/delete is needed.
+// The lead's open tasks that were its owner's job go to the new owner
+// (lib/taskfollow.ts; packaging and ZeeDesk only).
 export async function setAssignment(sessionId: string, siteId: string, email: string | null): Promise<void> {
   await supabase.from('chat_logs').insert({
     site_id: siteId,
@@ -31,6 +34,7 @@ export async function setAssignment(sessionId: string, siteId: string, email: st
     role: ASSIGNMENT_ROLE,
     message: email ?? '',
   })
+  if (email) await followTasksToOwner(sessionId, siteId, email)
 }
 
 // Derive each session's current assignee from a batch of chat_logs rows (used by

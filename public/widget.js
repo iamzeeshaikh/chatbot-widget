@@ -301,6 +301,13 @@
 #zee-chat-widget * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }\
 #zee-chat-widget-btn { position: fixed; bottom: 24px; right: 24px; width: 60px; height: 60px; border-radius: 50%; background: ' + primaryColor + '; border: none; cursor: pointer; z-index: 999999; display: flex; align-items: center; justify-content: center; box-shadow: 0 4px 20px rgba(0,0,0,0.25); transition: transform 0.2s ease, box-shadow 0.2s ease; }\
 #zee-chat-widget-btn:hover { transform: scale(1.08); box-shadow: 0 6px 28px rgba(0,0,0,0.3); }\
+/* The opening lines as a bubble above the launcher while the chat is closed\
+   (packaging + ZeeDesk only: config.greetSeq). Pinned like the launcher. */\
+#zee-chat-teaser { display: none !important; position: fixed !important; right: 24px !important; bottom: 100px !important; left: auto !important; top: auto !important; z-index: 999998 !important; box-sizing: border-box !important; width: auto !important; max-width: 270px !important; margin: 0 !important; padding: 11px 34px 11px 14px !important; background: #ffffff !important; color: #111827 !important; border: 1px solid rgba(17,24,39,0.08) !important; border-radius: 14px 14px 4px 14px !important; box-shadow: 0 6px 24px rgba(0,0,0,0.18) !important; font: 400 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif !important; text-align: left !important; letter-spacing: normal !important; text-transform: none !important; cursor: pointer !important; }\
+#zee-chat-teaser.show { display: block !important; }\
+#zee-chat-teaser-text { display: inline !important; font: inherit !important; color: inherit !important; margin: 0 !important; padding: 0 !important; }\
+#zee-chat-teaser-x { position: absolute !important; top: 4px !important; right: 4px !important; left: auto !important; box-sizing: border-box !important; width: 26px !important; height: 26px !important; min-width: 0 !important; min-height: 0 !important; margin: 0 !important; padding: 0 !important; border: none !important; border-radius: 50% !important; background: transparent !important; color: #6b7280 !important; font: 400 18px/26px Arial, sans-serif !important; text-align: center !important; cursor: pointer !important; box-shadow: none !important; -webkit-appearance: none !important; appearance: none !important; }\
+#zee-chat-teaser-x:hover { background: #f3f4f6 !important; color: #111827 !important; }\
 #zee-chat-widget-btn svg { width: 28px; height: 28px; fill: white; }\
 #zee-chat-widget { position: fixed; bottom: 96px; right: 24px; width: 380px; height: 520px; background: #fff; border-radius: 16px; box-shadow: 0 10px 50px rgba(0,0,0,0.18); z-index: 999998; display: flex; flex-direction: column; overflow: hidden; transform: scale(0.95) translateY(10px); opacity: 0; pointer-events: none; transition: transform 0.25s ease, opacity 0.25s ease; }\
 #zee-chat-widget.open { transform: scale(1) translateY(0); opacity: 1; pointer-events: all; }\
@@ -388,7 +395,7 @@
 #zee-chat-file { display: none; }\
 #zee-lead-form { display: none; }\
 #zee-chat-avatar { color: ' + primaryColor + '; }\
-@media (max-width: 767px) { #zee-chat-widget { bottom: 0; right: 0; width: 100%; height: 100%; border-radius: 0; } #zee-chat-widget-btn { bottom: 16px; right: 16px; } body:has(#zee-chat-widget.open) #zee-chat-widget-btn { display: none !important; } }';
+@media (max-width: 767px) { #zee-chat-widget { bottom: 0; right: 0; width: 100%; height: 100%; border-radius: 0; } #zee-chat-widget-btn { bottom: 16px; right: 16px; } body:has(#zee-chat-widget.open) #zee-chat-widget-btn { display: none !important; } #zee-chat-teaser { right: 16px !important; bottom: 88px !important; max-width: min(250px, 64vw) !important; } }';
 
     // ── Optional "large" presentation ────────────────────────────────────────
     // Appended last so it wins, and the PANEL half is wrapped in a min-width
@@ -497,11 +504,13 @@
     btn.addEventListener('click', function () {
       widget.classList.toggle('open');
       if (widget.classList.contains('open')) {
+        stopTeaser();     // the bubble's lines are in the chat now, and the rest follow there
         clearDismissed(); // opening it by hand undoes an earlier "leave me alone"
         openConversation();
       } else {
         markDismissed();
         stopPolling();
+        stopGreetings('chat closed');
       }
       btn.innerHTML = widget.classList.contains('open')
         ? '<svg viewBox="0 0 24 24" fill="white" width="26" height="26"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>'
@@ -537,6 +546,7 @@
       widget.classList.remove('open');
       markDismissed(); // no more auto-opens or announcement sounds for 24h
       stopPolling();
+      stopGreetings('chat closed');
       btn.innerHTML = '<svg viewBox="0 0 24 24" fill="white"><path d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2z"/></svg>';
     });
 
@@ -551,6 +561,7 @@
     });
 
     input.addEventListener('input', function () {
+      if (this.value.trim()) stopGreetings('visitor typing');
       this.style.height = 'auto';
       this.style.height = Math.min(this.scrollHeight, 100) + 'px';
       // Typing indicator: tell the server (throttled) so the agent dashboard
@@ -623,6 +634,7 @@
     // penalises (owner, 5 Nov 2026). Desktop auto-opens again since 25 Nov
     // 2026 (owner: "auto pop up ana chahie"). Sports gets no flags and keeps
     // auto-opening everywhere exactly as before.
+    startTeaser(); // packaging + ZeeDesk only, and only where the chat will not open by itself (it checks)
     if (widgetOptions().autoOpen === false) return;
     if (widgetOptions().autoOpenMobile === false && window.matchMedia && window.matchMedia('(max-width: 767px)').matches) return;
     var autoOpenEveryPage = true;
@@ -1014,6 +1026,7 @@
             // conversation, and an agent who needs the details can ask. Exit
             // intent still covers this visitor if they leave.
             lastAgentReplyMs = Date.now();
+            stopGreetings('a person replied');
             cancelLeadPrompt();
             playNotificationSound();
             // On another tab? Flash the title so the reply isn't missed.
@@ -1190,6 +1203,10 @@
       t = t.split(/\s[|\-–—:»]\s|·|\|/)[0].trim();
       // Drop a leading sales verb so "Buy Custom Boxes" → "Custom Boxes".
       t = t.replace(/^(buy|shop|order|get|browse)\s+/i, '').trim();
+      // A page that is not a product ("Contact Us", "About", "Blog") made the
+      // opener "Are you looking for Contact Us?": the plain hello reads better
+      // there. Packaging + ZeeDesk only (config.greetSeq); sports as before.
+      if (config && config.greetSeq && /^(home|homepage|contact( us)?|about( us)?|blog|news|faq'?s?|cart|basket|checkout|my account|account|login|sign in|register|privacy( policy)?|terms.*|shipping.*|returns?.*|refund.*|thank you.*|get a (free )?quote|request a (free )?quote|free quote|quote|page not found|404.*|search.*|portfolio|gallery|reviews|testimonials|careers|sitemap)$/i.test(t)) return '';
       if (t.length >= 3 && t.length <= 60) return t;
     } catch (e) {}
     return '';
@@ -1237,18 +1254,193 @@
       });
   }
 
-  function sendBotGreeting() {
-    console.log('sendBotGreeting called, greetingSent=' + greetingSent);
-    if (greetingSent) return;
-    // Product-aware opener when we can tell what they're viewing — shown to the
-    // customer the moment the chat opens. Falls back to a plain hello (no bot
-    // persona; a human team replies here).
+  // ─── Opening sequence (packaging + ZeeDesk, ported from WizPack 18 Dec 2026) ─
+  // Only when /api/site-config sends `greetSeq` (never for sports, which keeps
+  // its one greeting exactly as before). The opener, then the site's follow-ups
+  // (config.greetings) at config.greetingDelays after the chat opened — each a
+  // different line, never a price. It stops for good the moment the visitor
+  // types, sends a file, closes the chat or a person replies, and it never
+  // starts over for the same visitor the same day: a later page shows what was
+  // already said (no sound) and only carries on if it had not been stopped.
+  // Every line shown is in `messages`, so the server stores all of them with
+  // the visitor's first message (app/api/chat).
+  var GREET_KEY = 'zee-greet-' + siteId;
+  var greetTimers = [];
+  var greetStopped = false;
+  function greetOn() { return !!(config && config.greetSeq); }
+  function greetDay() { var d = new Date(); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); }
+  function greetState() {
+    try { var o = JSON.parse(lsGet(GREET_KEY) || 'null'); if (o && o.d === greetDay() && o.shown && o.shown.length) return o; } catch (e) {}
+    return null;
+  }
+  function saveGreetState(o) { lsSet(GREET_KEY, JSON.stringify(o)); }
+  function stopGreetings(why) {
+    if (!greetOn()) return;
+    if (greetTimers.length) console.log('greeting sequence stopped: ' + why);
+    for (var i = 0; i < greetTimers.length; i++) clearTimeout(greetTimers[i]);
+    greetTimers = [];
+    greetStopped = true;
+    var st = greetState();
+    if (st && !st.stop) { st.stop = true; saveGreetState(st); }
+    stopTeaser();
+  }
+  function visitorHasWritten() {
+    for (var i = 0; i < messages.length; i++) {
+      if (messages[i].role === 'user' && messages[i].content !== '(session started)') return true;
+    }
+    return false;
+  }
+  function chatIsOpen() {
+    var w = document.getElementById('zee-chat-widget');
+    return !!(w && w.classList.contains('open'));
+  }
+  function scheduleGreetings(st) {
+    var lines = (config && config.greetings) || [];
+    var delays = (config && config.greetingDelays) || [20000, 45000, 90000];
+    var next = st.shown.length - 1;            // follow-ups already shown
+    if (greetStopped || st.stop || next >= lines.length) return;
+    var base = next > 0 ? (delays[next - 1] || 0) : 0;  // keep the gaps on a later page
+    for (var k = next; k < lines.length; k++) {
+      (function (k) {
+        greetTimers.push(setTimeout(function () {
+          if (greetStopped) return;
+          if (!chatIsOpen()) { stopGreetings('chat closed'); return; }
+          if (visitorHasWritten() || lastAgentReplyMs) { stopGreetings('conversation started'); return; }
+          var cur = greetState();
+          if (!cur || cur.stop || cur.shown.length - 1 !== k) return;
+          var text = String(lines[k] || '');
+          if (!text) return;
+          appendMessage('bot', text);              // no sound: the visitor is looking at it
+          messages.push({ role: 'assistant', content: text });
+          botMessageCount++;
+          cur.shown.push(text);
+          saveGreetState(cur);
+        }, Math.max(1000, (delays[k] || 0) - base)));
+      })(k);
+    }
+  }
+
+  function openerText() {
     var product = pageProduct();
-    var greeting = product
+    return product
       ? 'Hi! Are you looking for ' + product + '?'
       : (config.bot_enabled === false
         ? 'Hi! How can we help you today?'
         : 'Hi! I\'m ' + config.bot_name + '. How can I help you today?');
+  }
+
+  // ─── The same sequence as a small bubble, while the chat is closed ─────────
+  // On a phone a packaging chat never opens by itself (autoOpenMobile: false),
+  // so a phone visitor was shown none of the lines. Where the chat will not
+  // open by itself, the lines appear one at a time in a bubble above the
+  // launcher: the opener 5 s into the page, then config.greetings at
+  // config.greetingDelays. No sound, no request. It shares the chat's record
+  // (GREET_KEY): once a day per visitor, a later page carries on, and it is
+  // over for the day when the visitor dismisses it, closes the chat or writes.
+  // Tapping it opens the chat with the lines shown so far.
+  var teaserTimers = [];
+  var teaserHide = null;
+  function chatOpensItself() {
+    var o = widgetOptions();
+    if (o.autoOpen === false) return false;
+    if (o.autoOpenMobile === false && window.matchMedia && window.matchMedia('(max-width: 767px)').matches) return false;
+    return true;
+  }
+  function hideTeaser() {
+    if (teaserHide) { clearTimeout(teaserHide); teaserHide = null; }
+    var el = document.getElementById('zee-chat-teaser');
+    if (el) el.classList.remove('show');
+  }
+  function stopTeaser() {
+    for (var i = 0; i < teaserTimers.length; i++) clearTimeout(teaserTimers[i]);
+    teaserTimers = [];
+    hideTeaser();
+  }
+  function showTeaser(text, last) {
+    var el = document.getElementById('zee-chat-teaser');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'zee-chat-teaser';
+      el.setAttribute('role', 'status');
+      var say = document.createElement('span');
+      say.id = 'zee-chat-teaser-text';
+      var x = document.createElement('button');
+      x.id = 'zee-chat-teaser-x';
+      x.type = 'button';
+      x.setAttribute('aria-label', 'Dismiss this message');
+      x.textContent = '×';
+      x.addEventListener('click', function (e) {
+        e.stopPropagation();
+        stopTeaser();
+        stopGreetings('bubble dismissed'); // over for the day, like closing the chat
+      });
+      el.addEventListener('click', function () {
+        var b = document.getElementById('zee-chat-widget-btn');
+        if (b && !chatIsOpen()) b.click(); // opening the chat takes it from here
+      });
+      el.appendChild(say);
+      el.appendChild(x);
+      document.body.appendChild(el);
+    }
+    document.getElementById('zee-chat-teaser-text').textContent = text;
+    el.classList.add('show');
+    if (teaserHide) clearTimeout(teaserHide);
+    // The last line does not sit on the page for good.
+    teaserHide = last ? setTimeout(hideTeaser, 30000) : null;
+  }
+  function startTeaser() {
+    if (!greetOn() || chatOpensItself() || wasDismissed() || greetStopped) return;
+    var st = greetState();
+    if (st && st.stop) return;
+    var follow = (config && config.greetings) || [];
+    var delays = (config && config.greetingDelays) || [20000, 45000, 90000];
+    var shown = st ? st.shown.length : 0;       // lines already shown today, opener included
+    var total = 1 + follow.length;
+    if (shown >= total) return;
+    var due = function (n) { return n === 0 ? 0 : (delays[n - 1] || 0); };
+    var base = shown > 0 ? due(shown - 1) : -5000;
+    for (var n = shown; n < total; n++) {
+      (function (n) {
+        teaserTimers.push(setTimeout(function () {
+          if (greetStopped || chatIsOpen() || wasDismissed()) return; // an open chat runs its own sequence
+          if (visitorHasWritten()) { stopTeaser(); return; }
+          var cur = greetState();
+          if (cur && cur.stop) { stopTeaser(); return; }
+          if ((cur ? cur.shown.length : 0) !== n) return;         // another tab moved it on
+          var text = n === 0 ? openerText() : String(follow[n - 1] || '');
+          if (!text) return;
+          if (!cur) cur = { d: greetDay(), shown: [], stop: false };
+          cur.shown.push(text);
+          saveGreetState(cur);
+          showTeaser(text, n === total - 1);
+        }, Math.max(1000, due(n) - base)));
+      })(n);
+    }
+  }
+
+  function sendBotGreeting() {
+    console.log('sendBotGreeting called, greetingSent=' + greetingSent);
+    if (greetingSent) return;
+    if (greetOn()) {
+      var st0 = greetState();
+      if (st0) {
+        // Same visitor, same day: what they were already shown, not a new opener.
+        messages.push({ role: 'user', content: '(session started)' });
+        for (var gi = 0; gi < st0.shown.length; gi++) {
+          appendMessage('bot', st0.shown[gi]);
+          messages.push({ role: 'assistant', content: st0.shown[gi] });
+          botMessageCount++;
+        }
+        greetingSent = true;
+        markLandingDing();
+        if (!st0.stop) scheduleGreetings(st0);
+        return;
+      }
+    }
+    // Product-aware opener when we can tell what they're viewing — shown to the
+    // customer the moment the chat opens. Falls back to a plain hello (no bot
+    // persona; a human team replies here).
+    var greeting = openerText();
     messages.push({ role: 'user', content: '(session started)' });
     appendMessage('bot', greeting);
     console.log('greeting appended to DOM');
@@ -1263,6 +1455,11 @@
     // adds nothing and, on an auto-open, fires without them asking for anything.
     // The once-per-session landing ding is the only "we're here" cue.
     markLandingDing();
+    if (greetOn()) {
+      var st1 = { d: greetDay(), shown: [greeting], stop: false };
+      saveGreetState(st1);
+      scheduleGreetings(st1);
+    }
   }
 
   // ─── Send ──────────────────────────────────────────────────────────────────
@@ -1272,6 +1469,7 @@
     if (!text) return;
 
     markActivity(); // sending is genuine activity (rotates a stale session first)
+    stopGreetings('visitor wrote');
     input.value = '';
     input.style.height = 'auto';
     appendMessage('user', text);
@@ -1394,6 +1592,7 @@
   }
 
   function handleFileUpload(file) {
+    stopGreetings('visitor sent a file');
     if (!file) return;
     if (ALLOWED_UPLOAD_TYPES.indexOf(file.type) === -1) {
       showUploadError('That file type isn\'t supported. Please send an image (JPG, PNG, GIF, WEBP, SVG) or PDF.');

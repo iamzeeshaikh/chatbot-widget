@@ -19,6 +19,9 @@ import { sanitizeHtml, htmlToPlain, plainToHtml } from '@/lib/richtext'
 import { buildSendSignature } from '@/lib/sendsignature'
 import { retireFirstDrafts } from '@/lib/draftretire'
 
+import { resolveRecipients } from '@/lib/recipients'
+import { workspaceKind } from '@/lib/workspaces'
+import { conversationAddresses } from '@/lib/recipientsload'
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
 
@@ -95,7 +98,23 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   const isAdmin = access.member.role === 'admin'
   let toValue = to
   let ccValue = cc
-  if (!isAdmin) {
+  let bccValue = ''
+  // Packaging and ZeeDesk (18 Dec 2026, WizPack parity): extra To, Cc and Bcc,
+  // checked by lib/recipients.ts — the customer's colleagues, people already on
+  // this conversation and company addresses; a Bcc only to a company address.
+  // Sports keeps exactly the rule below.
+  const packagingKind = workspaceKind(access.member.workspace) === 'packaging'
+  if (packagingKind) {
+    const lead = isAdmin ? '' : ((await leadRecipient(id)) ?? '')
+    const r = resolveRecipients({ to, cc, bcc: String(body.bcc ?? '') }, {
+      isAdmin, canSee, lead, member: access.member.email,
+      known: isAdmin ? [] : await conversationAddresses(id),
+    })
+    if (!r.ok) return NextResponse.json({ error: r.error }, { status: r.status })
+    toValue = r.to.join(', ')
+    ccValue = r.cc.join(', ')
+    bccValue = r.bcc.join(', ')
+  } else if (!isAdmin) {
     const real = await leadRecipient(id)
     if (!real) {
       return NextResponse.json({ error: 'This lead has no email address on file, so it cannot be emailed.' }, { status: 400 })
@@ -188,7 +207,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   let sent
   try {
     sent = await sendEmail(access.member.email, cfg, {
-      from, to: toList.list.join(', '), cc: ccValue || undefined, subject, body: finalText,
+      from, to: toList.list.join(', '), cc: ccValue || undefined, bcc: bccValue || undefined, subject, body: finalText,
       html: finalHtml || undefined,
       threadId: thread?.threadId,
       inReplyTo: thread?.inReplyTo,
@@ -220,6 +239,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     from,
     to: toList.list.join(', '),
     cc: ccValue || undefined,   // what was actually sent, not what was asked for
+    ...(bccValue ? { bcc: bccValue } : {}),
     subject,
     body: finalText,
     // Kept so the timeline can show the message the way it was sent. The body
@@ -258,6 +278,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     ...entry,
     to: HIDDEN_EMAIL,
     cc: entry.cc ? HIDDEN_EMAIL : entry.cc,
+    bcc: entry.bcc ? HIDDEN_EMAIL : entry.bcc,
     subject: scrubText(entry.subject) ?? '',
     body: scrubText(entry.body) ?? '',
     snippet: scrubText(entry.snippet) ?? '',

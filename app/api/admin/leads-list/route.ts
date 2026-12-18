@@ -9,6 +9,7 @@ import { canSeeContacts, maskEmail, maskPhone, scrubText } from '@/lib/pii'
 import { CONTACT_ROLE, parseContact } from '@/lib/visitor'
 import { LEAD_CAPTURE_ROLE, parseLeadCapture, extractEmail } from '@/lib/leadtracking'
 import { notALeadSessions, sessionForLead } from '@/lib/notalead'
+import { spamLedger } from '@/lib/spamcheck'
 import { CRM_STAGE_ROLE, isCrmStage } from '@/lib/crm'
 import { canSeeAllLeads, visibleToMember } from '@/lib/teamlead'
 import { isOwnLeadsOnly, ownedSessions } from '@/lib/ownleads'
@@ -347,6 +348,18 @@ export async function GET(req: NextRequest) {
       if (p) l.missed = { at: p.at, by: p.by, ...(p.reason ? { reason: p.reason } : {}) }
     }
   }
+  // "Possible spam" (lib/spamcheck.ts): the 10-minute spam check read it as a
+  // pitch or scam but was not sure, so it stays a lead with a label. Packaging
+  // and ZeeDesk only; sports' list is unchanged.
+  if (workspaceKind(member.workspace) === 'packaging') {
+    const ledger = await spamLedger(new Date(Date.now() - 32 * 864e5).toISOString()).catch(() => null)
+    if (ledger?.size) for (const l of merged as Array<Record<string, unknown>>) {
+      if (l.notALead || typeof l.id !== 'string') continue
+      const e = ledger.get(l.id)
+      if (e?.decision === 'possible') l.possibleSpam = e.why
+    }
+  }
+  mark('spamcheck')
   // Who answered each lead first, and how fast — packaging only (the quote
   // bot is packaging's; sports' list stays as it was). lib/firstresponse.ts.
   if (hasFeature(member.workspace, 'firstreply')) {

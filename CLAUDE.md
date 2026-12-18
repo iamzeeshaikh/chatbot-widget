@@ -453,6 +453,42 @@ first live run cannot push 139 notifications at once, which the dry run showed.
   both Tasks screens.
 - **PayPal invoice dates** (`lib/invoicestate.ts`, `npm run test:invoicestate`):
   dated with PayPal's own day (Los Angeles), and a SCHEDULED status is shown.
+- **Wrong addresses and bounces** (`lib/emailcheckcore.ts` pure, `lib/emailcheck.ts` DNS,
+  `npm run test:emailcheck`): before the quote bot drafts or sends a first email it checks
+  the address — an obvious typo of a big provider (gmail.con, gmial.com, hotmial.com …) or a
+  domain that does not exist / has a null MX (cached 6 h; a DNS timeout means "unknown" and
+  never holds a send). A bad one gets a `skipped` ledger row ("address looks wrong: …"), the
+  agent gets the lead + a task "Get the correct email from <name> — <address> looks wrong" +
+  a note + push. Follow-ups (`sendFollowUp`, `sendQuoteFollowUp`) stop at a bounced or wrong
+  address (before this, dead addresses were chased every few days: 140 failure notices in 60
+  days, sales@theelmhote.com 15 times). A delivery failure the sweep reads on a thread we
+  started (`isBounce`: mailer-daemon/postmaster, "(Delay)" excluded) is filed by
+  `lib/bouncefile.ts`: a note on the lead AND its chat twin (`siblingSession` — the 18 Dec
+  bounces for Tatsu Tea and Bibu sat only on the quote-<id> twin, invisible on the chat
+  record the agents work), a task "Email to <address> bounced (<reason>) — get the correct
+  email" for the owner, and a push. Packaging + ZeeDesk only. The sweep result counts `bounces`.
+- **Bot drafts withdrawn** (`withdrawPendingDrafts` in `lib/draftretire.ts`, pure
+  `lib/draftwithdrawcore.ts`, `npm run test:draftwithdraw`): a pending draft becomes
+  `discarded` with a reason, its "Review and send" task closes and a note says so, when the
+  lead (or its chat twin) is marked not-a-lead (`/api/leads/[id]/not-a-lead`) or moved to
+  Duplicate (`applyStageChange`, so single and bulk alike), and when the sweep captures a
+  customer email that arrived after the draft was written (never the draft answering that
+  email). Packaging + ZeeDesk only.
+- **Tasks follow the owner** (`lib/taskfollow.ts`, pure `lib/taskfollowcore.ts`,
+  `npm run test:taskfollow`, ported from WizPack): `setAssignment` (and the agent-off move)
+  give the lead's open tasks that were the owner's job — every bot task, and any task held by
+  a past owner — to the new owner. Role tasks stay put (`isRoleTask`: production cost,
+  late-lead check-Gmail). Never sports.
+- **Composer** (`lib/emailtemplates.ts` + `/api/email-templates`, `lib/recipients.ts`,
+  `npm run test:emailtemplates`, `npm run test:recipients`): six built-in templates plus an
+  admin's shared ones and an agent's own (`crm_email_template` rows on the reserved
+  `zeeops-crm` site, session `zeeops-crm-email-templates`; a template can never state a
+  price), Bcc, and extra people in To/Cc. A non-admin's mail always goes to the lead; extras
+  must be the customer's colleagues (same domain), people already on the conversation, or
+  company addresses; Bcc only company addresses; a contact-hidden member gets the lead only.
+  `app/leads/[id]/EmailComposer.tsx` turns this on with `extended` (packaging leads only) and
+  ZeeDesk's `EmailBox` always; the send route applies `resolveRecipients` only for a
+  packaging-kind workspace — the sports rule is untouched.
 - **Missed calls** (`lib/missedcall*.ts`, `/calls`, `#calls`): a crm_call row with
   status `inbound_missed` and no `by`. It is NOT a person's contact: quotebot
   (`isPersonCallRow`), firstresponse and wabot skip it. Keep that in any new reader.
@@ -595,7 +631,7 @@ workspace's bot agents (`botAgentsFor`), 403 for sports. UI: the packaging Membe
 "Move their open leads" (`lib/agentoffmove.ts`) is admin-triggered only: a dry preview
 (count + per-receiver split), then a confirm that writes ordinary `assignment` rows
 (+ a CRM note) in `BULK_CONCURRENCY` waves to the other bot agents taking new leads.
-Tasks do not follow (same as the owner route). No teams, presence or online-first logic.
+Open owner-tasks follow the lead (`lib/taskfollow.ts`, see below). No teams, presence or online-first logic.
 
 ### "Missed — reply now" pin (16 Dec 2026)
 A lead ZeeOps filed late (a Bcc'd enquiry, a Spam-folder email found days on) keeps

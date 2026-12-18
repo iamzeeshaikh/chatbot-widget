@@ -26,7 +26,9 @@ export const CRM_BOT_LESSONS_ROLE = 'crm_bot_lessons'
 export const BOT_LESSONS_SESSION = 'zeeops-bot-lessons'
 export const MAX_LESSONS = 40
 
-export interface BotLesson { id: string; text: string; from: 'edited' | 'discarded' | 'human' | 'owner'; at: string; evidence?: string }
+export interface BotLesson { id: string; text: string; from: 'edited' | 'discarded' | 'human' | 'owner'; at: string; evidence?: string
+  /** Website-chat lessons only (lib/botmistake.ts): the mark a member made that this lesson came from. */
+  markId?: string; markedBy?: string; markedByName?: string }
 export interface BotLessons { lessons: BotLesson[]; at: string; by: string; learnedFrom?: { edited: number; discarded: number; human: number } }
 
 export function parseLessons(message: string | null | undefined): BotLessons | null {

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getMember } from '@/lib/auth'
 import { guardLeadAccess, writeControlRow } from '@/lib/leadrecord'
 import { CRM_NOT_A_LEAD_ROLE } from '@/lib/crm'
+import { withdrawPendingDrafts } from '@/lib/draftretire'
 
 export const dynamic = 'force-dynamic'
 
@@ -28,5 +29,10 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     message: JSON.stringify({ spam, by: access.member.email, at: new Date().toISOString(), reason: reason || undefined }),
   })
   if (error) return NextResponse.json({ error }, { status: 500 })
-  return NextResponse.json({ ok: true, spam })
+  // Its unsent bot drafts go too, with their tasks (packaging and ZeeDesk only;
+  // lib/draftretire.ts gates sports out). Un-marking brings nothing back.
+  const withdrawn = spam
+    ? await withdrawPendingDrafts(id, access.siteId, access.member.email, `marked not a lead${reason ? `: ${reason}` : ''}`)
+    : 0
+  return NextResponse.json({ ok: true, spam, withdrawn })
 }

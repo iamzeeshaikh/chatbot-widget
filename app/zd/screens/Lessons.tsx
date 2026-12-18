@@ -21,6 +21,7 @@ import {
   BTN_PLAIN, BTN_PRIMARY, CARD, INPUT, LABEL,
   type ZdScreenProps,
 } from '../ui'
+import ChatLessons from './ChatLessons'
 
 type From = 'edited' | 'discarded' | 'human' | 'owner'
 interface Lesson { id: string; text: string; from: From; at: string; evidence?: string }
@@ -231,6 +232,7 @@ export default function Lessons({ me }: ZdScreenProps) {
             </div>
           </>
         )}
+        <ChatLessons />
       </div>
     </main>
   )

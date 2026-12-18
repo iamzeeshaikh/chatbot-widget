@@ -33,6 +33,14 @@
       "schedule": "0 21 * * *"
     },
     {
+      "path": "/api/crm/bot-learn?part=chat",
+      "schedule": "30 21 * * *"
+    },
+    {
+      "path": "/api/crm/spam-check",
+      "schedule": "*/10 * * * *"
+    },
+    {
       "path": "/api/costing/sweep",
       "schedule": "0 5 * * *"
     },

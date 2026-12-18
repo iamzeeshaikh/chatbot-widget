@@ -38,6 +38,8 @@ export interface CrmEmailEntry {
   fromName?: string
   to: string
   cc?: string
+  /** Hidden copies that went with it (packaging / ZeeDesk composer). */
+  bcc?: string
   subject: string
   /** Full text, kept so the timeline can show the whole thing. */
   body: string

@@ -33,7 +33,18 @@
     "test:draftwait": "node --import ./scripts/ts-resolve.mjs scripts/draftwait.test.ts",
     "test:agentoff": "node --import ./scripts/ts-resolve.mjs scripts/agentoff.test.ts",
     "test:missedcalls": "node --import ./scripts/ts-resolve.mjs scripts/missedcalls.test.ts",
-    "test:nothinghidden": "node --import ./scripts/ts-resolve.mjs scripts/nothinghidden.test.ts"
+    "test:chatshape": "node --import ./scripts/ts-resolve.mjs scripts/chatshape.test.ts",
+    "test:greetings": "node --import ./scripts/ts-resolve.mjs scripts/greetings.test.ts",
+    "test:botmistake": "node --import ./scripts/ts-resolve.mjs scripts/botmistake.test.ts",
+    "test:spamcheck": "node --import ./scripts/ts-resolve.mjs scripts/spamcheck.test.ts",
+    "test:samecustomer": "node --import ./scripts/ts-resolve.mjs scripts/samecustomer.test.ts",
+    "test:wastatus": "node --import ./scripts/ts-resolve.mjs scripts/wastatus.test.ts",
+    "test:nothinghidden": "node --import ./scripts/ts-resolve.mjs scripts/nothinghidden.test.ts",
+    "test:emailcheck": "node --import ./scripts/ts-resolve.mjs scripts/emailcheck.test.ts",
+    "test:draftwithdraw": "node --import ./scripts/ts-resolve.mjs scripts/draftwithdraw.test.ts",
+    "test:taskfollow": "node --import ./scripts/ts-resolve.mjs scripts/taskfollow.test.ts",
+    "test:recipients": "node --import ./scripts/ts-resolve.mjs scripts/recipients.test.ts",
+    "test:emailtemplates": "node --import ./scripts/ts-resolve.mjs scripts/emailtemplates.test.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.108.0",

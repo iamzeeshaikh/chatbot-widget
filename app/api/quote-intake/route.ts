@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { ATTACHMENT_BUCKET, MAX_ATTACHMENT_BYTES, buildAttachmentMessage, isAllowedMime, parseAttachment, uniqueAttachmentPath, type AttachmentInfo } from '@/lib/attachment'
 import { supabase } from '@/lib/supabase'
-import { QUOTE_TAG, CHECKOUT_TAG, siteIdFromQuoteCode, isLikelySpamQuote, isMerchantTestOrder, isCheckoutOrder, checkoutOrderNumber, normalizeQuoteBody, isSameQuoteBody, customerNameFromBody, isGarbageName, nameFromForwardHeader, isMachineMail, isTestSubmission, gluedFormFields } from '@/lib/quoteintake'
-import { isRetiredLeadSite, siteWorkspace } from '@/lib/workspaces'
+import { QUOTE_TAG, CHECKOUT_TAG, siteIdFromQuoteCode, isLikelySpamQuote, isMerchantTestOrder, isCheckoutOrder, checkoutOrderNumber, normalizeQuoteBody, isSameQuoteBody, customerNameFromBody, isGarbageName, nameFromForwardHeader, isMachineMail, isTestSubmission, gluedFormFields, quoteSessionId } from '@/lib/quoteintake'
+import { isRetiredLeadSite, siteWorkspace, workspaceKind } from '@/lib/workspaces'
+import { findSameCustomerLead, writeSameCustomerNote, sameCustomerNote, SAME_CUSTOMER_DAYS } from '@/lib/samecustomer'
 import { sendPushToWorkspace } from '@/lib/push'
 import { recordIntakeDrop } from '@/lib/intakedrop'
 import { recordIntakeLag } from '@/lib/intakelag'
@@ -360,6 +361,57 @@ export async function POST(req: NextRequest) {
         phone: cleanPhone || undefined, excerpt: bodyText, mergedInto: existing.id,
       })
       return NextResponse.json({ success: true, deduped: true })
+    }
+  }
+
+  // Same customer, same site, a NEW form 1–30 days after their first one
+  // (ported from WizPack, lib/samecustomercore.ts): it goes on the open lead's
+  // timeline instead of becoming a second lead. Packaging and ZeeDesk only;
+  // sports is unchanged. Any failure here falls through to a new lead.
+  const intakeWs = siteWorkspace(siteId)
+  if (cleanEmail && tag === QUOTE_TAG && intakeWs && workspaceKind(intakeWs) === 'packaging') {
+    try {
+      const target = await findSameCustomerLead(siteId, cleanEmail, createdAt)
+      if (target) {
+        const sessionId = quoteSessionId(target.id)
+        const key = `same-form-${createdAt}`
+        const text = bodyText.trim().slice(0, 20000)
+        const { data: prior } = await supabase.from('chat_logs').select('message').eq('session_id', sessionId).eq('role', CRM_EMAIL_IN_ROLE)
+          .order('created_at', { ascending: false }).limit(200)
+        const norm = normalizeQuoteBody(`${QUOTE_TAG}${text}`)
+        const seen = (prior ?? []).some((r) => {
+          try {
+            const o = JSON.parse(r.message)
+            return String(o.gmailId ?? '') === key || (!!o.body && isSameQuoteBody(normalizeQuoteBody(`${QUOTE_TAG}${String(o.body)}`), norm))
+          } catch { return false }
+        })
+        if (!seen) {
+          const subj = typeof body.subject === 'string' && body.subject.trim() ? body.subject.slice(0, 200) : 'Quote form again (same customer)'
+          await supabase.from('chat_logs').insert({ session_id: sessionId, site_id: siteId, role: CRM_EMAIL_IN_ROLE, message: JSON.stringify({
+            gmailId: key, threadId: '', messageId: '', inReplyTo: null, from: cleanEmail, fromName: leadName || null,
+            to: '', subject: subj, body: text, quoted: null, snippet: text.replace(/\s+/g, ' ').trim().slice(0, 140),
+            at: createdAt, direction: 'inbound',
+          }) })
+          const { data: row } = await supabase.from('leads').select('name, phone').eq('id', target.id).maybeSingle()
+          const patch: Record<string, string> = {}
+          if (row && !String(row.phone ?? '').trim() && cleanPhone) patch.phone = cleanPhone
+          if (row && !String(row.name ?? '').trim() && leadName) patch.name = leadName
+          if (Object.keys(patch).length) await supabase.from('leads').update(patch).eq('id', target.id)
+          await writeSameCustomerNote(sessionId, siteId, sameCustomerNote())
+          await recordIntakeDrop({
+            siteId, reason: 'duplicate', at: createdAt, detail: `same customer, same site, within ${SAME_CUSTOMER_DAYS} days: sent the quote form again; kept on the first lead`,
+            name: leadName || undefined, email: cleanEmail, phone: cleanPhone || undefined, excerpt: bodyText, mergedInto: target.id,
+          })
+          await sendPushToWorkspace(intakeWs, {
+            title: `Same customer sent the form again — ${leadName || cleanEmail}`, body: text.replace(/\s+/g, ' ').trim().slice(0, 140),
+            url: `/leads/${encodeURIComponent(sessionId)}`, tag: `same-form-${target.id}`,
+          }).catch(() => undefined)
+        }
+        await storeIntakeAttachments(siteId, target.id, files, createdAt)
+        return NextResponse.json({ success: true, deduped: true, sameCustomer: target.id })
+      }
+    } catch (e) {
+      console.error('[quote-intake] same-customer check failed, filing a new lead:', e instanceof Error ? e.message : e)
     }
   }
 

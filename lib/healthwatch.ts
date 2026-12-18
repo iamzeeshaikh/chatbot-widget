@@ -22,6 +22,7 @@
 // An alert is claimed in the ledger before it is sent, and not repeated for the
 // same problem for six hours.
 
+import { SPAM_CHECK_SITES } from './spamcheckcore'
 import { supabase, fetchAllPages } from './supabase'
 import { REMINDER_SITE } from './reminders'
 import { CRM_EMAIL_ROLE } from './crmemail'
@@ -298,6 +299,47 @@ async function inspect(now: number): Promise<Problem[]> {
         key: 'speedladder',
         title: 'The fast-reply alerts have stopped',
         body: `The check that pushes the team leads after 5 minutes and emails the owner after 15 minutes without a reply has not run for over 2 hours. New chats and enquiries are not being escalated.`,
+      })
+    }
+  } catch { /* the next run reads again */ }
+  // The website chat assistant's nightly review (lib/chatlearn.ts, 02:30 PKT):
+  // every run leaves a crm_chat_learn row per team, even one that finds nothing.
+  // Checked from the morning after it first ships (its first run is 18 Dec 2026, 21:30 UTC).
+  if (now >= Date.parse('2026-12-19T00:30:00Z')) try {
+    const { data: learnRows } = await supabase.from('chat_logs').select('session_id, message, created_at')
+      .eq('site_id', REMINDER_SITE).eq('role', 'crm_chat_learn').in('session_id', ['zeeops-chat-learn', 'zeeops-chat-learn-zeedesk'])
+      .gte('created_at', new Date(now - 30 * HOUR).toISOString()).order('created_at', { ascending: false }).limit(50)
+    for (const [session, team] of [['zeeops-chat-learn', 'packaging'], ['zeeops-chat-learn-zeedesk', 'ZeeDesk']] as const) {
+      const newest = (learnRows ?? []).find((r) => r.session_id === session)
+      let failedWhy = ''
+      try { const o = newest ? JSON.parse(String(newest.message)) : null; if (o && o.ok === false) failedWhy = String(o.why ?? 'failed') } catch { /* skip */ }
+      if (!newest || failedWhy) {
+        problems.push({
+          key: `chatlearn-${team === 'ZeeDesk' ? 'zeedesk' : 'packaging'}`,
+          title: `The chat assistant's nightly review (${team}) did not run`,
+          body: newest
+            ? `Last night's review of the ${team} website chats failed: ${failedWhy}. The assistant keeps its current lessons; marked mistakes still reach it.`
+            : `No review of the ${team} website chats in the last 30 hours (it runs at 2:30 AM). Check the cron /api/crm/bot-learn?part=chat.`,
+        })
+      }
+    }
+  } catch { /* the next run reads again */ }
+  // The 10-minute spam check (lib/spamcheck.ts) leaves a ledger row for every
+  // lead it reads. Leads arrived (2 to 24 hours ago) but no row in a day = it
+  // stopped, or the model is refusing every call.
+  if (now >= Date.parse('2026-12-19T00:30:00Z')) try {
+    const [{ count: arrived }, { count: read }] = await Promise.all([
+      supabase.from('leads').select('id', { count: 'exact', head: true }).in('site_id', SPAM_CHECK_SITES)
+        .gte('created_at', new Date(now - 24 * HOUR).toISOString()).lte('created_at', new Date(now - 2 * HOUR).toISOString()),
+      supabase.from('chat_logs').select('id', { count: 'exact', head: true })
+        .eq('site_id', REMINDER_SITE).eq('session_id', 'zeeops-spam-check').eq('role', 'crm_spam_check')
+        .gte('created_at', new Date(now - 26 * HOUR).toISOString()),
+    ])
+    if ((arrived ?? 0) >= 3 && (read ?? 0) === 0) {
+      problems.push({
+        key: 'spamcheck',
+        title: 'The spam check has stopped',
+        body: `${arrived} leads arrived in the last day and the 10-minute spam check read none of them. Scams and pitches are not being marked. Check the cron /api/crm/spam-check and the Claude key.`,
       })
     }
   } catch { /* the next run reads again */ }

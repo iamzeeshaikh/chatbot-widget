@@ -10,6 +10,7 @@
 // Every request here goes to an endpoint that scopes itself to the signed-in
 // member's workspace; this file never decides whose data is shown.
 
+import MarkMistake from './MarkMistake'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   LayoutDashboard, MessageSquare, Users, Inbox, KanbanSquare, CheckSquare, BarChart3, UserCog, LogOut, Volume2, VolumeX, Bell, BellOff,
@@ -1001,6 +1002,7 @@ export default function ZdApp() {
                             ) : m.message}
                           </div>
                           {visitor && !file && <MessageTranslation a={analysis[m.id]} />}
+                          {bot && !file && <div className="text-left"><MarkMistake sessionId={open.session_id} messageId={m.id} /></div>}
                         </div>
                       </div>
                       </div>

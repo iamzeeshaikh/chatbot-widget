@@ -12,6 +12,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import RichText from './RichText'
 import AiCompose from './AiCompose'
+import EmailTemplates from './EmailTemplates'
+import { fillTemplate, firstNameOf, unfilledVars, type EmailTemplate } from '@/lib/emailtemplates'
+import { draftTextToHtml } from '@/lib/draftrich'
 import { plainToHtml } from '@/lib/richtext'
 import { matchSiteAlias } from '@/lib/sitealias'
 import {
@@ -39,14 +42,14 @@ export interface GmailStatus {
   rateLimited?: boolean
 }
 
-interface Draft { from: string; to: string; cc: string; subject: string; body: string; html: string; aiUsed?: boolean }
+interface Draft { from: string; to: string; cc: string; bcc?: string; subject: string; body: string; html: string; aiUsed?: boolean }
 
 /** Set when the composer was opened by Reply on an inbound message. */
 export interface ReplyTo { replyToGmailId: string; to: string; subject: string }
 
 const draftKey = (leadId: string) => `zee-email-draft-${leadId}`
 
-export default function EmailComposer({ leadId, leadEmail, leadName, siteId, siteName, contactsHidden, recipientLocked, onClose, onSent, replyTo }: {
+export default function EmailComposer({ leadId, leadEmail, leadName, siteId, siteName, contactsHidden, recipientLocked, onClose, onSent, replyTo, extended, product }: {
   leadId: string
   leadEmail: string
   leadName: string
@@ -66,6 +69,12 @@ export default function EmailComposer({ leadId, leadEmail, leadName, siteId, sit
   onClose: () => void
   onSent: () => void
   replyTo?: ReplyTo | null
+  /** Packaging (WizPack parity, 18 Dec 2026): templates, Bcc, and extra people
+   *  in To and Cc within lib/recipients.ts. Off on the sports dashboard, which
+   *  keeps the composer exactly as it was. */
+  extended?: boolean
+  /** The product on the enquiry, for a template's {product}. */
+  product?: string
 }) {
   const [status, setStatus] = useState<GmailStatus | null>(null)
   const [loading, setLoading] = useState(true)
@@ -86,6 +95,7 @@ export default function EmailComposer({ leadId, leadEmail, leadName, siteId, sit
   // CC is optional and usually unused, so it costs a permanent row for nothing.
   // It opens automatically when a restored draft already has one.
   const [showCc, setShowCc] = useState(false)
+  const [showBcc, setShowBcc] = useState(false)
   // Whether this is a reply is fixed for the life of the composer — it is set
   // before mount and cleared on close — so the restore effect below reads it
   // from a ref rather than taking it as a dependency and re-running.
@@ -110,11 +120,13 @@ export default function EmailComposer({ leadId, leadEmail, leadName, siteId, sit
             // being answered, so a leftover draft only restores the body.
             to: isReply.current ? cur.to : (typeof d.to === 'string' && d.to ? d.to : cur.to),
             cc: typeof d.cc === 'string' ? d.cc : '',
+            bcc: typeof d.bcc === 'string' ? d.bcc : '',
             subject: isReply.current ? cur.subject : (typeof d.subject === 'string' ? d.subject : ''),
             body: typeof d.body === 'string' ? d.body : '',
             html: typeof d.html === 'string' ? d.html : (typeof d.body === 'string' ? plainToHtml(d.body) : ''),
           }))
           if (typeof d.cc === 'string' && d.cc.trim()) setShowCc(true)
+          if (typeof d.bcc === 'string' && d.bcc.trim()) setShowBcc(true)
         }
       } catch { /* malformed draft — start fresh */ }
     })
@@ -200,6 +212,22 @@ export default function EmailComposer({ leadId, leadEmail, leadName, siteId, sit
 
   const set = (patch: Partial<Draft>) => save({ ...draft, ...patch })
 
+  // A template was picked (lib/emailtemplates.ts): the lead's details go in
+  // place of the placeholders. It fills the message; the subject only on a new
+  // email with no subject yet, never on a reply, which keeps its thread's.
+  // Anything already written is only replaced after asking.
+  function applyTemplate(t: EmailTemplate) {
+    if (draft.body.trim() && !window.confirm('Replace what you have written with this template?')) return
+    const vars = { first_name: firstNameOf(leadName), product: (product ?? '').trim(), site: siteName, agent: sigWho.split(' · ')[0] ?? '' }
+    const body = fillTemplate(t.body, vars)
+    const subject = !replyTo && !draft.subject.trim() && t.subject ? fillTemplate(t.subject, vars) : draft.subject
+    set({ body, html: draftTextToHtml(body), subject })
+  }
+  // A non-admin can add people beside the lead on packaging; the server
+  // (lib/recipients.ts) always keeps the lead and refuses anyone not allowed.
+  const toOpen = extended ? !contactsHidden : !(contactsHidden || recipientLocked)
+  const alsoLead = draft.to.toLowerCase().split(/[,;\s<>]+/).includes(leadEmail.trim().toLowerCase())
+
   const totalBytes = files.reduce((n, f) => n + f.size, 0)
 
   // Uploads go straight from the browser to storage on a one-shot signed URL —
@@ -242,6 +270,8 @@ export default function EmailComposer({ leadId, leadEmail, leadName, siteId, sit
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ...draft,
+          // Bcc is a packaging control; the sports send never carries one.
+          bcc: extended ? (draft.bcc ?? '') : undefined,
           replyToGmailId: replyTo?.replyToGmailId,
           attachments: files.filter((f) => f.path).map((f) => ({ path: f.path, name: f.name, mime: f.mime, size: f.size })),
         }),
@@ -281,6 +311,10 @@ export default function EmailComposer({ leadId, leadEmail, leadName, siteId, sit
   if (!draft.subject.trim()) missing.push('a subject')
   if (!draft.body.trim()) missing.push('a message')
   if (files.some((f) => f.progress)) missing.push('the uploads to finish')
+  // A placeholder the lead had no value for is still in the text: it must be
+  // replaced by hand before the email can go, so no customer reads "{product}".
+  const leftOver = extended ? unfilledVars(`${draft.subject}\n${draft.body}`) : []
+  if (leftOver.length) missing.push(`${leftOver.join(', ')} replaced with the real details`)
   const canSend = missing.length === 0 && !sending
 
   return (
@@ -402,12 +436,14 @@ export default function EmailComposer({ leadId, leadEmail, leadName, siteId, sit
               <Row label="To">
                 <div className="flex items-center gap-1.5 w-full">
                   <input value={draft.to} onChange={(e) => set({ to: e.target.value })} aria-label="To"
-                    readOnly={contactsHidden || recipientLocked}
+                    readOnly={!toOpen}
                     title={contactsHidden
                       ? 'This lead\u2019s address is hidden. The message still goes to them.'
-                      : recipientLocked
-                        ? 'Replies go to this lead. To email anyone else, ask an admin.'
-                        : undefined}
+                      : recipientLocked && extended
+                        ? 'This always goes to the lead. You can add the customer\u2019s colleagues, people already on this conversation, or company addresses, separated by commas.'
+                        : recipientLocked
+                          ? 'Replies go to this lead. To email anyone else, ask an admin.'
+                          : undefined}
                     className="flex-1 min-w-0 bg-transparent border-0 px-0 py-0 text-xs text-gray-700 focus:outline-none focus:text-gray-900" />
                   {!showCc && !contactsHidden && (
                     <button type="button" onClick={() => setShowCc(true)}
@@ -415,13 +451,32 @@ export default function EmailComposer({ leadId, leadEmail, leadName, siteId, sit
                       <Plus size={9} strokeWidth={2.5} aria-hidden /> Cc
                     </button>
                   )}
+                  {extended && !showBcc && !contactsHidden && (
+                    <button type="button" onClick={() => setShowBcc(true)}
+                      className="shrink-0 inline-flex items-center gap-0.5 text-[10px] font-medium text-gray-500 hover:text-gray-900 px-1.5 py-0.5 rounded-md hover:bg-gray-100 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500">
+                      <Plus size={9} strokeWidth={2.5} aria-hidden /> Bcc
+                    </button>
+                  )}
                 </div>
+                {/* The lead cannot be taken off the email by a non-admin: said
+                    here, so an edited To never sends to someone unexpected. */}
+                {extended && recipientLocked && !contactsHidden && leadEmail && !alsoLead && (
+                  <span className="block text-[10px] text-gray-500 mt-0.5">Also goes to {leadEmail}, this lead&rsquo;s address.</span>
+                )}
               </Row>
 
               {showCc && !contactsHidden && (
                 <Row label="Cc">
                   <input value={draft.cc} onChange={(e) => set({ cc: e.target.value })} autoFocus
-                    placeholder="name@example.com" aria-label="Cc"
+                    placeholder={extended && recipientLocked ? 'The customer\u2019s colleagues or a company address' : 'name@example.com'} aria-label="Cc"
+                    className="w-full bg-transparent border-0 px-0 py-0 text-xs text-gray-700 placeholder-gray-400 focus:outline-none" />
+                </Row>
+              )}
+
+              {extended && showBcc && !contactsHidden && (
+                <Row label="Bcc">
+                  <input value={draft.bcc ?? ''} onChange={(e) => set({ bcc: e.target.value })} autoFocus
+                    placeholder={recipientLocked ? 'A company address, such as your own. The customer does not see it' : 'name@example.com. The customer does not see it'} aria-label="Bcc"
                     className="w-full bg-transparent border-0 px-0 py-0 text-xs text-gray-700 placeholder-gray-400 focus:outline-none" />
                 </Row>
               )}
@@ -434,6 +489,8 @@ export default function EmailComposer({ leadId, leadEmail, leadName, siteId, sit
                   required aria-required="true" placeholder="What is this about?"
                   className="w-full bg-transparent border-0 px-0 py-0 text-sm font-semibold text-gray-900 placeholder:font-normal placeholder:text-gray-400 focus:outline-none" />
               </Row>
+
+              {extended && <EmailTemplates subject={draft.subject} body={draft.body} onUse={applyTemplate} />}
 
               <AiCompose leadId={leadId} siteId={siteId} draftText={draft.body} onUse={(html, text) => set({ html, body: text, aiUsed: true })} />
 

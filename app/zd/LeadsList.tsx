@@ -24,7 +24,7 @@ import { serverText } from './serverText'
 
 interface LeadRow {
   id: string; site_id: string; name: string | null; email: string | null; phone: string | null; message: string | null; created_at: string
-  product?: string | null; quantity?: string | null; session_id?: string | null; owner?: string | null; stage?: string; priority?: LeadPriority; notALead?: boolean; waWaiting?: boolean; missed?: { at: string; by: string; reason?: string } | null
+  product?: string | null; quantity?: string | null; session_id?: string | null; owner?: string | null; stage?: string; priority?: LeadPriority; notALead?: boolean; waWaiting?: boolean; missed?: { at: string; by: string; reason?: string } | null; possibleSpam?: string
   /** Chat leads: 'bot' when no agent ever replied in that conversation. */
   handledBy?: 'bot' | 'agent' | null
   /** Who answered this lead first and how fast. Sent only where the server
@@ -341,6 +341,7 @@ export default function LeadsList({ me, openLead, openChat, preset, embedded, on
                       {showTier && l.tier && <span className="ml-2"><TierChip tier={l.tier} /></span>}
                       {l.waWaiting && <span className="ml-2" title="The customer's WhatsApp message is the latest one and nobody has replied"><Chip tone="green">{source === 'whatsapp' ? 'Unanswered' : 'WhatsApp waiting'}</Chip></span>}
                       {l.notALead && <span className="ml-2" title="Marked as not a lead: left out of every count"><Chip tone="amber">Not a lead</Chip></span>}
+                      {l.possibleSpam && <span className="ml-2" title={`Possible spam: ${l.possibleSpam}. Still a lead; mark it Not a lead if it is.`}><Chip tone="amber">Possible spam</Chip></span>}
                       {l.missed && <span className="ml-2" title="Filed late: stays at the top until somebody emails the customer"><Chip tone="red">{MISSED_LABEL}</Chip></span>}
                     </Td>
                     <Td>{l.email || 'Not given'}</Td>
