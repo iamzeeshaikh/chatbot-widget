@@ -9,6 +9,7 @@
 import { writeControlRow } from './leadrecord'
 import { CRM_STAGE_ROLE, isCrmStage, leadStatusForStage, type CrmStage } from './crm'
 import { LEAD_STATUS_ROLE } from './leadstatus'
+import { withdrawPendingDrafts } from './draftretire'
 
 export interface StageWriteResult {
   ok: boolean
@@ -53,6 +54,10 @@ export async function applyStageChange(opts: {
     sessionId: opts.leadId, siteId: opts.siteId, role: LEAD_STATUS_ROLE, at,
     message: JSON.stringify({ status: leadStatusForStage(opts.stage), by: opts.actorEmail, at }),
   })
+
+  // A duplicate is not answered: its unsent bot drafts are withdrawn with their
+  // tasks, single or bulk alike (packaging and ZeeDesk only — lib/draftretire.ts).
+  if (opts.stage === 'duplicate') await withdrawPendingDrafts(opts.leadId, opts.siteId, opts.actorEmail, 'marked as a duplicate')
 
   return { ok: true, at, mirrorFailed: !!mirror.error }
 }
