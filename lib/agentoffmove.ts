@@ -13,6 +13,7 @@
 // are (setAssignment does not move them either). Nobody is emailed or pushed.
 // Server only.
 
+import { followTasksToOwner } from './taskfollow'
 import { supabase, fetchAllPagesSerial, warnIfCapped } from './supabase'
 import { ASSIGNMENT_ROLE } from './assignment'
 import { currentStateForIds } from './leadstate'
@@ -137,6 +138,8 @@ export async function moveOpenLeads(opts: { email: string; ws: Workspace; by: st
         for (const id of w.ids) {
           const r = await writeControlRow({ sessionId: id, siteId: w.siteId, role: ASSIGNMENT_ROLE, message: w.to })
           if (r.error) throw new Error(r.error)
+          // The lead's open owner-tasks go with it (lib/taskfollow.ts).
+          await followTasksToOwner(id, w.siteId, w.to)
         }
         const note: CrmNoteEntry = {
           id: `n_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`, author: opts.by, at: new Date().toISOString(),
