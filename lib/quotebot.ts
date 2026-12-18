@@ -48,8 +48,10 @@ import { REPLY_AUTHOR_ROLE, parseReplyAuthor } from './replyauthor'
 import { LEAD_STATUS_ROLE, parseLeadStatus } from './leadstatus'
 import {
   CRM_STAGE_ROLE, CRM_EMAIL_ROLE, CRM_WA_OUT_ROLE, CRM_CALL_ROLE, CRM_TASK_ROLE, CRM_WA_IN_ROLE,
-  parseCrmStage, stageFromLeadStatus, CRM_NOT_A_LEAD_ROLE,
+  parseCrmStage, stageFromLeadStatus, CRM_NOT_A_LEAD_ROLE, CRM_NOTE_ROLE,
 } from './crm'
+import { addressProblem } from './emailcheck'
+import { wrongAddressTaskTitle, newNoteId, isBounce, bounceDetails } from './emailcheckcore'
 import { applyStageChange } from './stagechange'
 import { threadContextFor, isNoiseSender } from './emailsweep'
 import { CRM_EMAIL_IN_ROLE, parseCrmEmailIn } from './emailreply'
@@ -636,6 +638,38 @@ export async function runQuoteBot(origin: string, now = new Date(), opts: { dryR
       continue
     }
 
+    // Does the address look like it will work? (lib/emailcheck.ts) 18 Dec 2026:
+    // janeane@tatsuetea.com (the real domain is tatsutea.com) and
+    // tausifrubab7@gmail.con were drafted, sent and bounced, and the customer
+    // heard nothing. A mistyped provider or a domain that does not exist is held
+    // back: nothing is drafted or sent, and the agent gets the lead with a task
+    // to get the right address. Sports never reaches here (bot sites only).
+    const bad = await addressProblem(to)
+    if (bad) {
+      const why = `address looks wrong: ${bad.reason}`
+      act({ state: 'skipped', why, agent, to })
+      if (dryRun) continue
+      await ledger(id, lead.site_id, { step: 'first', state: 'skipped', at: now.toISOString(), why, to, agent })
+      const used0 = tally.get(agent) ?? { day: 0, week: 0 }
+      tally.set(agent, { day: used0.day + 1, week: used0.week + 1 })
+      if (!preset) await setAssignment(id, lead.site_id, agent)
+      if (chat && !lastAssignment(chat.rows)) await setAssignment(chat.sessionId, lead.site_id, agent)
+      const title = wrongAddressTaskTitle(to, bad, lead.name) + (bad.suggestion ? ` Maybe ${bad.suggestion}?` : '')
+      const task: CrmTaskEntry = {
+        id: newTaskId(), title: title.slice(0, 200), type: 'email',
+        due_at: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+        assignee: agent, status: 'open', created_by: BOT_ACTOR, created_at: now.toISOString(),
+      }
+      await writeControlRow({ sessionId: id, siteId: lead.site_id, role: CRM_TASK_ROLE, message: JSON.stringify(task) })
+      await writeControlRow({ sessionId: id, siteId: lead.site_id, role: CRM_NOTE_ROLE, message: JSON.stringify({ id: newNoteId(), body: `The bot did not email ${to}: ${bad.reason}.${bad.suggestion ? ` Perhaps ${bad.suggestion}.` : ''} Get the correct address, fix it on the record, then reply.`, author: BOT_ACTOR, at: now.toISOString() }) })
+      await sendPushToMember(agent, team.workspace, {
+        title: 'New enquiry — the email address looks wrong',
+        body: `${who} (${siteName.get(lead.site_id) ?? lead.site_id}): ${to} — ${bad.reason}. The bot did not email them; get the correct address.`.slice(0, 200),
+        url: `/leads/${encodeURIComponent(id)}`, tag: `quotebot-badaddr-${id}`,
+      }).catch(() => 0)
+      continue
+    }
+
     const mail = buildFirstEmail(assessment, { siteName: siteName.get(lead.site_id) ?? lead.site_id, fromChat: kind === 'chat', plain: team.plain })
     // Written for this customer from what they wrote (lib/quotebotdraft.ts);
     // the template above stays as the fallback and keeps the subject.
@@ -902,6 +936,19 @@ export async function chatSessionFor(lead: LeadRow): Promise<{ sessionId: string
   return { sessionId: hit.session_id, rows: (data ?? []) as LogRow[] }
 }
 
+/** Addresses a delivery-failure notice on these rows says could not be reached. */
+function bouncedAddresses(rows: { role: string; message: string }[], sentTo?: string): Set<string> {
+  const out = new Set<string>()
+  for (const r of rows) {
+    if (r.role !== CRM_EMAIL_IN_ROLE) continue
+    const e = parseCrmEmailIn(r.message)
+    if (!e || !isBounce({ from: e.from, subject: e.subject, body: e.body })) continue
+    const a = bounceDetails(`${e.body ?? ''} ${e.quoted ?? ''}`, sentTo).address
+    if (a) out.add(a.toLowerCase())
+  }
+  return out
+}
+
 function lastAssignment(rows: LogRow[]): string | null {
   let who: string | null = null
   for (const r of rows) if (r.role === ASSIGNMENT_ROLE) who = r.message.trim().toLowerCase() || null
@@ -943,6 +990,11 @@ export async function sendFollowUp(leadId: string, now = new Date(), opts: { for
   const siteId = rows[0].site_id
   const team = botTeamFor(siteId)
   const firstAt = new Date(first.at).getTime()
+  // An email to this address already bounced, or the address is plainly wrong:
+  // chasing it again only bounces again (lib/emailcheck.ts).
+  if (bouncedAddresses(rows, first.to).has(first.to.toLowerCase())) return { ok: true, state: 'stopped', why: `an email to ${first.to} bounced` }
+  const badTo = await addressProblem(first.to)
+  if (badTo) return { ok: true, state: 'stopped', why: `address looks wrong: ${badTo.reason}` }
 
   // The bot's latest word: its first email, or its answer to a reply.
   const replies = ledgers.filter((e) => e.step === 'reply')
@@ -1429,6 +1481,9 @@ export async function sendQuoteFollowUp(leadId: string, now = new Date(), opts: 
   if (!lastMine) return { ok: true, state: 'stopped', why: `${agent} has not emailed this customer from the CRM` }
   const to = await leadRecipient(id)
   if (!to || !isAddress(to)) return { ok: true, state: 'stopped', why: 'no valid email address' }
+  if (bouncedAddresses(rows, to).has(to.toLowerCase())) return { ok: true, state: 'stopped', why: `an email to ${to} bounced` }
+  const badTo = await addressProblem(to)
+  if (badTo) return { ok: true, state: 'stopped', why: `address looks wrong: ${badTo.reason}` }
 
   const ups = ledgers.filter((e) => e.step === 'quote_fu' && e.state === 'sent')
   const n = ups.length + 1
