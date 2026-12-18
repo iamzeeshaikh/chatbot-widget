@@ -28,6 +28,7 @@
     "test:draftwait": "node --import ./scripts/ts-resolve.mjs scripts/draftwait.test.ts",
     "test:agentoff": "node --import ./scripts/ts-resolve.mjs scripts/agentoff.test.ts",
     "test:missedcalls": "node --import ./scripts/ts-resolve.mjs scripts/missedcalls.test.ts",
+    "test:wastatus": "node --import ./scripts/ts-resolve.mjs scripts/wastatus.test.ts",
     "test:nothinghidden": "node --import ./scripts/ts-resolve.mjs scripts/nothinghidden.test.ts"
   },
   "dependencies": {

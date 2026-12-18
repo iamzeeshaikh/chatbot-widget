@@ -11,6 +11,7 @@ import { parseWaMessage } from '@/lib/whatsapp'
 import { resolveLeadSite } from '@/lib/leadrecord'
 import { WHATSAPP_MEDIA_BUCKET, whatsappMediaPath } from '@/lib/whatsappmedia'
 import { safeEqual } from '@/lib/safeequal'
+import { shouldRecordWaStatus } from '@/lib/wastatusrank'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
@@ -177,6 +178,9 @@ async function status(st: Obj) {
     if (w?.sid === sid) { original = w; leadId = String(r.session_id); break }
   }
   if (!original || !leadId) return
+  // Rows are newest first, so `original` carries the latest state we stored.
+  // A repeat or out-of-order report adds a row and nothing else (lib/wastatusrank.ts).
+  if (!shouldRecordWaStatus(original.status, state)) return
   const resolved = await resolveLeadSite(leadId)
   if (!resolved) return
   const firstError = obj(arr(st.errors)[0])
