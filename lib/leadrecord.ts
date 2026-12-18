@@ -1148,6 +1148,7 @@ function hideContacts(rec: LeadRecord, payLinks: string[] = []): LeadRecord {
         ...e.email,
         to: HIDDEN_EMAIL,
         cc: e.email.cc ? HIDDEN_EMAIL : e.email.cc,
+        ...('bcc' in e.email && e.email.bcc ? { bcc: HIDDEN_EMAIL } : {}),
         subject: scrub(e.email.subject) ?? '',
         body: scrub(e.email.body) ?? '',
         // The quoted chain, same as on the inbound branch below — and this is

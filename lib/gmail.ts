@@ -674,6 +674,9 @@ export interface OutgoingEmail {
   fromName?: string
   to: string
   cc?: string
+  /** Hidden copies. Sent as a Bcc header in the message handed to Gmail, which
+   *  delivers to them and strips the header before the mail goes out. */
+  bcc?: string
   subject: string
   body: string
   /** The same message with formatting. When present it is sent ALONGSIDE
@@ -709,7 +712,7 @@ function encWord(s: string): string {
   return /^[\x20-\x7E]*$/.test(s) ? s : `=?UTF-8?B?${Buffer.from(s, 'utf8').toString('base64')}?=`
 }
 
-function buildMime(m: OutgoingEmail, messageId: string): string {
+export function buildMime(m: OutgoingEmail, messageId: string): string {
   const enc = (s: string) => (/^[\x20-\x7E]*$/.test(s) ? s : `=?UTF-8?B?${Buffer.from(s, 'utf8').toString('base64')}?=`)
   // Strip CR/LF from header values — an unescaped newline in a subject is a
   // header-injection vector.
@@ -720,6 +723,7 @@ function buildMime(m: OutgoingEmail, messageId: string): string {
     `From: ${from}`,
     `To: ${h(m.to)}`,
     ...(m.cc ? [`Cc: ${h(m.cc)}`] : []),
+    ...(m.bcc ? [`Bcc: ${h(m.bcc)}`] : []),
     `Subject: ${enc(h(m.subject))}`,
     `Message-ID: ${messageId}`,
     ...(m.inReplyTo ? [`In-Reply-To: ${h(m.inReplyTo)}`] : []),

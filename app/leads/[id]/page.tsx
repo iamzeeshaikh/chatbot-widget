@@ -47,6 +47,7 @@ import Invoice, { PaymentLink } from './Invoice'
 import { siteWorkspace } from '@/lib/workspaces'
 import Jobs from './Jobs'
 import EmailComposer, { type ReplyTo } from './EmailComposer'
+import { orderDetails } from '@/lib/lostreasons'
 import { Card, EmptyLine, EmptyState, InlineField, Prop, PropGroup, QuickAction, Skeleton } from './ui'
 import GlobalSearch from '@/app/components/GlobalSearch'
 import { useLiveVersion } from '@/app/components/useLiveVersion'
@@ -1175,6 +1176,8 @@ export default function LeadRecordPage() {
           siteId={record.siteId}
           siteName={record.siteName}
           replyTo={replyTo}
+          extended={isPackagingLead}
+          product={record.quoteMessage ? orderDetails(record.quoteMessage).product : ''}
           onClose={() => { setComposing(false); setReplyTo(null) }}
           onSent={() => load()}
         />
