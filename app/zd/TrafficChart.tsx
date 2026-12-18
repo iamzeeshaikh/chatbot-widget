@@ -11,7 +11,7 @@ import { useEffect, useRef, useState } from 'react'
 import { BTN_PLAIN, Drawer, Empty, Notice } from './ui'
 
 type Range = 'hourly' | 'daily' | 'weekly' | 'monthly'
-interface Point { label: string; visitors: number; unique: number; chats: number; picked?: number; notPicked?: number }
+interface Point { label: string; visitors: number; unique: number; chats: number; picked?: number; notPicked?: number; chatLeads?: number; bots?: number; automated?: number }
 interface BreakdownSite { siteId: string; name: string; visits: number; unique: number; chats: number; picked: number; notPicked: number }
 interface Breakdown { label: string; sites: BreakdownSite[]; total: { visits: number; unique: number; chats: number; picked: number; notPicked: number } | null }
 interface Count { key: string; label: string; visits: number; picked: number }
@@ -33,6 +33,7 @@ const num = (v: number) => v.toLocaleString('en-US')
 const VISIT = '#1f73b7'
 const CHAT = '#ad5918'
 const PICKED = '#038153'
+const LEADS = '#6a27b8'
 
 export default function TrafficChart({ canDrill }: { canDrill: boolean }) {
   const [range, setRange] = useState<Range>('daily')
@@ -67,7 +68,7 @@ export default function TrafficChart({ canDrill }: { canDrill: boolean }) {
 
   const points = series && series.range === range ? series.points : null
   const max = Math.max(1, ...(points ?? []).map((p) => Math.max(p.visitors, p.chats)))
-  const total = (points ?? []).reduce((t, p) => ({ visitors: t.visitors + p.visitors, chats: t.chats + p.chats, picked: t.picked + (p.picked ?? 0) }), { visitors: 0, chats: 0, picked: 0 })
+  const total = (points ?? []).reduce((t, p) => ({ visitors: t.visitors + p.visitors, chats: t.chats + p.chats, picked: t.picked + (p.picked ?? 0), chatLeads: t.chatLeads + (p.chatLeads ?? 0), bots: t.bots + (p.bots ?? 0), automated: t.automated + (p.automated ?? 0) }), { visitors: 0, chats: 0, picked: 0, chatLeads: 0, bots: 0, automated: 0 })
   const noun = RANGES.find((r) => r.key === range)?.noun ?? 'period'
   // Roughly eight labels under the columns, however many columns there are.
   const every = Math.max(1, Math.ceil((points?.length ?? 0) / 8))
@@ -97,17 +98,21 @@ export default function TrafficChart({ canDrill }: { canDrill: boolean }) {
             <div className="flex items-center gap-1.5"><dt className="text-[#68737d]">People</dt><dd className="font-semibold tabular-nums">{num(series?.unique ?? 0)}</dd></div>
             <div className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: CHAT }} aria-hidden /><dt className="text-[#68737d]">Chats</dt><dd className="font-semibold tabular-nums">{num(total.chats)}</dd></div>
             <div className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: PICKED }} aria-hidden /><dt className="text-[#68737d]">Picked up by an agent</dt><dd className="font-semibold tabular-nums">{num(total.picked)}</dd></div>
+            <div className="flex items-center gap-1.5" title="New chats in which the visitor left their contact details"><span className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: LEADS }} aria-hidden /><dt className="text-[#68737d]">Chat leads</dt><dd className="font-semibold tabular-nums">{num(total.chatLeads)}</dd></div>
+            <div className="ml-auto text-[12px] text-[#87929d]" title="Visits and People count real people only. Crawlers (Meta, Google, Bing, Amazon, Ahrefs, headless browsers, scripts) and clearly automated visits are left out.">Real people only · left out: {num(total.bots)} crawlers, {num(total.automated)} automated</div>
           </dl>
           <div className="mt-3 flex items-stretch gap-[3px] h-[140px]">
             {points.map((p, i) => {
-              const tip = `${p.label}: ${num(p.visitors)} visit${p.visitors === 1 ? '' : 's'} (${num(p.unique)} people), ${num(p.chats)} chat${p.chats === 1 ? '' : 's'}${p.picked !== undefined ? `, ${num(p.picked)} picked up, ${num(p.notPicked ?? 0)} not` : ''}`
+              const tip = `${p.label}: ${num(p.visitors)} visit${p.visitors === 1 ? '' : 's'} (${num(p.unique)} people), ${num(p.chats)} chat${p.chats === 1 ? '' : 's'}${p.picked !== undefined ? `, ${num(p.picked)} picked up, ${num(p.notPicked ?? 0)} not` : ''}, ${num(p.chatLeads ?? 0)} chat lead${p.chatLeads === 1 ? '' : 's'}; left out ${num(p.bots ?? 0)} crawlers, ${num(p.automated ?? 0)} automated`
               return (
                 <button key={i} type="button" onClick={() => setPicked({ bucket: i, label: p.label })} title={`${tip}. Select for the split by site.`} aria-label={`${tip}. Show the split by site.`}
                   className="group flex-1 min-w-0 flex items-end justify-center gap-px rounded-sm hover:bg-[#edf7ff] outline-none focus-visible:bg-[#edf7ff]">
                   <span className="w-1/2 max-w-[14px] rounded-t-sm relative" style={{ height: `${p.visitors ? Math.max(3, (p.visitors / max) * 100) : 0}%`, backgroundColor: VISIT }}>
                     {!!p.picked && <span className="absolute inset-x-0 bottom-0 rounded-t-sm" style={{ height: `${Math.min(100, (p.picked / Math.max(1, p.visitors)) * 100)}%`, backgroundColor: PICKED }} />}
                   </span>
-                  <span className="w-1/3 max-w-[9px] rounded-t-sm" style={{ height: `${p.chats ? Math.max(3, (p.chats / max) * 100) : 0}%`, backgroundColor: CHAT }} />
+                  <span className="w-1/3 max-w-[9px] rounded-t-sm relative" style={{ height: `${p.chats ? Math.max(3, (p.chats / max) * 100) : 0}%`, backgroundColor: CHAT }}>
+                    {!!p.chatLeads && <span className="absolute inset-x-0 bottom-0 rounded-t-sm" style={{ height: `${Math.min(100, (p.chatLeads / Math.max(1, p.chats)) * 100)}%`, backgroundColor: LEADS }} />}
+                  </span>
                 </button>
               )
             })}

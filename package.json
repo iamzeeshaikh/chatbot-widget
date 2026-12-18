@@ -7,6 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
+    "test:botua": "node --import ./scripts/ts-resolve.mjs scripts/botua.test.ts",
     "test:periodview": "node --import ./scripts/ts-resolve.mjs scripts/periodview.test.ts",
     "test:chimegate": "node --import ./scripts/ts-resolve.mjs scripts/chimegate.test.ts",
     "test:callerid": "node --import ./scripts/ts-resolve.mjs scripts/callerid.test.ts",

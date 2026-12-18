@@ -6,7 +6,7 @@
 // (/api/admin/visitors-history) scopes itself to the member's sites and
 // returns this desk's own blocked addresses only.
 
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, ChevronUp, Flame, X } from 'lucide-react'
 import { formatDateTime, formatTime, timeAgo } from '@/lib/datetime'
 import { BlockVisitor } from './ChatTools'
@@ -21,12 +21,15 @@ interface HistRow {
   ip: string | null; status: string; created_at: string; last_seen: string
   country: string | null; city: string | null; device_type: string | null; browser: string | null; os: string | null
   has_chat: boolean; awaiting_reply: boolean
+  /** Crawler / automated (lib/botua.ts): hidden unless "Show crawlers" is on. */
+  is_bot?: boolean; automated_reason?: string | null
   /** Still on the site when this list was fetched. Worked out once per fetch, not per render. */
   live: boolean
 }
 export interface ChatHint { site_id: string; site_name: string; last_at: string }
 
 const PER_PAGE = 50
+const isCrawler = (v: HistRow) => !!v.is_bot || !!v.automated_reason
 const pathOf = (url: string | null | undefined) => (url ?? '').replace(/^https?:\/\/[^/]+/, '') || '/'
 
 /** Where a visitor came from, as a short site name: "google.com", or "Direct". */
@@ -76,18 +79,30 @@ export default function VisitorsScreen({ me, live, chats, blockedIps, onBlockedI
   const [hotOnly, setHotOnly] = useState(false)
   const [page, setPage] = useState(0)
   const [expanded, setExpanded] = useState<string | null>(null)
+  // Karachi day range ('' = the last 7 days; the server never reads more than 7).
+  const [from, setFrom] = useState('')
+  const [to, setTo] = useState('')
+  const [showBots, setShowBots] = useState(false)
+  const [win, setWin] = useState<{ from: string; to: string; clamped: boolean } | null>(null)
+  const seqRef = useRef(0)
 
   const load = useCallback(async () => {
-    const res = await fetch('/api/admin/visitors-history').catch(() => null)
+    const range = from || to ? `?${new URLSearchParams({ ...(from ? { from } : {}), ...(to ? { to } : {}) })}` : ''
+    const seq = ++seqRef.current
+    const res = await fetch(`/api/admin/visitors-history${range}`).catch(() => null)
+    // A slower answer for the previous date pick must not overwrite this one.
+    if (seq !== seqRef.current) return
     if (res && res.status === 403) { setState('refused'); return }
     const data = res && res.ok ? await res.json().catch(() => null) : null
+    if (seq !== seqRef.current) return
     if (!data) { setState((s) => (s === 'ok' ? 'ok' : 'failed')); return }
     const now = Date.now()
     const list = ((data.visitors ?? []) as Omit<HistRow, 'live'>[]).map((v) => ({ ...v, live: v.status === 'active' && now - new Date(v.last_seen).getTime() < 90000 }))
     setRows(list)
+    setWin(data.window ?? null)
     if (Array.isArray(data.blockedIps)) onBlockedIps(data.blockedIps)
     setState('ok')
-  }, [onBlockedIps])
+  }, [onBlockedIps, from, to])
 
   // Fetched when the history is opened and every 30 s while it stays open:
   // the same beat the other desk's history uses. It is not latency-critical.
@@ -99,7 +114,8 @@ export default function VisitorsScreen({ me, live, chats, blockedIps, onBlockedI
   }, [tab, me.ownLeadsOnly, load])
 
   const pick = <T,>(set: (v: T) => void) => (v: T) => { set(v); setPage(0) }
-  const all = useMemo(() => rows ?? [], [rows])
+  const crawlerCount = useMemo(() => (rows ?? []).filter(isCrawler).length, [rows])
+  const all = useMemo(() => (rows ?? []).filter((v) => showBots || !isCrawler(v)), [rows, showBots])
   const blocked = useMemo(() => new Set(blockedIps), [blockedIps])
   const sites = useMemo(() => [...new Map(all.map((v) => [v.site_id, v.site_name])).entries()].sort((a, b) => a[1].localeCompare(b[1])), [all])
   const countries = useMemo(() => [...new Set(all.map((v) => v.country).filter((c): c is string => !!c))].sort(), [all])
@@ -122,8 +138,8 @@ export default function VisitorsScreen({ me, live, chats, blockedIps, onBlockedI
   const pages = Math.max(1, Math.ceil(shown.length / PER_PAGE))
   const at = Math.min(page, pages - 1)
   const pageRows = shown.slice(at * PER_PAGE, (at + 1) * PER_PAGE)
-  const filtered = !!q.trim() || !!site || status !== 'all' || !!country || !!device || chatOnly || hotOnly
-  const clear = () => { setQ(''); setSite(''); setStatus('all'); setCountry(''); setDevice(''); setChatOnly(false); setHotOnly(false); setPage(0) }
+  const filtered = !!from || !!to || showBots || !!q.trim() || !!site || status !== 'all' || !!country || !!device || chatOnly || hotOnly
+  const clear = () => { setFrom(''); setTo(''); setShowBots(false); setQ(''); setSite(''); setStatus('all'); setCountry(''); setDevice(''); setChatOnly(false); setHotOnly(false); setPage(0) }
 
   const tabButton = (key: 'live' | 'history', label: string) => (
     <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => setTab(key)}
@@ -133,8 +149,8 @@ export default function VisitorsScreen({ me, live, chats, blockedIps, onBlockedI
   return (
     <main className="flex-1 min-w-0 overflow-y-auto">
       <PageHead title="Visitors"
-        sub={tab === 'live' ? `${live.length} on your sites right now` : state === 'ok' ? `${shown.length}${filtered ? ` of ${all.length}` : ''} in the last 7 days` : 'Last 7 days'}
-        actions={<div className="flex gap-1 p-0.5 rounded-lg bg-[#f8f9f9]" role="tablist" aria-label="Visitor views">{tabButton('live', 'On your sites now')}{tabButton('history', 'Last 7 days')}</div>} />
+        sub={tab === 'live' ? `${live.length} on your sites right now` : state === 'ok' ? `${shown.length}${filtered ? ` of ${all.length}` : ''} ${win ? (win.from === win.to ? ` on ${win.from}` : ` from ${win.from} to ${win.to}`) + (win.clamped ? ' (ranges are capped at 7 days)' : '') : ' in the last 7 days'}` : 'Last 7 days'}
+        actions={<div className="flex gap-1 p-0.5 rounded-lg bg-[#f8f9f9]" role="tablist" aria-label="Visitor views">{tabButton('live', 'On your sites now')}{tabButton('history', from || to ? 'History' : 'Last 7 days')}</div>} />
       <div className="px-6 pb-8">
         {tab === 'live' && (
           live.length === 0 ? <Empty text="Nobody is on your sites at the moment. This list refreshes on its own." /> : (
@@ -190,6 +206,15 @@ export default function VisitorsScreen({ me, live, chats, blockedIps, onBlockedI
               <label className="inline-flex items-center gap-1.5 text-[13px] text-[#2f3941] cursor-pointer select-none" title="Likely buyers: looked at several pages, stayed a while or keep coming back">
                 <input type="checkbox" checked={hotOnly} onChange={(e) => pick(setHotOnly)(e.target.checked)} className="accent-[#ad5918]" /><Flame size={13} color="#ad5918" aria-hidden />Hot only
               </label>
+              <label className="inline-flex items-center gap-1 text-[13px] text-[#2f3941]">From
+                <input type="date" value={from} max={to || undefined} onChange={(e) => pick(setFrom)(e.target.value)} aria-label="From day" className={`${INPUT} !w-[150px]`} />
+              </label>
+              <label className="inline-flex items-center gap-1 text-[13px] text-[#2f3941]">to
+                <input type="date" value={to} min={from || undefined} onChange={(e) => pick(setTo)(e.target.value)} aria-label="To day" className={`${INPUT} !w-[150px]`} />
+              </label>
+              <label data-hist-crawlers className="inline-flex items-center gap-1.5 text-[13px] text-[#2f3941] cursor-pointer select-none" title="Crawlers (Meta, Google, Bing, Amazon, Ahrefs, headless browsers, scripts) and clearly automated visits are hidden and left out of the counts">
+                <input type="checkbox" checked={showBots} onChange={(e) => pick(setShowBots)(e.target.checked)} className="accent-[#68737d]" />Show crawlers ({crawlerCount})
+              </label>
               {filtered && <button type="button" onClick={clear} className="text-[13px] font-medium text-[#1f73b7] hover:text-[#144a75]">Clear filters</button>}
             </div>
 
@@ -205,7 +230,7 @@ export default function VisitorsScreen({ me, live, chats, blockedIps, onBlockedI
             ) : state === 'failed' ? (
               <div className="flex items-center gap-3"><Notice text="The visitor history did not load." bad /><button type="button" className={BTN_PLAIN} onClick={() => { setState('loading'); void load() }}>Try again</button></div>
             ) : shown.length === 0 ? (
-              <Empty text={filtered ? 'No visitor matches those filters.' : 'No visitors in the last 7 days.'} />
+              <Empty text={filtered ? 'No visitor matches those filters.' : win ? 'No visitors on these days.' : 'No visitors in the last 7 days.'} />
             ) : (
               <>
                 <Table head={['Arrived', 'Site', 'Last page', 'Location', 'Device', 'Came from', 'Status', 'On site', 'Chat', 'Details']}>

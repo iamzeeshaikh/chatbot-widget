@@ -9,6 +9,7 @@
 // whose column totals disagree with the point the user clicked on.
 
 import { asUtcIso, unpackVisitor } from './visitor'
+import type { VisitorKind } from './botua'
 import { PKT_OFFSET_HOURS } from './botschedule'
 import { burstKey } from './botfilter'
 
@@ -82,11 +83,16 @@ export function bucketIndex(buckets: Bucket[], ts: number): number {
 export interface VisitorRow {
   created_at: string; user_agent: string | null; session_id: string; page_url: string | null
   site_id?: string
+  /** For the bot / automated split (lib/botua.ts). */
+  country?: string | null; city?: string | null; last_seen?: string | null
 }
 export interface VisitorMessageRow { created_at: string; session_id: string; message: string; site_id?: string }
 
 export interface Tally {
   visitors: number[]; unique: number[]; picked: number[]; notPicked: number[]; chats: number[]
+  /** Packaging + ZeeDesk only (zeros otherwise): rows left out of visitors as
+   *  crawlers / automated (lib/botua.ts), and new chats that became a lead. */
+  bots: number[]; automated: number[]; chatLeads: number[]
   /** Distinct people across the WHOLE window — not the sum of the per-bucket
    *  uniques, because one person visiting in three months is one person. */
   windowUnique: number
@@ -107,7 +113,15 @@ export function tally(
   agentSessions: Set<string>,
   chatRows: VisitorMessageRow[],
   bursts: Set<string>,
+  /** Packaging + ZeeDesk (18 Dec 2026). Absent = counted exactly as before
+   *  (sports). `kinds` = classifyVisitors() over the WHOLE window; bots and
+   *  automated rows are counted apart, never as visitors. `leadSessions` =
+   *  sessions with a chat lead capture, for chatLeads. */
+  opts?: { kinds?: Map<string, { kind: VisitorKind; reason: string | null }>; leadSessions?: ReadonlySet<string> },
 ): Tally {
+  const bots = new Array(buckets.length).fill(0)
+  const automated = new Array(buckets.length).fill(0)
+  const chatLeads = new Array(buckets.length).fill(0)
   const visitors = new Array(buckets.length).fill(0)
   const picked = new Array(buckets.length).fill(0)
   const notPicked = new Array(buckets.length).fill(0)
@@ -120,6 +134,9 @@ export function tally(
     if (bursts.has(burstKey(v.user_agent, ts))) continue
     const idx = bucketIndex(buckets, ts)
     if (idx < 0) continue
+    const kind = opts?.kinds?.get(v.session_id)?.kind ?? 'person'
+    if (kind === 'bot') { bots[idx]++; continue }
+    if (kind === 'automated') { automated[idx]++; continue }
     visitors[idx]++
     if (!countedSessions.has(v.session_id)) {
       countedSessions.add(v.session_id)
@@ -147,10 +164,13 @@ export function tally(
     if (firstSeen[l.session_id] === undefined || ts < firstSeen[l.session_id]) firstSeen[l.session_id] = ts
   }
   const chats = new Array(buckets.length).fill(0)
-  for (const ts of Object.values(firstSeen)) {
+  for (const [sid, ts] of Object.entries(firstSeen)) {
     const idx = bucketIndex(buckets, ts)
-    if (idx >= 0) chats[idx]++
+    if (idx >= 0) {
+      chats[idx]++
+      if (opts?.leadSessions?.has(sid)) chatLeads[idx]++
+    }
   }
 
-  return { visitors, unique: uniqueSets.map((s) => s.size), picked, notPicked, chats, windowUnique: windowUnique.size }
+  return { visitors, unique: uniqueSets.map((s) => s.size), picked, notPicked, chats, bots, automated, chatLeads, windowUnique: windowUnique.size }
 }

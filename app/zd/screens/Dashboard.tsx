@@ -3,7 +3,7 @@
 // ZeeDesk's home screen: every website the team answers for on one page, with
 // what is happening on each (owner, 25 Nov: "dashboard to hona chahie"). The
 // numbers come from the same workspace-scoped endpoints the other screens use:
-// /api/admin/sites, /api/admin/visitors-history (7 days), /api/visitor/active
+// /api/admin/sites, /api/admin/visitors-history (7 days, crawlers left out), /api/visitor/active
 // and /api/admin/leads-list. Nothing here decides whose data is shown.
 
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -58,7 +58,7 @@ export default function Dashboard({ me, openLead, openChat, waiting, goTo, openL
     get('/api/admin/sites').then((d) => setSites(d?.sites ?? []))
     get('/api/admin/leads-list').then((d) => setLeads((d?.leads ?? []).filter((l: Lead) => !l.notALead)))
     const load = () => {
-      get('/api/admin/visitors-history').then((d) => { setNow(Date.now()); if (d) setVisits(d.visitors ?? []) })
+      get('/api/admin/visitors-history').then((d) => { setNow(Date.now()); if (d) setVisits((d.visitors ?? []).filter((x: { is_bot?: boolean; automated_reason?: string | null }) => !x.is_bot && !x.automated_reason)) })
       get('/api/visitor/active').then((d) => { if (d) setLive(d.visitors ?? []) })
     }
     load()

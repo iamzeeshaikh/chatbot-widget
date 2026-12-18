@@ -133,7 +133,7 @@ interface Visitor { session_id: string; site_id: string; site_name: string; prim
 // Visitors-history row (Zendesk-style history): a Visitor plus whether the
 // session ever chatted, whether the chat is still waiting on an agent reply
 // (accountability), and its final status.
-interface HistVisitor extends Visitor { status: string; has_chat: boolean; awaiting_reply?: boolean; pages: number; history: { u: string | null; t: string | null; ts: string }[]; ip: string | null; ip_blocked: boolean }
+interface HistVisitor extends Visitor { status: string; has_chat: boolean; awaiting_reply?: boolean; pages: number; history: { u: string | null; t: string | null; ts: string }[]; ip: string | null; ip_blocked: boolean; is_bot?: boolean; automated_reason?: string | null }
 
 // Buying-intent score for a visitor: pages browsed + time on site + return
 // visits. 3+ points = a "hot" visitor worth proactively messaging first.
@@ -144,7 +144,7 @@ function hotPoints(v: { pages: number; visits: number; created_at: string; last_
     + (v.visits >= 4 ? 2 : v.visits >= 2 ? 1 : 0)
 }
 const isHotVisitor = (v: { pages: number; visits: number; created_at: string; last_seen: string }) => hotPoints(v) >= 3
-interface AnalyticsPoint { label: string; visitors: number; unique: number; chats: number; picked?: number; notPicked?: number }
+interface AnalyticsPoint { label: string; visitors: number; unique: number; chats: number; picked?: number; notPicked?: number; chatLeads?: number; bots?: number; automated?: number }
 // `email` is null only for an admin's manual mark (see markLeadManually) —
 // every automatic capture and every quote lead has one.
 interface BillingLead { session_id: string; site_id: string; site_name: string; email: string | null; name: string | null; phone: string | null; captured_at: string; status: LeadStatus; agent: string | null; country: string | null; referrer: string | null; source: 'chat' | 'quote' | 'checkout'; manual?: boolean; quote_message?: string; markedOut?: 'duplicate' | 'manufacturer' }
@@ -469,6 +469,7 @@ const UNIQUE_COLOR = '#8b5cf6'
 const PICKED_COLOR = '#22c55e'
 const NOTPICKED_COLOR = '#f87171'
 const CHATS_COLOR = '#f59e0b'
+const CHATLEADS_COLOR = '#0891b2'
 
 function AnalyticsChart({ points, accent, totalUnique, onPick }: {
   points: AnalyticsPoint[]; accent: string; totalUnique: number
@@ -482,7 +483,7 @@ function AnalyticsChart({ points, accent, totalUnique, onPick }: {
   const y = (val: number) => padT + (H - padT - padB) * (1 - val / maxV)
 
   // Catmull-Rom → cubic bezier for a gently smoothed line (k tunes the curve).
-  const smooth = (key: 'visitors' | 'chats' | 'unique' | 'picked' | 'notPicked'): string => {
+  const smooth = (key: 'visitors' | 'chats' | 'unique' | 'picked' | 'notPicked' | 'chatLeads'): string => {
     const pts = points.map((p, i) => ({ x: x(i), y: y(p[key] ?? 0) }))
     if (pts.length === 0) return ''
     if (pts.length < 3) return pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ')
@@ -511,6 +512,12 @@ function AnalyticsChart({ points, accent, totalUnique, onPick }: {
   const totalChats = points.reduce((s, p) => s + p.chats, 0)
   const totalPicked = points.reduce((s, p) => s + (p.picked ?? 0), 0)
   const totalNotPicked = points.reduce((s, p) => s + (p.notPicked ?? 0), 0)
+  // Packaging + ZeeDesk only: the route sends these (sports does not), so the
+  // sports chart is drawn exactly as before.
+  const hasSplit = points.some((p) => p.chatLeads !== undefined)
+  const totalChatLeads = points.reduce((s, p) => s + (p.chatLeads ?? 0), 0)
+  const totalBots = points.reduce((s, p) => s + (p.bots ?? 0), 0)
+  const totalAutomated = points.reduce((s, p) => s + (p.automated ?? 0), 0)
   const labelEvery = Math.max(1, Math.ceil(n / 6))
   const gridVals = [0, 0.5, 1].map((f) => Math.round(maxV * f))
   const gid = accent.replace('#', '')
@@ -543,6 +550,14 @@ function AnalyticsChart({ points, accent, totalUnique, onPick }: {
           <span className="w-3 h-0.5 rounded-full" style={{ backgroundColor: NOTPICKED_COLOR }} /><span className="text-gray-700">Not picked</span><span className="text-gray-500">({totalNotPicked})</span>
         </span>
         <span className="flex items-center gap-1.5"><span className="w-3 h-0.5 rounded-full" style={{ backgroundColor: CHATS_COLOR }} /><span className="text-gray-700">Chats</span><span className="text-gray-500">({totalChats})</span></span>
+        {hasSplit && (<>
+          <span className="flex items-center gap-1.5" title="New chats in which the visitor left their contact details">
+            <span className="w-3 h-0.5 rounded-full" style={{ backgroundColor: CHATLEADS_COLOR }} /><span className="text-gray-700">Chat leads</span><span className="text-gray-500">({totalChatLeads})</span>
+          </span>
+          <span className="ml-auto text-gray-500" title="Visits and Unique count real people only. Crawlers (Meta, Google, Bing, Amazon, Ahrefs, headless browsers, scripts) and clearly automated visits (under 2 s with no country or from a data-centre town, or one address opening many sessions at once) are left out.">
+            Real people only · left out: {totalBots} crawler{totalBots === 1 ? '' : 's'}, {totalAutomated} automated
+          </span>
+        </>)}
       </div>
       {totalVisitors === 0 && totalChats === 0 ? (
         <div className="flex flex-col items-center justify-center py-10 text-center">
@@ -596,6 +611,7 @@ function AnalyticsChart({ points, accent, totalUnique, onPick }: {
             <path d={smooth('notPicked')} fill="none" stroke={NOTPICKED_COLOR} strokeWidth={1.5} strokeLinejoin="round" strokeLinecap="round" />
             <path d={smooth('picked')} fill="none" stroke={PICKED_COLOR} strokeWidth={1.5} strokeLinejoin="round" strokeLinecap="round" />
             <path d={smooth('chats')} fill="none" stroke={CHATS_COLOR} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
+            {hasSplit && <path d={smooth('chatLeads')} fill="none" stroke={CHATLEADS_COLOR} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />}
             <path d={smooth('unique')} fill="none" stroke={UNIQUE_COLOR} strokeWidth={1.75} strokeDasharray="5 4" strokeLinejoin="round" strokeLinecap="round" />
             <path d={smooth('visitors')} fill="none" stroke={accent} strokeWidth={2.25} strokeLinejoin="round" strokeLinecap="round" />
           </svg>
@@ -625,6 +641,8 @@ function AnalyticsChart({ points, accent, totalUnique, onPick }: {
                   <p className="text-[11px] whitespace-nowrap flex items-center gap-1.5"><span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: PICKED_COLOR }} /><span className="text-gray-700">Picked</span><span className="font-semibold text-gray-900 ml-auto pl-2">{points[hover].picked ?? 0}</span></p>
                   <p className="text-[11px] whitespace-nowrap flex items-center gap-1.5"><span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: NOTPICKED_COLOR }} /><span className="text-gray-700">Not picked</span><span className="font-semibold text-gray-900 ml-auto pl-2">{points[hover].notPicked ?? 0}</span></p>
                   <p className="text-[11px] whitespace-nowrap flex items-center gap-1.5"><span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: CHATS_COLOR }} /><span className="text-gray-700">Chats</span><span className="font-semibold text-gray-900 ml-auto pl-2">{points[hover].chats}</span></p>
+                  {hasSplit && <p className="text-[11px] whitespace-nowrap flex items-center gap-1.5"><span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: CHATLEADS_COLOR }} /><span className="text-gray-700">Chat leads</span><span className="font-semibold text-gray-900 ml-auto pl-2">{points[hover].chatLeads ?? 0}</span></p>}
+                  {hasSplit && <p className="text-[10px] whitespace-nowrap text-gray-500">Left out: {points[hover].bots ?? 0} crawlers, {points[hover].automated ?? 0} automated</p>}
                   {onPick && <p className="mt-1 pt-1 border-t border-gray-200 text-[10px] text-gray-500 whitespace-nowrap">Click for the site-by-site breakdown</p>}
                 </div>
               </div>
@@ -1139,6 +1157,14 @@ export default function Dashboard() {
   const [histDeviceFilter, setHistDeviceFilter] = useState('')
   const [histSearch, setHistSearch] = useState('')
   const [histHotOnly, setHistHotOnly] = useState(false)
+  // Packaging + ZeeDesk (18 Dec 2026): a Karachi day range ('' = the last 7
+  // days, as before; the server never reads more than 7 days) and crawlers
+  // hidden unless asked for. Sports never shows or sends either.
+  const [histFrom, setHistFrom] = useState('')
+  const [histTo, setHistTo] = useState('')
+  const [histShowBots, setHistShowBots] = useState(false)
+  const [histWindow, setHistWindow] = useState<{ from: string; to: string; clamped: boolean } | null>(null)
+  const histSeq = useRef(0)
   const [expandedVisitor, setExpandedVisitor] = useState<string | null>(null)
   const [histPage, setHistPage] = useState(0)
   // Any filter change goes back to page 1.
@@ -1841,15 +1867,21 @@ export default function Dashboard() {
     // refuses it too, so nothing is fetched.
     if (ownLeadsOnly) return
     const load = async () => {
-      const data = await fetch('/api/admin/visitors-history').then((r) => r.json()).catch(() => ({ visitors: [] }))
+      const range = workspace !== 'sports' && (histFrom || histTo)
+        ? `?${new URLSearchParams({ ...(histFrom ? { from: histFrom } : {}), ...(histTo ? { to: histTo } : {}) })}` : ''
+      const seq = ++histSeq.current
+      const data = await fetch(`/api/admin/visitors-history${range}`).then((r) => r.json()).catch(() => ({ visitors: [] }))
+      // A slower answer for the previous date pick must not overwrite this one.
+      if (seq !== histSeq.current) return
       setVisitorHistory(data.visitors ?? [])
+      setHistWindow(data.window ?? null)
       setBlockedIps(data.blockedIps ?? [])
       setVisitorHistoryLoaded(true)
     }
     load()
     const iv = setInterval(whenVisible(load), 30000)
     return () => clearInterval(iv)
-  }, [tab, authReady, ownLeadsOnly, visibleTick])
+  }, [tab, authReady, ownLeadsOnly, visibleTick, workspace, histFrom, histTo])
 
   const fetchMessages = useCallback(async (sessionId: string) => {
     const data = await fetch(`/api/admin/messages?sessionId=${sessionId}`).then((r) => r.json()).catch(() => ({ messages: [] }))
@@ -4555,7 +4587,11 @@ export default function Dashboard() {
         const q = histSearch.trim().toLowerCase()
         // Everything except the status filter — so the status dropdown can show
         // live/left counts that match what selecting each option would yield.
+        const histDated = workspace !== 'sports'
+        const isCrawler = (v: HistVisitor) => !!v.is_bot || !!v.automated_reason
+        const crawlerCount = histDated ? visitorHistory.filter(isCrawler).length : 0
         const base = visitorHistory.filter((v) => {
+          if (histDated && !histShowBots && isCrawler(v)) return false
           if (histSiteFilter && v.site_id !== histSiteFilter) return false
           if (histChatOnly && !v.has_chat) return false
           if (histHotOnly && !isHotVisitor(v)) return false
@@ -4587,8 +4623,23 @@ export default function Dashboard() {
             <div className="flex items-center justify-between flex-wrap gap-3 mb-3">
               <div>
                 <h2 className="text-lg font-bold text-gray-900">Visitors</h2>
-                <p className="text-xs text-gray-500">Every widget session of the last 7 days — live and departed. {filtered.length} visitor{filtered.length !== 1 ? 's' : ''}{liveCount > 0 ? ` · ${liveCount} live now` : ''}</p>
+                <p className="text-xs text-gray-500">Every widget session of {histDated && histWindow ? (histWindow.from === histWindow.to ? histWindow.from : `${histWindow.from} to ${histWindow.to}`) : 'the last 7 days'} — live and departed. {filtered.length} visitor{filtered.length !== 1 ? 's' : ''}{liveCount > 0 ? ` · ${liveCount} live now` : ''}{histDated && histWindow?.clamped ? ' · ranges are capped at 7 days, so the last 7 are shown' : ''}</p>
               </div>
+              {histDated && (
+                <div data-hist-dates className="flex items-center gap-1.5 flex-wrap text-xs text-gray-700">
+                  <label className="flex items-center gap-1">From
+                    <input type="date" value={histFrom} max={histTo || undefined} onChange={(e) => { setHistFrom(e.target.value); setHistPage(0) }}
+                      className="bg-white border border-gray-300 rounded-lg px-2 py-1 text-xs text-gray-800 focus:outline-none focus:border-gray-400" />
+                  </label>
+                  <label className="flex items-center gap-1">to
+                    <input type="date" value={histTo} min={histFrom || undefined} onChange={(e) => { setHistTo(e.target.value); setHistPage(0) }}
+                      className="bg-white border border-gray-300 rounded-lg px-2 py-1 text-xs text-gray-800 focus:outline-none focus:border-gray-400" />
+                  </label>
+                  {(histFrom || histTo) && (
+                    <button onClick={() => { setHistFrom(''); setHistTo(''); setHistPage(0) }} className="text-xs text-blue-600 hover:text-blue-700 font-medium">Last 7 days</button>
+                  )}
+                </div>
+              )}
             </div>
             {/* Filters */}
             <div className="flex items-center gap-2 flex-wrap mb-4">
@@ -4623,6 +4674,12 @@ export default function Dashboard() {
                 <input type="checkbox" checked={histHotOnly} onChange={(e) => setHistFilter(setHistHotOnly)(e.target.checked)} className="rounded accent-orange-500 cursor-pointer" />
                 <span className="inline-flex items-center gap-1.5"><Flame size={12} strokeWidth={2} aria-hidden /> Hot only</span>
               </label>
+              {histDated && (
+                <label data-hist-crawlers className="flex items-center gap-1.5 text-xs text-gray-700 cursor-pointer select-none" title="Crawlers (Meta, Google, Bing, Amazon, Ahrefs, headless browsers, scripts) and clearly automated visits are hidden and left out of the counts">
+                  <input type="checkbox" checked={histShowBots} onChange={(e) => setHistFilter(setHistShowBots)(e.target.checked)} className="rounded accent-gray-500 cursor-pointer" />
+                  Show crawlers ({crawlerCount})
+                </label>
+              )}
               {anyFilter && (
                 <button onClick={() => { setHistSiteFilter(''); setHistChatOnly(false); setHistStatusFilter('all'); setHistCountryFilter(''); setHistDeviceFilter(''); setHistSearch(''); setHistHotOnly(false); setHistPage(0) }}
                   className="text-xs text-blue-600 hover:text-blue-700 font-medium">Clear filters</button>
@@ -4644,7 +4701,7 @@ export default function Dashboard() {
             {!visitorHistoryLoaded ? (
               <p className="text-sm text-gray-500 py-12 text-center">Loading visitors…</p>
             ) : filtered.length === 0 ? (
-              <p className="text-sm text-gray-500 py-12 text-center">No visitors in the last 7 days{histChatOnly ? ' with chats' : ''}.</p>
+              <p className="text-sm text-gray-500 py-12 text-center">No visitors in {histDated && histWindow ? 'these days' : 'the last 7 days'}{histChatOnly ? ' with chats' : ''}.</p>
             ) : (
               <div className="border border-gray-200 rounded-xl overflow-hidden bg-gray-50">
                 {pageRows.map((v) => {

@@ -1,11 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { supabase, fetchAllPages } from '@/lib/supabase'
+import { supabase, fetchAllPages, warnIfCapped } from '@/lib/supabase'
 import { getMember, siteScope } from '@/lib/auth'
 import { isOwnLeadsOnly, ownLeadsRefusal } from '@/lib/ownleads'
 import { unpackVisitor, asUtcIso } from '@/lib/visitor'
 import { findBurstKeys, burstKey } from '@/lib/botfilter'
 import { getBlockedIps } from '@/lib/blocklist'
 import { isClosingMessage } from '@/lib/closing'
+import { classifyVisitors } from '@/lib/botua'
+import { historyWindow } from '@/lib/visitwindow'
 
 export const dynamic = 'force-dynamic'
 
@@ -27,7 +29,14 @@ export async function GET(req: NextRequest) {
   const allowed = Array.from(scope)
   if (allowed.length === 0) return NextResponse.json({ visitors: [] })
 
-  const startISO = new Date(Date.now() - HISTORY_DAYS * 24 * 60 * 60 * 1000).toISOString()
+  let startISO = new Date(Date.now() - HISTORY_DAYS * 24 * 60 * 60 * 1000).toISOString()
+  // Packaging + ZeeDesk (18 Dec 2026): ?from=&to= picks Karachi days, never a
+  // span longer than the old 7 days (lib/visitwindow.ts), and every row says
+  // whether it is a crawler / automated (lib/botua.ts). Sports: unchanged.
+  const split = member.workspace !== 'sports'
+  const win = split ? historyWindow(req.nextUrl.searchParams.get('from'), req.nextUrl.searchParams.get('to')) : null
+  let endISO: string | null = null
+  if (win) { startISO = win.from; endISO = win.to }
 
   const [visRows, chatRows, sitesRes] = await Promise.all([
     fetchAllPages<{
@@ -36,13 +45,17 @@ export async function GET(req: NextRequest) {
       country: string | null; city: string | null; status: string
       created_at: string; last_seen: string
     }>(
-      () => supabase.from('active_visitors').select('*').in('site_id', allowed)
-        .gte('created_at', startISO).order('created_at', { ascending: false }),
+      () => {
+        const q = supabase.from('active_visitors').select('*').in('site_id', allowed).gte('created_at', startISO)
+        return (endISO ? q.lt('created_at', endISO) : q).order('created_at', { ascending: false })
+      },
       MAX_VISITOR_ROWS),
     fetchAllPages<{ session_id: string; role: string; message: string }>(
-      () => supabase.from('chat_logs').select('session_id, role, message').in('site_id', allowed)
-        .in('role', ['user', 'visitor', 'admin']).gte('created_at', startISO)
-        .order('created_at', { ascending: false }),
+      () => {
+        const q = supabase.from('chat_logs').select('session_id, role, message').in('site_id', allowed)
+          .in('role', ['user', 'visitor', 'admin']).gte('created_at', startISO)
+        return (endISO ? q.lt('created_at', endISO) : q).order('created_at', { ascending: false })
+      },
       MAX_CHAT_ROWS),
     supabase.from('sites').select('site_id, name, primary_color'),
   ])
@@ -65,7 +78,12 @@ export async function GET(req: NextRequest) {
     if (r.role === 'admin') hasAdmin.add(r.session_id)
     if (!lastRole.has(r.session_id)) { lastRole.set(r.session_id, r.role); lastMsg.set(r.session_id, r.message) }
   }
+  if (split) {
+    warnIfCapped('visitors-history: active_visitors', visRows.length, MAX_VISITOR_ROWS)
+    warnIfCapped('visitors-history: chat rows', chatRows.length, MAX_CHAT_ROWS)
+  }
   const sites = sitesRes.data ?? []
+  const kinds = split ? classifyVisitors(visRows) : null
 
   // Rows are newest-first; keep the first (most recent) row per session.
   const seen = new Set<string>()
@@ -89,6 +107,9 @@ export async function GET(req: NextRequest) {
       history: history.slice(-15),
       site_name: site?.name ?? v.site_id,
       primary_color: site?.primary_color ?? '#2563eb',
+      // Anyone who chatted is a person, whatever their browser says: a
+      // conversation is never hidden behind "Show crawlers".
+      ...(kinds ? (() => { const k = chatted.has(v.session_id) ? undefined : kinds.get(v.session_id); return { is_bot: k?.kind === 'bot', automated_reason: k?.kind === 'automated' ? k.reason ?? 'automated' : null } })() : {}),
       has_chat: chatted.has(v.session_id),
       awaiting_reply: chatted.has(v.session_id) && lastRole.get(v.session_id) !== 'admin'
         && !(hasAdmin.has(v.session_id) && isClosingMessage(lastMsg.get(v.session_id))),
@@ -98,5 +119,8 @@ export async function GET(req: NextRequest) {
   // The blocklist goes to every member now that any of them can set one —
   // withholding it would have left an agent's own block invisible to them, and
   // the list is already scoped to their workspace.
-  return NextResponse.json({ visitors, blockedIps: Array.from(blockedIps).sort() })
+  return NextResponse.json({
+    visitors, blockedIps: Array.from(blockedIps).sort(),
+    ...(win ? { window: { from: win.fromDay, to: win.toDay, clamped: win.clamped } } : {}),
+  })
 }

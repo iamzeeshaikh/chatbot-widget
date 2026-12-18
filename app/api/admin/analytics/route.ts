@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { supabase, fetchAllPages, warnIfCapped } from '@/lib/supabase'
 import { getMember, siteScope } from '@/lib/auth'
+import { classifyVisitors, peopleWhoChatted } from '@/lib/botua'
+import { LEAD_CAPTURE_ROLE } from '@/lib/leadtracking'
 import { isOwnLeadsOnly, ownLeadsRefusal } from '@/lib/ownleads'
 import { findBurstKeys } from '@/lib/botfilter'
 import { buildBuckets, isRange, tally, toPktMs, PKT_MS, type Range } from '@/lib/analytics'
@@ -74,9 +76,12 @@ export async function GET(req: NextRequest) {
   //
   // Splitting the two also drops `message` from the agent query, which is the
   // bulky column and was never read for those rows.
-  const [visRows, agentRows, chatRows] = await Promise.all([
-    fetchAllPages<{ created_at: string; user_agent: string | null; session_id: string; page_url: string | null }>(
-      () => supabase.from('active_visitors').select('created_at, user_agent, session_id, page_url').in('site_id', allowed)
+  // Packaging + ZeeDesk (18 Dec 2026): real people only (lib/botua.ts) and a
+  // "chat leads" series. Sports reads and counts exactly as before.
+  const split = member.workspace !== 'sports'
+  const [visRows, agentRows, chatRows, leadRows] = await Promise.all([
+    fetchAllPages<{ created_at: string; user_agent: string | null; session_id: string; page_url: string | null; country?: string | null; city?: string | null; last_seen?: string | null }>(
+      () => supabase.from('active_visitors').select('created_at, user_agent, session_id, page_url, country, city, last_seen').in('site_id', allowed)
         .gte('created_at', startISO).order('created_at', { ascending: true }),
       VISITOR_ROW_CAP),
     fetchAllPages<{ session_id: string }>(
@@ -87,7 +92,13 @@ export async function GET(req: NextRequest) {
       () => supabase.from('chat_logs').select('created_at, session_id, message').in('site_id', allowed)
         .in('role', ['user', 'visitor']).gte('created_at', startISO).order('created_at', { ascending: true }),
       CHAT_ROW_CAP),
+    // One row per chat lead (the widget's contact form), session id only.
+    split ? fetchAllPages<{ session_id: string }>(
+      () => supabase.from('chat_logs').select('session_id').in('site_id', allowed)
+        .eq('role', LEAD_CAPTURE_ROLE).gte('created_at', startISO).order('created_at', { ascending: true }),
+      AGENT_ROW_CAP) : Promise.resolve([] as { session_id: string }[]),
   ])
+  if (split) warnIfCapped('analytics: chat lead captures', leadRows.length, AGENT_ROW_CAP)
   warnIfCapped('analytics: active_visitors', visRows.length, VISITOR_ROW_CAP)
   warnIfCapped('analytics: agent messages', agentRows.length, AGENT_ROW_CAP)
   warnIfCapped('analytics: visitor messages', chatRows.length, CHAT_ROW_CAP)
@@ -103,11 +114,13 @@ export async function GET(req: NextRequest) {
   for (const l of agentRows) agentSessions.add(l.session_id)
 
   const bursts = findBurstKeys(visRows.map((v) => ({ userAgent: v.user_agent, tsMs: toPktMs(v.created_at) })))
-  const counts = tally(buckets, visRows, agentSessions, chatRows, bursts)
+  const counts = tally(buckets, visRows, agentSessions, chatRows, bursts,
+    split ? { kinds: peopleWhoChatted(classifyVisitors(visRows), chatRows), leadSessions: new Set(leadRows.map((r) => r.session_id)) } : undefined)
 
   const points = buckets.map((b, i) => ({
     label: b.label, visitors: counts.visitors[i], unique: counts.unique[i],
     chats: counts.chats[i], picked: counts.picked[i], notPicked: counts.notPicked[i],
+    ...(split ? { bots: counts.bots[i], automated: counts.automated[i], chatLeads: counts.chatLeads[i] } : {}),
   }))
   const body = { range, points, totalUnique: counts.windowUnique }
   answers.set(cacheKey, { at: Date.now(), body })

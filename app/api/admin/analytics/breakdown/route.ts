@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { supabase, fetchAllPages, warnIfCapped } from '@/lib/supabase'
 import { getMember, siteScope } from '@/lib/auth'
+import { classifyVisitors, peopleWhoChatted } from '@/lib/botua'
 import { isOwnLeadsOnly, ownLeadsRefusal } from '@/lib/ownleads'
 import { findBurstKeys } from '@/lib/botfilter'
 import { buildBuckets, isRange, tally, toPktMs, PKT_MS, type Range } from '@/lib/analytics'
@@ -45,6 +46,9 @@ interface SiteRow {
   chats: number
   picked: number
   notPicked: number
+  /** Packaging + ZeeDesk only: rows left out as crawlers / automated (lib/botua.ts). */
+  bots?: number
+  automated?: number
 }
 
 export async function GET(req: NextRequest) {
@@ -81,8 +85,8 @@ export async function GET(req: NextRequest) {
   const toISO = new Date(bucket.end - PKT_MS).toISOString()
 
   const [visRows, agentRows, chatRows, siteRows] = await Promise.all([
-    fetchAllPages<{ created_at: string; user_agent: string | null; session_id: string; page_url: string | null; site_id: string; country: string | null; device_type: string | null }>(
-      () => supabase.from('active_visitors').select('created_at, user_agent, session_id, page_url, site_id, country, device_type')
+    fetchAllPages<{ created_at: string; user_agent: string | null; session_id: string; page_url: string | null; site_id: string; country: string | null; device_type: string | null; city: string | null; last_seen: string | null }>(
+      () => supabase.from('active_visitors').select('created_at, user_agent, session_id, page_url, site_id, country, device_type, city, last_seen')
         .in('site_id', allowed).gte('created_at', fromISO).lt('created_at', toISO)
         .order('created_at', { ascending: true }),
       VISITOR_ROW_CAP),
@@ -109,15 +113,21 @@ export async function GET(req: NextRequest) {
   // Computed over the whole bucket, then applied per site — see the note above.
   const bursts = findBurstKeys(visRows.map((v) => ({ userAgent: v.user_agent, tsMs: toPktMs(v.created_at) })))
 
+  // Packaging + ZeeDesk: real people only, one classification over the whole
+  // bucket so a site row and the total agree (lib/botua.ts). Sports: as before.
+  const split = member.workspace !== 'sports'
+  const opts = split ? { kinds: peopleWhoChatted(classifyVisitors(visRows), chatRows) } : undefined
+  const isPerson = (sid: string) => !opts || (opts.kinds.get(sid)?.kind ?? 'person') === 'person'
+
   const names = new Map<string, string>()
   for (const s of siteRows.data ?? []) names.set(s.site_id, s.name ?? s.site_id)
 
   if (siteParam !== null) {
     const v = visRows.filter((r) => r.site_id === siteParam)
     const c = chatRows.filter((r) => r.site_id === siteParam)
-    const t = tally([bucket], v, agentSessions, c, bursts)
+    const t = tally([bucket], v, agentSessions, c, bursts, opts)
     const detail = siteTrafficDetail(
-      v.map((r) => ({ created_at: r.created_at, user_agent: r.user_agent, session_id: r.session_id, page_url: r.page_url, country: r.country, device_type: r.device_type })),
+      v.filter((r) => isPerson(r.session_id)).map((r) => ({ created_at: r.created_at, user_agent: r.user_agent, session_id: r.session_id, page_url: r.page_url, country: r.country, device_type: r.device_type })),
       agentSessions, bursts, siteDomain(siteParam) ?? '',
     )
     return NextResponse.json({
@@ -134,19 +144,20 @@ export async function GET(req: NextRequest) {
     const v = visRows.filter((r) => r.site_id === siteId)
     const c = chatRows.filter((r) => r.site_id === siteId)
     if (v.length === 0 && c.length === 0) continue      // a site with nothing to say
-    const t = tally(one, v, agentSessions, c, bursts)
+    const t = tally(one, v, agentSessions, c, bursts, opts)
     sites.push({
       siteId,
       name: names.get(siteId) ?? siteId,
       visits: t.visitors[0], unique: t.unique[0], chats: t.chats[0],
       picked: t.picked[0], notPicked: t.notPicked[0],
+      ...(split ? { bots: t.bots[0], automated: t.automated[0] } : {}),
     })
   }
   sites.sort((a, b) => b.visits - a.visits || b.chats - a.chats)
 
   // The workspace total for the same bucket — so the panel can show what the
   // clicked point actually was, next to the rows that make it up.
-  const total = tally(one, visRows, agentSessions, chatRows, bursts)
+  const total = tally(one, visRows, agentSessions, chatRows, bursts, opts)
 
   return NextResponse.json({
     range,
@@ -158,6 +169,7 @@ export async function GET(req: NextRequest) {
     total: {
       visits: total.visitors[0], unique: total.windowUnique, chats: total.chats[0],
       picked: total.picked[0], notPicked: total.notPicked[0],
+      ...(split ? { bots: total.bots[0], automated: total.automated[0] } : {}),
     },
   })
 }
