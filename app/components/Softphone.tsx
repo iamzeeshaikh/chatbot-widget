@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { attachSoftphone, setSoftphoneBusy, setSoftphoneReady } from '@/lib/softphonebus'
+import type { CallerCard } from '@/lib/callerid'
 
 // The dashboard, as a telephone.
 //
@@ -62,6 +63,14 @@ const QUALITY_WARNINGS: Record<string, string> = {
 export default function Softphone() {
   const [phase, setPhase] = useState<Phase>('off')
   const [who, setWho] = useState('')
+  // Who is ringing (lib/callerid.ts, packaging + ZeeDesk): the ring carries an
+  // encrypted token and /api/calls/caller builds the card for this member. A
+  // sports ring has no token, so none of this runs there. Kept through the call.
+  const [card, setCard] = useState<CallerCard | null>(null)
+  const [cardState, setCardState] = useState<'idle' | 'loading' | 'ok' | 'error'>('idle')
+  // Bumped on every new call and on every ending, so a slow lookup for one call
+  // can never land on the next one.
+  const cardSeq = useRef(0)
   const [muted, setMuted] = useState(false)
   // A calm line for the ordinary endings — "nobody answered" is not a fault,
   // and showing it in red made a working call look broken.
@@ -95,9 +104,44 @@ export default function Softphone() {
     liveRef.current = false
     setSoftphoneBusy(false)
     setPhase('idle'); setMuted(false); setSeconds(0); setWho('')
+    cardSeq.current++; setCard(null); setCardState('idle')
     if (tone === 'notice') { setNotice(msg); setError('') }
     else if (msg) setError(msg)
   }, [])
+
+  const showCaller = useCallback((token: string) => {
+    const seq = ++cardSeq.current
+    setCard(null)
+    if (!token) { setCardState('idle'); return }
+    setCardState('loading')
+    void (async () => {
+      try {
+        const r = await fetch(`/api/calls/caller?t=${encodeURIComponent(token)}`)
+        if (seq !== cardSeq.current) return
+        if (!r.ok) { setCardState('error'); return }
+        const c = await r.json() as CallerCard
+        if (seq !== cardSeq.current) return
+        setCard(c); setCardState('ok')
+        if (c.lead?.name) setWho(c.lead.name)
+      } catch { if (seq === cardSeq.current) setCardState('error') }
+    })()
+  }, [])
+
+  // Test hook: shows the incoming popup for a token the server minted, with no
+  // call behind it (Answer / Decline just close it). Reads nothing the member
+  // could not read anyway: the card comes from the same authenticated route.
+  const testRef = useRef(false)
+  useEffect(() => {
+    const w = window as unknown as { zeeTestIncomingCall?: (token: string) => void }
+    w.zeeTestIncomingCall = (token: string) => {
+      testRef.current = true
+      setError(''); setNotice('')
+      setWho('Incoming call (test)')
+      setPhase('incoming')
+      showCaller(token)
+    }
+    return () => { delete w.zeeTestIncomingCall }
+  }, [showCaller])
 
   // Wire one call's lifecycle. Both directions share it — an accepted incoming
   // call and a connected outgoing one behave identically from here on.
@@ -282,6 +326,7 @@ export default function Softphone() {
         const label = c.customParameters?.get('leadName') || 'New caller'
         bind(c, label)
         setPhase('incoming')
+        showCaller(c.customParameters?.get('callCard') || '')
       })
 
       try {
@@ -310,7 +355,7 @@ export default function Softphone() {
       deviceRef.current = null
       setSoftphoneReady(false)
     }
-  }, [bind])
+  }, [bind, showCaller])
 
   // A lead page asking for a call.
   useEffect(() => attachSoftphone(async ({ leadId, leadName }) => {
@@ -363,8 +408,8 @@ export default function Softphone() {
     return () => clearInterval(t)
   }, [phase])
 
-  const answer = () => { callRef.current?.accept(); setPhase('connecting') }
-  const decline = () => { callRef.current?.reject(); endedTo('') }
+  const answer = () => { if (testRef.current) { testRef.current = false; endedTo(''); return } callRef.current?.accept(); setPhase('connecting') }
+  const decline = () => { testRef.current = false; callRef.current?.reject(); endedTo('') }
   const hangUp = () => { callRef.current?.disconnect(); endedTo('') }
   const toggleMute = () => {
     const c = callRef.current
@@ -435,6 +480,7 @@ export default function Softphone() {
         <>
           <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-500">Incoming call</p>
           <p className="mt-0.5 truncate text-sm font-semibold text-gray-900">{who}</p>
+          <CallerDetails card={card} state={cardState} />
           <div className="mt-3 flex gap-2">
             <button onClick={answer}
               className="flex-1 rounded-lg bg-green-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-green-700">
@@ -454,6 +500,12 @@ export default function Softphone() {
             {phase === 'live' ? `On a call · ${mmss(seconds)}` : phase === 'ringing' ? 'Ringing…' : 'Connecting…'}
           </p>
           <p className="mt-0.5 truncate text-sm font-semibold text-gray-900">{who}</p>
+          {card && (
+            <p className="mt-0.5 truncate text-[11px] text-gray-500">
+              {[card.phone, card.lead?.domain || card.line?.sites[0]?.domain || ''].filter(Boolean).join(' · ')}
+              {card.lead?.canOpen && <> · <a href={`/leads/${encodeURIComponent(card.lead.id)}`} target="_blank" rel="noreferrer" className="text-blue-700 underline">Open lead</a></>}
+            </p>
+          )}
           <div className="mt-3 flex gap-2">
             <button onClick={toggleMute} disabled={phase !== 'live'}
               aria-pressed={muted}
@@ -465,6 +517,55 @@ export default function Softphone() {
               Hang up
             </button>
           </div>
+        </>
+      )}
+    </div>
+  )
+}
+
+// The incoming-call card: which of our websites was called, the caller's number
+// and country, and the customer if we know the number (lib/callerid.ts).
+// Renders nothing for a ring without a card token (sports).
+export function CallerDetails({ card, state }: { card: CallerCard | null; state: 'idle' | 'loading' | 'ok' | 'error' }) {
+  if (state === 'idle') return null
+  const sites = card?.line?.sites ?? []
+  const site = sites.map((x) => x.domain || x.name).join(' or ')
+  const lead = card?.lead ?? null
+  return (
+    <div className="mt-1 space-y-1" data-caller-card="">
+      {state === 'loading' && !card && <p className="text-[12px] text-gray-500">Looking up the caller…</p>}
+      {state === 'error' && !card && <p className="text-[12px] text-gray-500">Caller details could not load.</p>}
+      {card && (
+        <>
+          <p className="text-[12px] text-gray-700">
+            <span className="text-gray-500">Called </span>
+            {site
+              ? <><span className="font-semibold">{site}</span>{card.line?.guess && <span className="text-gray-500"> (best guess: its phone link was tapped just now)</span>}</>
+              : <span className="font-semibold">our shared line</span>}
+            {card.line?.display && <span className="text-gray-500"> · {card.line.display}</span>}
+          </p>
+          <p className="text-[12px] text-gray-700">
+            <span className="font-medium tabular-nums">{card.phone || 'Number withheld'}</span>
+            {card.country && <span className="text-gray-500"> · {card.country}</span>}
+          </p>
+          {/* The name itself is the popup's headline; this line only explains a missing one. */}
+          {!lead?.name && (
+            <p className="text-[12px] text-gray-500">
+              {lead ? (lead.placeholder ? 'Rang before, no name on the lead yet' : 'Existing customer, no name on file') : 'No lead with this number yet'}
+            </p>
+          )}
+          {lead && (
+            <div className="rounded-lg border border-gray-200 bg-gray-50 px-2 py-1.5 text-[11px] text-gray-700">
+              <p>Lead on <b>{lead.domain || lead.siteName}</b></p>
+              <p>Owner: <b>{lead.ownerName || 'Unassigned'}</b>{lead.tier && <> · {lead.tier}</>}</p>
+              <p className="mt-0.5">
+                {lead.canOpen
+                  ? <a href={`/leads/${encodeURIComponent(lead.id)}`} target="_blank" rel="noreferrer" className="font-semibold text-blue-700 underline">Open lead</a>
+                  : <span className="text-gray-500">Not one of your leads</span>}
+                {card.more > 0 && <span className="text-gray-500"> · +{card.more} more lead{card.more === 1 ? '' : 's'} with this number</span>}
+              </p>
+            </div>
+          )}
         </>
       )}
     </div>

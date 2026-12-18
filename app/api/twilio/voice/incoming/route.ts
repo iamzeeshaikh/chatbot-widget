@@ -8,6 +8,8 @@ import { voicemailTwiml } from '@/lib/voicemail'
 import { recordAttrs, RECORDING_NOTICE } from '@/lib/callrecording'
 import { HARDCODED_ACCOUNTS } from '@/lib/auth'
 import { fileMissedCall } from '@/lib/missedcall'
+import { sealCallCard } from '@/lib/callcard'
+import { missedCallsApply } from '@/lib/missedcallcore'
 
 export const dynamic = 'force-dynamic'
 
@@ -106,12 +108,19 @@ export async function POST(req: NextRequest) {
   const known = caller ? await findLeadByPhone(caller, workspace) : null
   const label = known?.name?.trim() || 'New caller'
 
+  // Packaging + ZeeDesk: an encrypted card token (caller + dialled number, 15
+  // minutes) so the popup can ask /api/calls/caller who is ringing, as the
+  // signed-in member (lib/callerid.ts). Opaque to the browser: the number is
+  // still not a readable parameter. Sports gets no token and is unchanged.
+  const card = missedCallsApply(workspace) && caller ? sealCallCard(caller, params.To || '') : ''
+
   const after = `${origin}/api/twilio/voice/incoming/after?from=${encodeURIComponent(caller)}`
   const legs = agents.map((email) => (
     `<Client>`
     + `<Identity>${escapeXml(identityFor(email))}</Identity>`
     + `<Parameter name="leadName" value="${escapeXml(label)}" />`
     + (known ? `<Parameter name="leadId" value="${escapeXml(known.sessionId)}" />` : '')
+    + (card ? `<Parameter name="callCard" value="${escapeXml(card)}" />` : '')
     + `</Client>`
   )).join('')
 
