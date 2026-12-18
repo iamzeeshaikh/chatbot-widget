@@ -2568,9 +2568,9 @@ export default function Dashboard() {
     e.preventDefault(); setTab(t)
   }
   const navGroups: { label: string; title: string; items: NavGroupItem[] }[] = [
-    { label: 'More', title: 'Opportunities, missed calls, lost leads, jobs and costing', items: [
+    { label: 'More', title: 'Opportunities, calls, lost leads, jobs and costing', items: [
       ...(canOpportunities ? [{ href: '/opportunities', label: 'Opportunities', title: 'Deals that can close, invoices due, customers waiting', onPlainClick: plainRoute('/opportunities') }] : []),
-      ...(canMissedCalls ? [{ href: '/calls', label: 'Missed calls', title: 'Calls nobody answered, and whether anyone called back', onPlainClick: plainRoute('/calls') }] : []),
+      ...(canMissedCalls ? [{ href: '/calls', label: 'Calls', title: 'Missed calls and whether anyone called back, and the calls you dialled', onPlainClick: plainRoute('/calls') }] : []),
       ...(canLost ? [{ href: '/lost', label: 'Lost', title: 'Lost inquiries to win back', onPlainClick: plainRoute('/lost') }] : []),
       ...(canJobs ? [{ href: '/jobs', label: 'Jobs', title: 'Estimates, designs and production', onPlainClick: plainRoute('/jobs') }] : []),
       ...(canCosting ? [{ href: '/costing', label: 'Costing', title: 'Production cost of each order', onPlainClick: plainRoute('/costing') }] : []),
@@ -2898,7 +2898,7 @@ export default function Dashboard() {
             // Every unanswered call of the last 60 days (lib/missedcalls.ts).
             // Text only, no count, so nothing in the bar moves when it loads.
             <a href="/calls" onClick={(e) => { if (!e.metaKey && !e.ctrlKey && !e.shiftKey) { e.preventDefault(); navigateTo('/calls') } }}
-              className={`${NAV_TAB} ${NAV_TAB_OFF}`} title="Calls nobody answered, and whether anyone called back">Missed calls</a>
+              className={`${NAV_TAB} ${NAV_TAB_OFF}`} title="Missed calls and whether anyone called back, and the calls you dialled">Calls</a>
           )}
           {/* Billing is the month's revenue view and it carries the CSV export
               of every lead — an owner's page, not an agent's. Admins only here,

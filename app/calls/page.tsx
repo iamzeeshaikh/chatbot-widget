@@ -1,7 +1,12 @@
 'use client'
 
-// Missed calls — /calls (packaging; ZeeDesk has its own #calls screen).
+// Calls — /calls (packaging; ZeeDesk has its own #calls screen). Two tabs:
+// "Missed" (the default, below) and "Dialled" (?tab=dialled, every call a
+// member placed — app/calls/DialledTab.tsx). The page was "Missed calls" until
+// 19 Dec 2026, when agents asked where the calls they dial themselves had gone:
+// those were only on each lead's timeline.
 //
+// Missed:
 // Every inbound call nobody answered in the last 60 days, newest first, one row
 // per call: when, who, which website and which of our numbers they rang, what
 // they asked for before, owner and stage, how often the number rang, the
@@ -11,14 +16,15 @@
 // ring the agent's own phone). Data and access: /api/calls/missed →
 // lib/missedcalls.ts.
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
+import { useRouter, useSearchParams } from 'next/navigation'
 import { ArrowLeft, Lock, Phone, PhoneMissed, RefreshCw, TriangleAlert, Voicemail } from 'lucide-react'
 import { formatDateTime, pktDayKey, pktDayKeyOffset, timeAgo } from '@/lib/datetime'
 import { callDurationLabel } from '@/lib/call'
 import { requestBrowserCall } from '@/lib/softphonebus'
 import type { MissedCallRow, MissedCallsResult } from '@/lib/missedcalls'
+import DialledTab from './DialledTab'
 
 type Data = MissedCallsResult & { isAdmin: boolean }
 type View = 'open' | 'all' | 'spam'
@@ -27,7 +33,38 @@ const BTN = 'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs fon
 const SELECT = 'rounded-lg border border-gray-300 bg-white px-2 py-1.5 text-xs text-gray-800'
 const isOpen = (r: MissedCallRow) => !r.callback && !r.notALead
 
-export default function MissedCallsPage() {
+type Tab = 'missed' | 'dialled'
+
+// useSearchParams needs a Suspense boundary for the static build.
+export default function CallsPageRoute() {
+  return <Suspense fallback={<main className="min-h-screen bg-gray-100 p-6 text-sm text-gray-500">Loading…</main>}><CallsPage /></Suspense>
+}
+
+function CallsPage() {
+  const router = useRouter()
+  const search = useSearchParams()
+  // Missed stays the default: it is the list somebody has to act on.
+  const tab: Tab = search.get('tab') === 'dialled' ? 'dialled' : 'missed'
+  const pick = (t: Tab) => router.replace(t === 'dialled' ? '/calls?tab=dialled' : '/calls', { scroll: false })
+  const tabs = <Tabs tab={tab} onPick={pick} />
+  return tab === 'dialled' ? <DialledTab tabs={tabs} Shell={Shell} /> : <MissedCallsPage tabs={tabs} />
+}
+
+function Tabs({ tab, onPick }: { tab: Tab; onPick: (t: Tab) => void }) {
+  return (
+    <div role="tablist" aria-label="Calls" className="flex items-center gap-1">
+      {([['missed', 'Missed'], ['dialled', 'Dialled']] as const).map(([k, label]) => (
+        <a key={k} role="tab" aria-selected={tab === k} href={k === 'dialled' ? '/calls?tab=dialled' : '/calls'}
+          onClick={(e) => { if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); onPick(k) }}
+          className={`rounded-lg px-3 py-1.5 text-xs font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${tab === k ? 'bg-gray-900 text-white' : 'text-gray-600 hover:bg-gray-100'}`}>
+          {label}
+        </a>
+      ))}
+    </div>
+  )
+}
+
+function MissedCallsPage({ tabs }: { tabs: React.ReactNode }) {
   const router = useRouter()
   const [data, setData] = useState<Data | null>(null)
   const [status, setStatus] = useState<'loading' | 'ok' | 'error' | 'unavailable'>('loading')
@@ -100,7 +137,7 @@ export default function MissedCallsPage() {
 
   if (status === 'unavailable') {
     return (
-      <Shell>
+      <Shell tabs={tabs}>
         <div className="max-w-md mx-auto mt-16 bg-white border border-gray-200 rounded-2xl p-6 text-center">
           <Lock className="mx-auto w-6 h-6 text-gray-400" aria-hidden />
           <p className="mt-3 text-sm font-semibold text-gray-900">Missed calls are not part of this dashboard</p>
@@ -111,7 +148,7 @@ export default function MissedCallsPage() {
   }
   if (status === 'error') {
     return (
-      <Shell>
+      <Shell tabs={tabs}>
         <div className="max-w-md mx-auto mt-16 bg-white border border-gray-200 rounded-2xl p-6 text-center">
           <TriangleAlert className="mx-auto w-6 h-6 text-red-500" aria-hidden />
           <p className="mt-3 text-sm font-semibold text-gray-900">{error || 'Missed calls could not load.'}</p>
@@ -123,7 +160,7 @@ export default function MissedCallsPage() {
 
   const filtersOn = !!site || !!term
   return (
-    <Shell subtitle={`Calls nobody answered in the last ${data?.windowDays ?? 60} days, newest first. Call back from here or open the lead.`}
+    <Shell tabs={tabs} subtitle={`Calls nobody answered in the last ${data?.windowDays ?? 60} days, newest first. Call back from here or open the lead.`}
       actions={
         <button type="button" onClick={refresh} disabled={refreshing || !data} className={`${BTN} border border-gray-300 bg-white text-gray-700 hover:bg-gray-50`}>
           <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} aria-hidden /> Refresh
@@ -261,7 +298,9 @@ function Tag({ children, tone }: { children: React.ReactNode; tone?: 'blue' | 'a
   return <span className={`inline-block rounded px-1.5 py-0.5 text-[11px] font-medium ${cls}`}>{children}</span>
 }
 
-function Shell({ children, subtitle, actions }: { children: React.ReactNode; subtitle?: string; actions?: React.ReactNode }) {
+type ShellProps = { children: React.ReactNode; subtitle?: string; actions?: React.ReactNode; tabs?: React.ReactNode }
+
+function Shell({ children, subtitle, actions, tabs }: ShellProps) {
   return (
     <div className="min-h-screen bg-gray-100">
       <header className="sticky top-0 z-20 bg-white/95 backdrop-blur border-b border-gray-200">
@@ -270,9 +309,10 @@ function Shell({ children, subtitle, actions }: { children: React.ReactNode; sub
             <ArrowLeft className="w-4 h-4" aria-hidden />
           </Link>
           <div className="min-w-0">
-            <h1 className="text-base font-bold text-gray-900 leading-tight">Missed calls</h1>
+            <h1 className="text-base font-bold text-gray-900 leading-tight">Calls</h1>
             {subtitle && <p className="text-[11px] text-gray-500 leading-tight">{subtitle}</p>}
           </div>
+          {tabs}
           <div className="ml-auto flex items-center gap-2">{actions}</div>
         </div>
       </header>
