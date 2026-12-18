@@ -21,11 +21,14 @@ export async function GET(req: NextRequest) {
     const m = await getMember(req)
     if (m?.role !== 'admin' || workspaceKind(m.workspace) !== 'packaging') return NextResponse.json({ error: 'Not allowed' }, { status: 401 })
   }
-  if (process.env.SPAM_CHECK === 'off') return NextResponse.json({ ok: true, off: true, why: 'SPAM_CHECK=off' })
   const p = req.nextUrl.searchParams
+  // Off stops the writing runs; an admin's dry run still reports, so the
+  // verdicts can be read before it is switched on.
+  const dry = p.get('dryRun') === '1' || p.get('dry') === '1'
+  if (process.env.SPAM_CHECK === 'off' && !(dry && !cron)) return NextResponse.json({ ok: true, off: true, why: 'SPAM_CHECK=off' })
   try {
     const r = await runSpamCheck({
-      dryRun: p.get('dryRun') === '1' || p.get('dry') === '1',
+      dryRun: dry,
       days: Number(p.get('days')) || 7,
       cap: Number(p.get('cap')) || 25,
       leadIds: (p.get('ids') || '').split(',').map((x) => x.trim()).filter(Boolean),
