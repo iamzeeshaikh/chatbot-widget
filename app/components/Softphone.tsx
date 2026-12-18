@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { attachSoftphone, setSoftphoneBusy, setSoftphoneReady } from '@/lib/softphonebus'
 import type { CallerCard } from '@/lib/callerid'
+import { DTMF_KEYS, dtmfFromKey, dtmfTrail, sendDtmf } from '@/lib/dtmf'
 
 // The dashboard, as a telephone.
 //
@@ -33,6 +34,8 @@ interface TwilioCall {
   disconnect(): void
   mute(m: boolean): void
   isMuted(): boolean
+  /** One or more keypad tones on the live call; the SDK plays the key sound itself. */
+  sendDigits(digits: string): void
   parameters: Record<string, string>
   customParameters?: Map<string, string>
   on(event: string, fn: (...args: unknown[]) => void): void
@@ -72,6 +75,13 @@ export default function Softphone() {
   // can never land on the next one.
   const cardSeq = useRef(0)
   const [muted, setMuted] = useState(false)
+  // The keypad on a call (lib/dtmf.ts): open or not, the keys pressed so far,
+  // and the sentence shown when a key could not be sent. It stays open for as
+  // long as the agent leaves it open, because a phone menu asks for a key more
+  // than once ("press 1 for sales ... press 3 for orders").
+  const [padOpen, setPadOpen] = useState(false)
+  const [pressed, setPressed] = useState('')
+  const [padMsg, setPadMsg] = useState('')
   // A calm line for the ordinary endings — "nobody answered" is not a fault,
   // and showing it in red made a working call look broken.
   const [notice, setNotice] = useState('')
@@ -104,6 +114,8 @@ export default function Softphone() {
     liveRef.current = false
     setSoftphoneBusy(false)
     setPhase('idle'); setMuted(false); setSeconds(0); setWho('')
+    setPadOpen(false); setPressed(''); setPadMsg('')
+    testRef.current = false
     cardSeq.current++; setCard(null); setCardState('idle')
     if (tone === 'notice') { setNotice(msg); setError('') }
     else if (msg) setError(msg)
@@ -142,6 +154,31 @@ export default function Softphone() {
     }
     return () => { delete w.zeeTestIncomingCall }
   }, [showCaller])
+
+  // Test hook for the on-call box: `window.zeeTestLiveCall()` shows it as if a
+  // call were live, with a stand-in call that only RECORDS the keys it is sent
+  // (returned by the hook), so the keypad can be checked without ringing
+  // anybody. Nothing leaves the browser and it never replaces a real call.
+  useEffect(() => {
+    const w = window as unknown as { zeeTestLiveCall?: (label?: string) => string[] | null }
+    w.zeeTestLiveCall = (label?: string) => {
+      if (callRef.current || testRef.current) return null
+      const sent: string[] = []
+      let m = false
+      testRef.current = true
+      callRef.current = {
+        accept() {}, reject() {}, disconnect() {}, on() {},
+        mute(v: boolean) { m = v }, isMuted: () => m,
+        sendDigits(d: string) { sent.push(d) },
+        parameters: {},
+      }
+      setError(''); setNotice('')
+      setWho(label || 'Test call')
+      setPhase('live'); setSeconds(0)
+      return sent
+    }
+    return () => { delete w.zeeTestLiveCall }
+  }, [])
 
   // Wire one call's lifecycle. Both directions share it — an accepted incoming
   // call and a connected outgoing one behave identically from here on.
@@ -418,6 +455,31 @@ export default function Softphone() {
     c.mute(next); setMuted(next)
   }
 
+  // One keypad key: the tone goes out on the call and the SDK plays the key
+  // sound in the agent's ear. Works the same on a call the agent placed and one
+  // they answered: both are the one call in callRef.
+  const pressKey = useCallback((key: string) => {
+    const problem = sendDtmf(callRef.current, key)
+    if (problem) { setPadMsg(problem); return }
+    setPadMsg(''); setPressed((p) => dtmfTrail(p, key))
+  }, [])
+  // Ringing counts as well as live: an automated menu often answers before the
+  // SDK reports the call as up, and its first question cannot wait for that.
+  const padLive = padOpen && (phase === 'live' || phase === 'ringing')
+  // Number keys typed on the keyboard while the keypad is open are tones too,
+  // but never while the agent is typing in a field (lib/dtmf.ts decides).
+  useEffect(() => {
+    if (!padLive) return
+    const onKey = (e: KeyboardEvent) => {
+      const d = dtmfFromKey(e, true)
+      if (!d) return
+      e.preventDefault(); e.stopPropagation()
+      pressKey(d)
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [padLive, pressKey])
+
   async function ringMyPhone() {
     const target = offerPhoneFallback
     if (!target || ringing) return
@@ -512,11 +574,39 @@ export default function Softphone() {
               className="flex-1 rounded-lg border border-gray-300 px-3 py-1.5 text-sm font-semibold text-gray-700 hover:bg-gray-100 disabled:opacity-50">
               {muted ? 'Unmute' : 'Mute'}
             </button>
+            {/* For a menu on the line ("press 1 for sales"): the dial pad that
+                placed the call closes when it connects, so the call box carries
+                its own keypad, and it stays open until the agent closes it. */}
+            <button onClick={() => { setPadOpen((v) => !v); setPadMsg('') }} disabled={phase === 'connecting'}
+              aria-expanded={padOpen} aria-controls="zee-call-keypad" data-testid="call-keypad-toggle"
+              title="Press a number during the call, for example on a phone menu"
+              className={`flex-1 rounded-lg border px-3 py-1.5 text-sm font-semibold hover:bg-gray-100 disabled:opacity-50 ${padOpen ? 'border-gray-700 bg-gray-100 text-gray-900' : 'border-gray-300 text-gray-700'}`}>
+              Keypad
+            </button>
             <button onClick={hangUp}
               className="flex-1 rounded-lg bg-red-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-red-700">
               Hang up
             </button>
           </div>
+          {padOpen && phase !== 'connecting' && (
+            <div id="zee-call-keypad" data-testid="call-keypad" className="mt-3 border-t border-gray-200 pt-3">
+              <p aria-live="polite" data-testid="call-keypad-pressed"
+                className="h-6 truncate text-center text-lg font-semibold tracking-widest tabular-nums text-gray-900">{pressed}</p>
+              <div className="mt-1 grid grid-cols-3 gap-2">
+                {DTMF_KEYS.map(([k, sub]) => (
+                  <button key={k} type="button" onClick={() => pressKey(k)}
+                    aria-label={k === '*' ? 'Star' : k === '#' ? 'Hash' : k}
+                    className="flex h-11 flex-col items-center justify-center rounded-xl border border-gray-300 bg-gray-50 text-gray-900 hover:bg-gray-100 active:bg-gray-200">
+                    <span className="text-lg font-semibold leading-none tabular-nums">{k}</span>
+                    {sub && <span className="mt-0.5 text-[9px] font-medium tracking-widest text-gray-500">{sub}</span>}
+                  </button>
+                ))}
+              </div>
+              {padMsg
+                ? <p role="alert" className="mt-2 text-center text-[11px] text-red-700">{padMsg}</p>
+                : <p className="mt-2 text-center text-[10px] text-gray-500">You can also type the numbers on your keyboard.</p>}
+            </div>
+          )}
         </>
       )}
     </div>
@@ -551,7 +641,7 @@ export function CallerDetails({ card, state }: { card: CallerCard | null; state:
           {/* The name itself is the popup's headline; this line only explains a missing one. */}
           {!lead?.name && (
             <p className="text-[12px] text-gray-500">
-              {lead ? (lead.placeholder ? 'Rang before, no name on the lead yet' : 'Existing customer, no name on file') : 'No lead with this number yet'}
+              {lead ? (lead.placeholder ? 'Phoned before, no name on the lead yet' : 'Existing customer, no name on file') : 'No lead with this number yet'}
             </p>
           )}
           {lead && (

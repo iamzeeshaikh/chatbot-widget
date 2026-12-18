@@ -9,7 +9,7 @@ import {
 } from '../lib/missedcallcore.ts'
 import { parseCall, type CallEntry } from '../lib/call.ts'
 import { collapseRevisions, parseCrmTask } from '../lib/tasks.ts'
-import { isCallLeadMessage, leadSource, MISSED_CALL_LEAD_MESSAGE, QUOTE_TAG, isLikelySpamQuote } from '../lib/quoteintake.ts'
+import { isCallLeadMessage, isOutboundCallLeadMessage, leadSource, MISSED_CALL_LEAD_MESSAGE, OUTBOUND_CALL_LEAD_MESSAGE, QUOTE_TAG, isLikelySpamQuote } from '../lib/quoteintake.ts'
 
 // ── Gate: packaging + ZeeDesk, never sports ────────────────────────────────
 assert.equal(missedCallsApply('packaging'), true)
@@ -37,6 +37,18 @@ const leadMsg = `${QUOTE_TAG}${MISSED_CALL_LEAD_MESSAGE}`
 assert.equal(isCallLeadMessage(leadMsg), true)
 assert.equal(leadSource(leadMsg), 'call')
 assert.equal(isLikelySpamQuote(MISSED_CALL_LEAD_MESSAGE, null), false)
+
+// A lead the dial pad made for a number an agent typed is a CALL too (it wore
+// the Quote badge until 19 Dec 2026 and the Overview's "Calls only" filter hid
+// it). Exactly the sentence app/api/calls/target writes.
+const dialled = `${QUOTE_TAG}${OUTBOUND_CALL_LEAD_MESSAGE}stevehayes@shopcardboardboxes.com dialled this number from the dial pad. This record was created for the call — nothing is known about where the number came from.`
+assert.equal(leadSource(dialled), 'call')
+assert.equal(isCallLeadMessage(dialled), true)
+assert.equal(isOutboundCallLeadMessage(dialled), true)
+assert.equal(isOutboundCallLeadMessage(leadMsg), false)
+// Only with the tag: a chat visitor typing the words is still a chat.
+assert.equal(leadSource('Outbound call: hello'), 'chat')
+assert.equal(isLikelySpamQuote(dialled.slice(QUOTE_TAG.length), null), false)
 
 // ── Callback task: deterministic id → retries collapse into ONE task ───────
 assert.equal(callbackTaskId('CA123'), 't_call_CA123')

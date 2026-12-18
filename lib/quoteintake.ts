@@ -65,12 +65,28 @@ export const VOICEMAIL_LEAD_MESSAGE = 'Voicemail — the caller left a message o
  *  packaging + ZeeDesk only). Still a 'call' lead for the source badge. */
 export const MISSED_CALL_LEAD_MESSAGE = 'Missed call — the caller rang the phone line, nobody answered and no message was left. Please call back.'
 
-const CALL_LEAD_OPENINGS = [CALL_LEAD_MESSAGE, WHATSAPP_CALL_LEAD_MESSAGE, VOICEMAIL_LEAD_MESSAGE, MISSED_CALL_LEAD_MESSAGE]
+/** A lead the dial pad created for a number an agent typed and rang
+ *  (app/api/calls/target). The writer appends who dialled and why the record
+ *  exists. Until 19 Dec 2026 this opening was missing from the list below, so
+ *  every dialled number's lead wore the Quote badge in the Overview and the
+ *  "Calls only" filter left it out: agents read that as "the numbers we dial
+ *  do not show". */
+export const OUTBOUND_CALL_LEAD_MESSAGE = 'Outbound call: '
+
+const CALL_LEAD_OPENINGS = [CALL_LEAD_MESSAGE, WHATSAPP_CALL_LEAD_MESSAGE, VOICEMAIL_LEAD_MESSAGE, MISSED_CALL_LEAD_MESSAGE, OUTBOUND_CALL_LEAD_MESSAGE]
 
 export function isCallLeadMessage(message: string | null | undefined): boolean {
   if (!isQuoteLeadMessage(message)) return false
   const body = message!.slice(QUOTE_TAG.length)
   return CALL_LEAD_OPENINGS.some((opening) => body.startsWith(opening))
+}
+
+/** A call lead the AGENT started from the dial pad, not a customer ringing in.
+ *  Still a 'call' for the badge and the type filter; the record only needs it
+ *  to say "created for an outgoing call" instead of "Phone call received". */
+export function isOutboundCallLeadMessage(message: string | null | undefined): boolean {
+  if (!isQuoteLeadMessage(message)) return false
+  return message!.slice(QUOTE_TAG.length).startsWith(OUTBOUND_CALL_LEAD_MESSAGE)
 }
 
 /** The opening line of a lead created by an inbound WhatsApp MESSAGE. Written

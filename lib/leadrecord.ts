@@ -18,7 +18,7 @@ import { LEAD_STATUS_ROLE, parseLeadStatus } from './leadstatus'
 import { ASSIGNMENT_ROLE } from './assignment'
 import { REPLY_AUTHOR_ROLE, parseReplyAuthor } from './replyauthor'
 import { parseAttachment, type AttachmentInfo } from './attachment'
-import { isQuoteSessionId, quoteSessionId, stripQuoteTag, isCheckoutLeadMessage, isQuoteLeadMessage, leadSource } from './quoteintake'
+import { isQuoteSessionId, quoteSessionId, stripQuoteTag, isCheckoutLeadMessage, isQuoteLeadMessage, leadSource, isOutboundCallLeadMessage } from './quoteintake'
 import { canSeeAllLeads, visibleToMember } from './teamlead'
 import { isOwnLeadsOnly, ownedSessions } from './ownleads'
 import { getAssignment } from './assignment'
@@ -640,6 +640,8 @@ export async function loadLeadRecord(member: Member, id: string): Promise<LeadRe
     group: 'system',
     actor: kind === 'chat' ? 'Visitor' : 'Inbox',
     title: kind === 'checkout' ? 'Checkout order received'
+      // A dial-pad lead is a call too, but nobody rang in: the agent did.
+      : kind === 'call' && isOutboundCallLeadMessage(lead?.message) ? 'Created for an outgoing call from the dial pad'
       : kind === 'call' ? 'Phone call received'
       : kind === 'whatsapp' ? 'WhatsApp message received'
       : kind === 'quote' ? 'Quote request received'

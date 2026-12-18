@@ -3,6 +3,7 @@ import { getMember } from '@/lib/auth'
 import { hasFeature } from '@/lib/workspaces'
 import { dialable } from '@/lib/identity'
 import { findLeadByPhone, leadForCaller } from '@/lib/inbound'
+import { OUTBOUND_CALL_LEAD_MESSAGE } from '@/lib/quoteintake'
 import { setAssignment } from '@/lib/assignment'
 import { resolveLeadSite, guardLeadAccess } from '@/lib/leadrecord'
 
@@ -57,7 +58,9 @@ export async function POST(req: NextRequest) {
   // whether it was a business card, a returned missed call or a referral.
   const made = await leadForCaller(
     number, member.workspace,
-    `Outbound call: ${member.email} dialled this number from the dial pad. This record was created for the call — nothing is known about where the number came from.`,
+    // The opening comes from lib/quoteintake.ts, which reads it back to badge
+    // the lead as a Call in the Overview; the two can only change together.
+    `${OUTBOUND_CALL_LEAD_MESSAGE}${member.email} dialled this number from the dial pad. This record was created for the call — nothing is known about where the number came from.`,
   )
   if (!made) return NextResponse.json({ error: 'That number cannot be called.' }, { status: 400 })
 
