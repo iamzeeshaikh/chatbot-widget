@@ -8,6 +8,7 @@ import { getBlockedIps } from '@/lib/blocklist'
 import { isClosingMessage } from '@/lib/closing'
 import { classifyVisitors } from '@/lib/botua'
 import { historyWindow } from '@/lib/visitwindow'
+import { shared } from '@/lib/sharedcache'
 
 export const dynamic = 'force-dynamic'
 
@@ -19,6 +20,7 @@ export const dynamic = 'force-dynamic'
 const HISTORY_DAYS = 7
 const MAX_VISITOR_ROWS = 10000
 const MAX_CHAT_ROWS = 20000
+const HISTORY_SHARED_MS = 10_000
 
 export async function GET(req: NextRequest) {
   const member = await getMember(req)
@@ -38,7 +40,7 @@ export async function GET(req: NextRequest) {
   let endISO: string | null = null
   if (win) { startISO = win.from; endISO = win.to }
 
-  const [visRows, chatRows, sitesRes] = await Promise.all([
+  const readAll = () => Promise.all([
     fetchAllPages<{
       session_id: string; site_id: string; page_url: string | null; user_agent: string | null
       device_type: string | null; browser: string | null; os: string | null
@@ -59,6 +61,14 @@ export async function GET(req: NextRequest) {
       MAX_CHAT_ROWS),
     supabase.from('sites').select('site_id, name, primary_color'),
   ])
+  // Packaging + ZeeDesk (18 Dec 2026, lib/sharedcache.ts): each open Visitors
+  // history re-reads up to 30,000 rows every 30 s. Members with the same sites
+  // and the same days now share one read per server instance for 10 s; the
+  // list was already a 30 s refresh, and the live list beside it is separate.
+  // The rows are only read below (a copy is built per visitor). Sports: as before.
+  const [visRows, chatRows, sitesRes] = split
+    ? await shared(`visitors-history:${member.workspace}:${[...allowed].sort().join(',')}:${win ? `${win.fromDay}..${win.toDay}` : 'last7'}`, HISTORY_SHARED_MS, readAll)
+    : await readAll()
 
   const blockedIps = await getBlockedIps(member.workspace)
   const stamped = visRows.map((v) => ({ v, ms: new Date(asUtcIso(v.created_at) ?? v.created_at).getTime() }))

@@ -4,8 +4,12 @@ import { getMember, siteScope } from '@/lib/auth'
 import { isOwnLeadsOnly, ownLeadsRefusal } from '@/lib/ownleads'
 import { unpackVisitor, LIVE_MAX_ON_SITE_MS, asUtcIso } from '@/lib/visitor'
 import { filterLiveFlood } from '@/lib/botfilter'
+import { shared } from '@/lib/sharedcache'
 
 export const dynamic = 'force-dynamic'
+
+/** How long one instance answers every packaging/ZeeDesk member from one read. */
+const LIVE_SHARED_MS = 2000
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -34,7 +38,7 @@ export async function GET(req: NextRequest) {
   // "active now" row from opening yesterday's conversation.
   const maxOnSiteStart = new Date(Date.now() - LIVE_MAX_ON_SITE_MS).toISOString()
 
-  const [visitorsRes, sitesRes] = await Promise.all([
+  const read = () => Promise.all([
     supabase
       .from('active_visitors')
       .select('*')
@@ -44,6 +48,15 @@ export async function GET(req: NextRequest) {
       .order('last_seen', { ascending: false }),
     supabase.from('sites').select('site_id, name, primary_color'),
   ])
+  // Packaging + ZeeDesk (18 Dec 2026, lib/sharedcache.ts): the same two reads
+  // for every member, asked every 5 s by each open dashboard. One read per
+  // server instance per 2 s now (concurrent asks share the read in flight), so
+  // a new visitor shows at most 2 s later than before. The rows are narrowed to
+  // the member's sites below without being changed. Sports reads per request,
+  // as before.
+  const [visitorsRes, sitesRes] = member.workspace === 'sports'
+    ? await read()
+    : await shared('visitor-active', LIVE_SHARED_MS, read)
 
   // Dedupe by session_id (keep the most recent row) so a session can never
   // appear twice, even if stale duplicate rows exist. Rows are already ordered
