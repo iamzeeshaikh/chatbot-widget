@@ -1,0 +1,25 @@
+// Site cards' All time / Monthly / Daily view. Run: npm run test:periodview
+import assert from 'node:assert/strict'
+import { shiftDay, shiftMonth, monthEnd, periodRange, inPeriod, periodLabel } from '../lib/periodview.ts'
+
+assert.equal(shiftDay('2026-12-01', -1), '2026-11-30')
+assert.equal(shiftDay('2026-12-31', 1), '2027-01-01')
+assert.equal(shiftDay('2024-02-28', 1), '2024-02-29')
+assert.equal(shiftMonth('2026-01', -1), '2025-12')
+assert.equal(shiftMonth('2026-12', 1), '2027-01')
+assert.equal(monthEnd('2026-02'), '2026-02-28')
+assert.equal(monthEnd('2024-02'), '2024-02-29')
+assert.equal(monthEnd('2026-12'), '2026-12-31')
+assert.deepEqual(periodRange('day', '2026-12-18'), { from: '2026-12-18', to: '2026-12-18' })
+assert.deepEqual(periodRange('month', '2026-11'), { from: '2026-11-01', to: '2026-11-30' })
+assert.equal(periodRange('all', ''), null)
+assert.equal(inPeriod('2026-11-30', 'month', '2026-11'), true)
+assert.equal(inPeriod('2026-12-01', 'month', '2026-11'), false)
+assert.equal(inPeriod('2026-12-18', 'day', '2026-12-18'), true)
+assert.equal(inPeriod('2026-12-17', 'day', '2026-12-18'), false)
+assert.equal(inPeriod('', 'day', '2026-12-18'), false)
+assert.equal(inPeriod('2020-01-01', 'all', ''), true)
+assert.equal(periodLabel('day', '2026-12-18'), 'Fri 18 Dec')
+assert.equal(periodLabel('month', '2026-12'), 'December 2026')
+assert.equal(periodLabel('all', ''), 'all time')
+console.log('periodview: all assertions passed')

@@ -7,7 +7,7 @@
 // and /api/admin/leads-list. Nothing here decides whose data is shown.
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowUpRight, Eye, MessageSquare, Contact, Radio } from 'lucide-react'
+import { ArrowUpRight, Eye, MessageSquare, Contact, Radio, ChevronLeft, ChevronRight } from 'lucide-react'
 import { SITE_DOMAINS } from '@/lib/sitedomains'
 import { timeAgo, pktDayKey, pktDayKeyOffset } from '@/lib/datetime'
 import { hasFeature } from '@/lib/workspaces'
@@ -15,6 +15,7 @@ import { PageHead, Chip, Empty, type ZdScreenProps } from '../ui'
 import TrafficChart from '../TrafficChart'
 import LeadsList, { type LeadsPreset } from '../LeadsList'
 import AskBox from '../AskBox'
+import { shiftDay, shiftMonth, periodRange, inPeriod, periodLabel, type PeriodView } from '@/lib/periodview'
 
 interface Site { site_id: string; name: string; primary_color: string | null }
 interface Visit { session_id: string; site_id: string; created_at: string; last_seen: string; has_chat?: boolean }
@@ -44,6 +45,9 @@ export default function Dashboard({ me, openLead, openChat, waiting, goTo, openL
   // site cards of the other dashboard do; the Leads screen is one link away.
   const [table, setTable] = useState<{ n: number; preset: LeadsPreset }>({ n: 0, preset: {} })
   const tableRef = useRef<HTMLDivElement>(null)
+  // The website cards' lead count: All time / Monthly / Daily (18 Dec 2026).
+  // Clicking a card's count opens the table below on that site AND period.
+  const [period, setPeriod] = useState<{ view: PeriodView; key: string }>({ view: 'all', key: '' })
   const showLeads = (preset: LeadsPreset) => {
     setTable((t) => ({ n: t.n + 1, preset }))
     setTimeout(() => tableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 0)
@@ -83,10 +87,11 @@ export default function Dashboard({ me, openLead, openChat, waiting, goTo, openL
         leads7: l.filter((x) => now > 0 && now - new Date(x.created_at).getTime() < 7 * DAY).length,
         leadsToday: l.filter((x) => !!days[6] && pktDayKey(x.created_at) === days[6]).length,
         leadsAll: l.length,
+        leadsPeriod: l.filter((x) => inPeriod(pktDayKey(x.created_at), period.view, period.key)).length,
         last,
       }
     }).sort((a, b) => b.live - a.live || b.visitors7 - a.visitors7)
-  }, [sites, visits, live, leads, days, me.sites, now])
+  }, [sites, visits, live, leads, days, me.sites, now, period])
 
   const today = days[6] ?? ''
   // Monday of this week, the same start the Leads screen's "This week" uses.
@@ -163,10 +168,38 @@ export default function Dashboard({ me, openLead, openChat, waiting, goTo, openL
         </div>
 
         <section aria-label="Websites">
-          <h2 className="mb-3 text-[13px] font-semibold uppercase tracking-wide text-[#68737d]">Your websites</h2>
+          <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2">
+            <h2 className="text-[13px] font-semibold uppercase tracking-wide text-[#68737d]">Your websites</h2>
+            {today && (
+              <span className="ml-auto inline-flex flex-wrap items-center gap-1.5 text-[12px] text-[#49545c]" data-sites-period={period.view}>
+                <span className="mr-1"><b className="tabular-nums text-[#2f3941]">{rows.reduce((n, r) => n + r.leadsPeriod, 0)}</b> lead{rows.reduce((n, r) => n + r.leadsPeriod, 0) === 1 ? '' : 's'} · {periodLabel(period.view, period.key)}</span>
+                <span className="inline-flex overflow-hidden rounded-md border border-[#d8dcde]" role="group" aria-label="Leads period">
+                  {(['all', 'month', 'day'] as const).map((v) => (
+                    <button key={v} type="button" aria-pressed={period.view === v}
+                      onClick={() => setPeriod({ view: v, key: v === 'month' ? (period.view === 'month' ? period.key : today.slice(0, 7)) : v === 'day' ? (period.view === 'day' ? period.key : today) : '' })}
+                      className={`px-2.5 py-1 text-[12px] ${period.view === v ? 'bg-[#1f73b7] text-white' : 'bg-white text-[#2f3941] hover:bg-[#f8f9f9]'}`}>
+                      {v === 'all' ? 'All time' : v === 'month' ? 'Monthly' : 'Daily'}
+                    </button>
+                  ))}
+                </span>
+                {period.view !== 'all' && (<>
+                  <button type="button" aria-label={period.view === 'day' ? 'Previous day' : 'Previous month'} title={period.view === 'day' ? 'Previous day' : 'Previous month'}
+                    onClick={() => setPeriod({ view: period.view, key: period.view === 'day' ? shiftDay(period.key, -1) : shiftMonth(period.key, -1) })}
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[#d8dcde] bg-white hover:bg-[#f8f9f9]"><ChevronLeft size={14} aria-hidden /></button>
+                  {period.view === 'day'
+                    ? <input type="date" value={period.key} max={today} onChange={(e) => e.target.value && setPeriod({ view: 'day', key: e.target.value })} aria-label="Day" className="h-7 rounded-md border border-[#d8dcde] bg-white px-2 text-[12px]" />
+                    : <input type="month" value={period.key} max={today.slice(0, 7)} onChange={(e) => e.target.value && setPeriod({ view: 'month', key: e.target.value })} aria-label="Month" className="h-7 rounded-md border border-[#d8dcde] bg-white px-2 text-[12px]" />}
+                  <button type="button" aria-label={period.view === 'day' ? 'Next day' : 'Next month'} title={period.view === 'day' ? 'Next day' : 'Next month'}
+                    disabled={period.view === 'day' ? period.key >= today : period.key >= today.slice(0, 7)}
+                    onClick={() => setPeriod({ view: period.view, key: period.view === 'day' ? shiftDay(period.key, 1) : shiftMonth(period.key, 1) })}
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-[#d8dcde] bg-white hover:bg-[#f8f9f9] disabled:opacity-40"><ChevronRight size={14} aria-hidden /></button>
+                </>)}
+              </span>
+            )}
+          </div>
           {sites === null ? <p className="text-[13px] text-[#68737d]">Loading…</p> : rows.length === 0 ? <Empty text="No websites are set up for this team yet." /> : (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
-              {rows.map((r) => <SiteCard key={r.site.site_id} r={r} now={now} loading={visits === null} openLeads={showLeads} goTo={goTo} />)}
+              {rows.map((r) => <SiteCard key={r.site.site_id} r={r} now={now} loading={visits === null} openLeads={showLeads} goTo={goTo} period={period} />)}
             </div>
           )}
         </section>
@@ -200,9 +233,10 @@ function SiteMark({ siteId, color }: { siteId: string; color: string }) {
     className="h-7 w-7 shrink-0 rounded-md border border-[#e9ebed] bg-white object-contain p-0.5" />
 }
 
-type Row = { site: Site; domain: string; visitors7: number; today: number; perDay: number[]; chats7: number; live: number; leads7: number; leadsToday: number; leadsAll: number; last: number }
+type Row = { site: Site; domain: string; visitors7: number; today: number; perDay: number[]; chats7: number; live: number; leads7: number; leadsToday: number; leadsAll: number; leadsPeriod: number; last: number }
 
-function SiteCard({ r, now, loading, openLeads, goTo }: { r: Row; now: number; loading: boolean; openLeads: (preset: LeadsPreset) => void; goTo: (section: 'chats' | 'visitors' | 'leads') => void }) {
+function SiteCard({ r, now, loading, openLeads, goTo, period }: { r: Row; now: number; loading: boolean; openLeads: (preset: LeadsPreset) => void; goTo: (section: 'chats' | 'visitors' | 'leads') => void; period: { view: PeriodView; key: string } }) {
+  const range = periodRange(period.view, period.key)
   const max = Math.max(1, ...r.perDay)
   const quiet = loading ? 'loading' : r.last === 0 ? 'none' : now - r.last > DAY ? 'quiet' : 'ok'
   return (
@@ -230,9 +264,11 @@ function SiteCard({ r, now, loading, openLeads, goTo }: { r: Row; now: number; l
         <Fig label="Leads 7d" value={r.leads7} strong={r.leads7 > 0} />
       </dl>
       <p className="text-[12px] text-[#87929d]">{loading ? 'Loading visits…' : r.last ? `Last visit ${timeAgo(new Date(r.last).toISOString())}` : 'No visit in 7 days'}{r.chats7 ? ` · ${r.chats7} chat${r.chats7 === 1 ? '' : 's'}` : ''}</p>
-      <button type="button" onClick={() => openLeads({ site: r.site.site_id })} title={`Show ${r.site.name}'s leads in the table below`}
+      <button type="button" onClick={() => openLeads(range ? { site: r.site.site_id, date: 'custom', from: range.from, to: range.to } : { site: r.site.site_id })} title={`Show ${r.site.name}'s leads${range ? ` for ${periodLabel(period.view, period.key)}` : ''} in the table below`}
         className="-mt-1 self-start text-[12px] font-medium text-[#1f73b7] hover:text-[#144a75] outline-none focus-visible:underline">
-        {r.leadsAll.toLocaleString()} lead{r.leadsAll === 1 ? '' : 's'}{r.leadsToday ? ` · ${r.leadsToday} today` : ''}
+        {range
+          ? <>{r.leadsPeriod.toLocaleString()} lead{r.leadsPeriod === 1 ? '' : 's'} · {periodLabel(period.view, period.key)}</>
+          : <>{r.leadsAll.toLocaleString()} lead{r.leadsAll === 1 ? '' : 's'}{r.leadsToday ? ` · ${r.leadsToday} today` : ''}</>}
       </button>
     </article>
   )

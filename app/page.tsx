@@ -37,6 +37,7 @@ import LostReasonDialog from '@/app/components/LostReasonPicker'
 import AskOps from '@/app/components/AskOps'
 import NavGroup, { type NavGroupItem } from '@/app/components/NavGroup'
 import { ringOnce, countKey, visitorIdsOf } from '@/lib/chimegate'
+import { shiftDay, shiftMonth as shiftPeriodMonth, monthEnd, periodRange, inPeriod, periodLabel, type PeriodView } from '@/lib/periodview'
 
 const SITE_URLS: Record<string, string> = {
   texasfootball: 'texasfootballuniforms.com',
@@ -2640,6 +2641,28 @@ export default function Dashboard() {
   const countedLeads = roleLeads.filter((l) => !l.notALead)
   const todayLeads = countedLeads.filter((l) => inDateRange(l.created_at, 'today')).length
   const thisWeekLeads = countedLeads.filter((l) => inDateRange(l.created_at, 'week')).length
+  // Site cards: All time / Monthly / Daily (packaging + ZeeDesk, 18 Dec 2026,
+  // from WizPack). It IS the table's date filter (a one-day or one-month custom
+  // range), so the cards and the rows below always agree. Sports keeps its
+  // all-time cards unchanged.
+  const sitesPeriodOn = workspace !== 'sports'
+  const sitesDay = overviewLeadDate === 'today' ? todayStr
+    : overviewLeadDate === 'yesterday' ? yesterdayStr
+    : (overviewLeadDate === 'custom' && overviewLeadFrom && overviewLeadFrom === overviewLeadTo) ? overviewLeadFrom : ''
+  const sitesMonth = overviewLeadDate === 'month' ? todayStr.slice(0, 7)
+    : (overviewLeadDate === 'custom' && /^\d{4}-\d{2}-01$/.test(overviewLeadFrom) && overviewLeadTo === monthEnd(overviewLeadFrom.slice(0, 7))) ? overviewLeadFrom.slice(0, 7) : ''
+  const pickSitesPeriod = (view: PeriodView, key: string) => {
+    const r = periodRange(view, key)
+    if (!r) setOverviewLeadDate('all')
+    else { setOverviewLeadDate('custom'); setOverviewLeadFrom(r.from); setOverviewLeadTo(r.to) }
+    setOverviewLeadPage(0)
+  }
+  const sitesView: PeriodView | 'other' = sitesDay ? 'day' : sitesMonth ? 'month' : overviewLeadDate === 'all' ? 'all' : 'other'
+  const sitesPeriodLeads = !sitesPeriodOn ? countedLeads
+    : sitesView === 'other' ? countedLeads.filter((l) => inDateRange(l.created_at, overviewLeadDate))
+    : sitesView === 'all' ? countedLeads
+    : countedLeads.filter((l) => inPeriod(pktDateStr(l.created_at), sitesView, sitesDay || sitesMonth))
+  const sitesPeriodLabel = sitesView === 'other' ? 'the chosen dates' : periodLabel(sitesView, sitesDay || sitesMonth)
 
   // Recent Leads table: site chip (from "Leads by Site") + date range, combined.
   // A "Missed — reply now" lead stays in whatever date range is picked: its
@@ -3300,14 +3323,42 @@ export default function Dashboard() {
 
               {/* Site cards */}
               <div ref={configuredSitesRef} className="mb-6 scroll-mt-4">
-                <h2 className="text-sm font-semibold text-gray-900 mb-3">Configured Sites</h2>
+                {!sitesPeriodOn ? <h2 className="text-sm font-semibold text-gray-900 mb-3">Configured Sites</h2> : (
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-2 mb-3">
+                    <h2 className="text-sm font-semibold text-gray-900">Configured Sites</h2>
+                    <span className="ml-auto inline-flex flex-wrap items-center gap-1.5 text-xs text-gray-700" data-sites-period={sitesView}>
+                      <span className="mr-1"><b className="tabular-nums">{sitesPeriodLeads.length}</b> lead{sitesPeriodLeads.length !== 1 ? 's' : ''} · {sitesPeriodLabel}</span>
+                      <span className="inline-flex rounded-md border border-gray-300 overflow-hidden" role="group" aria-label="Leads period">
+                        {(['all', 'month', 'day'] as const).map((v) => (
+                          <button key={v} type="button" aria-pressed={sitesView === v}
+                            onClick={() => pickSitesPeriod(v, v === 'month' ? (sitesMonth || todayStr.slice(0, 7)) : v === 'day' ? (sitesDay || todayStr) : '')}
+                            className={`px-2.5 py-1 text-xs ${sitesView === v ? 'bg-blue-600 text-white' : 'bg-white text-gray-700 hover:bg-gray-100'}`}>
+                            {v === 'all' ? 'All time' : v === 'month' ? 'Monthly' : 'Daily'}
+                          </button>
+                        ))}
+                      </span>
+                      {(sitesView === 'day' || sitesView === 'month') && (<>
+                        <button type="button" onClick={() => sitesDay ? pickSitesPeriod('day', shiftDay(sitesDay, -1)) : pickSitesPeriod('month', shiftPeriodMonth(sitesMonth, -1))}
+                          title={sitesDay ? 'Previous day' : 'Previous month'} aria-label={sitesDay ? 'Previous day' : 'Previous month'}
+                          className="h-7 w-7 rounded-md border border-gray-300 bg-white text-gray-700 hover:bg-gray-100 inline-flex items-center justify-center"><ChevronLeft size={14} aria-hidden /></button>
+                        {sitesDay
+                          ? <input type="date" value={sitesDay} max={todayStr} onChange={(e) => e.target.value && pickSitesPeriod('day', e.target.value)} aria-label="Day" className="h-7 rounded-md border border-gray-300 bg-white px-2 text-xs text-gray-700" />
+                          : <input type="month" value={sitesMonth} max={todayStr.slice(0, 7)} onChange={(e) => e.target.value && pickSitesPeriod('month', e.target.value)} aria-label="Month" className="h-7 rounded-md border border-gray-300 bg-white px-2 text-xs text-gray-700" />}
+                        <button type="button" disabled={sitesDay ? sitesDay >= todayStr : sitesMonth >= todayStr.slice(0, 7)}
+                          onClick={() => sitesDay ? pickSitesPeriod('day', shiftDay(sitesDay, 1)) : pickSitesPeriod('month', shiftPeriodMonth(sitesMonth, 1))}
+                          title={sitesDay ? 'Next day' : 'Next month'} aria-label={sitesDay ? 'Next day' : 'Next month'}
+                          className="h-7 w-7 rounded-md border border-gray-300 bg-white text-gray-700 hover:bg-gray-100 disabled:opacity-40 inline-flex items-center justify-center"><ChevronRight size={14} aria-hidden /></button>
+                      </>)}
+                    </span>
+                  </div>
+                )}
                 <div className="grid gap-3" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))' }}>
                   {roleSites.map((site) => {
                     const accent = SITE_ACCENT[site.site_id] ?? site.primary_color
                     const url = siteUrl(site.site_id)
                     // Counted off the same rows the table shows, so the number
                     // on the card is exactly what clicking it produces.
-                    const count = countedLeads.filter((l) => l.site_id === site.site_id).length
+                    const count = sitesPeriodLeads.filter((l) => l.site_id === site.site_id).length
                     const picked = overviewLeadSite === site.site_id
                     // The whole card is the filter. It is a div with a button
                     // role rather than a <button> because the domain link lives
@@ -3319,7 +3370,9 @@ export default function Dashboard() {
                       // agree — a card reading "23 leads" that lands you on a
                       // list of 2 because a date filter was still on is the
                       // same broken promise the stat tiles used to make.
-                      setOverviewLeadDate('all')
+                      // A picked day or month stays on (packaging + ZeeDesk),
+                      // so "3 leads" on the card is 3 rows below.
+                      if (!sitesPeriodOn || sitesView === 'all' || sitesView === 'other') setOverviewLeadDate('all')
                       setOverviewLeadType('all')
                       setOverviewLeadAgent('')
                       setOverviewLeadPage(0)
