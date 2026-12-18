@@ -31,6 +31,7 @@
     "test:chatshape": "node --import ./scripts/ts-resolve.mjs scripts/chatshape.test.ts",
     "test:greetings": "node --import ./scripts/ts-resolve.mjs scripts/greetings.test.ts",
     "test:botmistake": "node --import ./scripts/ts-resolve.mjs scripts/botmistake.test.ts",
+    "test:spamcheck": "node --import ./scripts/ts-resolve.mjs scripts/spamcheck.test.ts",
     "test:wastatus": "node --import ./scripts/ts-resolve.mjs scripts/wastatus.test.ts",
     "test:nothinghidden": "node --import ./scripts/ts-resolve.mjs scripts/nothinghidden.test.ts"
   },

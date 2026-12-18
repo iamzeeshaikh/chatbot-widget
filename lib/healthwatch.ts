@@ -22,6 +22,7 @@
 // An alert is claimed in the ledger before it is sent, and not repeated for the
 // same problem for six hours.
 
+import { SPAM_CHECK_SITES } from './spamcheckcore'
 import { supabase, fetchAllPages } from './supabase'
 import { REMINDER_SITE } from './reminders'
 import { CRM_EMAIL_ROLE } from './crmemail'
@@ -321,6 +322,25 @@ async function inspect(now: number): Promise<Problem[]> {
             : `No review of the ${team} website chats in the last 30 hours (it runs at 2:30 AM). Check the cron /api/crm/bot-learn?part=chat.`,
         })
       }
+    }
+  } catch { /* the next run reads again */ }
+  // The 10-minute spam check (lib/spamcheck.ts) leaves a ledger row for every
+  // lead it reads. Leads arrived (2 to 24 hours ago) but no row in a day = it
+  // stopped, or the model is refusing every call.
+  if (now >= Date.parse('2026-12-19T00:30:00Z')) try {
+    const [{ count: arrived }, { count: read }] = await Promise.all([
+      supabase.from('leads').select('id', { count: 'exact', head: true }).in('site_id', SPAM_CHECK_SITES)
+        .gte('created_at', new Date(now - 24 * HOUR).toISOString()).lte('created_at', new Date(now - 2 * HOUR).toISOString()),
+      supabase.from('chat_logs').select('id', { count: 'exact', head: true })
+        .eq('site_id', REMINDER_SITE).eq('session_id', 'zeeops-spam-check').eq('role', 'crm_spam_check')
+        .gte('created_at', new Date(now - 26 * HOUR).toISOString()),
+    ])
+    if ((arrived ?? 0) >= 3 && (read ?? 0) === 0) {
+      problems.push({
+        key: 'spamcheck',
+        title: 'The spam check has stopped',
+        body: `${arrived} leads arrived in the last day and the 10-minute spam check read none of them. Scams and pitches are not being marked. Check the cron /api/crm/spam-check and the Claude key.`,
+      })
     }
   } catch { /* the next run reads again */ }
   return problems
