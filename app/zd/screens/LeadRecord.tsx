@@ -26,7 +26,7 @@ import {
   DEFAULT_DUE_TIME, MAX_TASK_TITLE, TASK_TYPES, TASK_TYPE_LABEL, defaultDueDate, taskBucket,
   type CrmTaskEntry, type TaskType,
 } from '@/lib/tasks'
-import { LOST_REASONS, MAX_LOST_NOTE, type LostReason } from '@/lib/lostreasons'
+import { LOST_REASONS, MAX_LOST_NOTE, orderDetails, type LostReason } from '@/lib/lostreasons'
 import { isImageMime } from '@/lib/attachment'
 import {
   MAX_EMAIL_ATTACHMENT_BYTES, MAX_EMAIL_ATTACHMENTS, MAX_EMAIL_ATTACHMENTS_TOTAL, humanSize, isRetryableSkip,
@@ -41,6 +41,8 @@ import {
 import LeadInvoices, { CopyBtn } from './LeadInvoices'
 import LeadQuote from './LeadQuote'
 import RichEditor from '../RichEditor'
+import EmailTemplates from '../EmailTemplates'
+import { fillTemplate, firstNameOf, unfilledVars, type EmailTemplate } from '@/lib/emailtemplates'
 import WaTemplates from '../WaTemplates'
 import WaAssistant from '../WaAssistant'
 import { LeadTierControl } from '../LeadTier'
@@ -771,6 +773,7 @@ function RecordView({ me, openLead, openChat, id, onBack }: ZdScreenProps & { id
             {emailMounted && (
               <div id="zd-panel-email" role="tabpanel" aria-labelledby="zd-tab-email" hidden={tab !== 'email'} className="px-5 pb-3 pt-2">
                 <EmailBox leadId={record.id} leadEmail={record.contact.email} siteId={record.siteId} siteName={record.siteName}
+                  leadName={record.contact.name} product={record.quoteMessage ? orderDetails(record.quoteMessage).product : ''}
                   contactsHidden={!!record.contactsHidden} recipientLocked={!!record.recipientLocked} replyWarned={hasSentEmail}
                   aiHelp={canAsk} gmail={gmail} connectHref={connectHref} replyTo={replyTo} onCancelReply={() => setReplyTo(null)} onSent={emailSent} />
               </div>
@@ -1784,7 +1787,7 @@ function NoteBox({ onAdd }: { onAdd: (body: string) => Promise<void> }) {
 // and addresses the message itself for anyone who is not an admin. What is
 // typed is kept in this browser until the send succeeds.
 
-interface EmailDraft { from: string; to: string; cc: string; subject: string; body: string; html: string }
+interface EmailDraft { from: string; to: string; cc: string; bcc: string; subject: string; body: string; html: string }
 
 function readDraft(leadId: string): Partial<EmailDraft> {
   try {
@@ -1794,8 +1797,10 @@ function readDraft(leadId: string): Partial<EmailDraft> {
   } catch { return {} }
 }
 
-function EmailBox({ leadId, leadEmail, siteId, siteName, contactsHidden, recipientLocked, replyWarned, aiHelp, gmail, connectHref, replyTo, onCancelReply, onSent }: {
+function EmailBox({ leadId, leadEmail, leadName, product, siteId, siteName, contactsHidden, recipientLocked, replyWarned, aiHelp, gmail, connectHref, replyTo, onCancelReply, onSent }: {
   leadId: string; leadEmail: string; siteId: string; siteName: string; contactsHidden: boolean; recipientLocked: boolean
+  /** For a template's {first_name} and {product} (lib/emailtemplates.ts). */
+  leadName: string; product: string
   /** Offer the assistant's help with writing (the team's Ask feature). */
   aiHelp: boolean
   /** The history above already says replies cannot be read, so the box does not repeat it. */
@@ -1806,7 +1811,7 @@ function EmailBox({ leadId, leadEmail, siteId, siteName, contactsHidden, recipie
     const d = readDraft(leadId)
     const str = (v: unknown) => (typeof v === 'string' ? v : '')
     return {
-      from: str(d.from), cc: str(d.cc), body: str(d.body),
+      from: str(d.from), cc: str(d.cc), bcc: str(d.bcc), body: str(d.body),
       // A draft kept before the formatted box existed has only plain text.
       html: str(d.html) || (str(d.body) ? plainToHtml(str(d.body)) : ''),
       to: replyTo?.to || str(d.to) || leadEmail,
@@ -1814,6 +1819,7 @@ function EmailBox({ leadId, leadEmail, siteId, siteName, contactsHidden, recipie
     }
   })
   const [showCc, setShowCc] = useState(() => !!draft.cc.trim())
+  const [showBcc, setShowBcc] = useState(() => !!draft.bcc.trim())
   const [files, setFiles] = useState<Attached[]>([])
   const [sending, setSending] = useState(false)
   const [error, setError] = useState('')
@@ -1896,6 +1902,10 @@ function EmailBox({ leadId, leadEmail, siteId, siteName, contactsHidden, recipie
   if (!draft.subject.trim()) missing.push('a subject')
   if (!draft.body.trim()) missing.push('a message')
   if (files.some((f) => f.progress)) missing.push('the uploads to finish')
+  // A template placeholder with no value on this lead must be typed in by hand
+  // first, so no customer ever reads "{product}".
+  const leftOver = unfilledVars(`${draft.subject}\n${draft.body}`)
+  if (leftOver.length) missing.push(`${leftOver.join(', ')} replaced with the real details`)
   if (totalBytes > MAX_EMAIL_ATTACHMENTS_TOTAL) missing.push(`attachments under ${humanSize(MAX_EMAIL_ATTACHMENTS_TOTAL)} in total`)
   const canSend = missing.length === 0 && !sending
 
@@ -1904,7 +1914,7 @@ function EmailBox({ leadId, leadEmail, siteId, siteName, contactsHidden, recipie
     setError(''); setRetryable(false); setSentNote(''); setSending(true)
     try {
       const res = await fetch(`/api/leads/${encodeURIComponent(leadId)}/email`, postJson({
-        from, to: draft.to, cc: showCc && !contactsHidden ? draft.cc : '', subject: draft.subject, body: draft.body, html: draft.html,
+        from, to: draft.to, cc: showCc && !contactsHidden ? draft.cc : '', bcc: showBcc && !contactsHidden ? draft.bcc : '', subject: draft.subject, body: draft.body, html: draft.html,
         replyToGmailId: replyTo?.replyToGmailId,
         attachments: files.filter((f) => f.path).map((f) => ({ path: f.path, name: f.name, mime: f.mime, size: f.size })),
       }))
@@ -1917,8 +1927,8 @@ function EmailBox({ leadId, leadEmail, siteId, siteName, contactsHidden, recipie
       }
       // Only now is it safe to let go of what was typed.
       try { localStorage.removeItem(`zd-email-draft-${leadId}`) } catch { /* ignore */ }
-      setDraft((d) => ({ ...d, cc: '', subject: '', body: '', html: '' }))
-      setShowCc(false); setFiles([])
+      setDraft((d) => ({ ...d, cc: '', bcc: '', subject: '', body: '', html: '' }))
+      setShowCc(false); setShowBcc(false); setFiles([])
       setSentNote(typeof j.warning === 'string' && j.warning ? j.warning : 'Email sent.')
       onSent()
     } catch (e) {
@@ -1944,7 +1954,18 @@ function EmailBox({ leadId, leadEmail, siteId, siteName, contactsHidden, recipie
     )
   }
 
-  const toLocked = contactsHidden || recipientLocked
+  // The lead always gets it; a non-admin may add the customer's colleagues,
+  // people already on the conversation or company addresses beside them — the
+  // server (lib/recipients.ts) refuses anyone else by name.
+  const toLocked = contactsHidden
+  const alsoLead = draft.to.toLowerCase().split(/[,;\s<>]+/).includes(leadEmail.trim().toLowerCase())
+  function applyTemplate(t: EmailTemplate) {
+    if (draft.body.trim() && !window.confirm('Replace what you have written with this template?')) return
+    const vars = { first_name: firstNameOf(leadName), product: product.trim(), site: siteName, agent: sig?.who?.split(' · ')[0] ?? '' }
+    const body = fillTemplate(t.body, vars)
+    const subject = !replyTo && !draft.subject.trim() && t.subject ? fillTemplate(t.subject, vars) : draft.subject
+    set({ body, html: draftTextToHtml(body), subject })
+  }
   const ROW = 'flex items-center gap-2 px-2.5 min-h-9 border-b border-[#e9ebed]'
   const ROW_LABEL = 'w-14 shrink-0 text-[11px] font-semibold uppercase tracking-wide text-[#68737d]'
   const ROW_INPUT = 'flex-1 min-w-0 h-8 bg-transparent outline-none placeholder:text-[#87929d]'
@@ -1981,10 +2002,14 @@ function EmailBox({ leadId, leadEmail, siteId, siteName, contactsHidden, recipie
         <div className={ROW}>
           <label htmlFor="zd-mail-to" className={ROW_LABEL}>To</label>
           <input id="zd-mail-to" value={draft.to} readOnly={toLocked} onChange={(e) => set({ to: e.target.value })} className={`${ROW_INPUT} ${toLocked ? 'text-[#68737d]' : ''}`}
-            title={contactsHidden ? 'This address is hidden for your account. The message still goes to the customer.' : recipientLocked ? 'Your emails go to this lead. Ask an admin to email anyone else.' : undefined} />
+            title={contactsHidden ? 'This address is hidden for your account. The message still goes to the customer.' : recipientLocked ? 'This always goes to the lead. You can add the customer\u2019s colleagues, people already on this conversation, or company addresses, separated by commas.' : 'Separate several addresses with commas.'} />
           {toLocked && <Lock size={13} className="shrink-0 text-[#87929d]" aria-hidden />}
           {!showCc && !contactsHidden && <button type="button" onClick={() => setShowCc(true)} className={`${LINK} shrink-0 text-[12px]`}>Add Cc</button>}
+          {!showBcc && !contactsHidden && <button type="button" onClick={() => setShowBcc(true)} className={`${LINK} shrink-0 text-[12px]`}>Add Bcc</button>}
         </div>
+        {recipientLocked && !contactsHidden && leadEmail && !alsoLead && (
+          <p className="px-2.5 py-1 text-[11px] text-[#68737d] border-b border-[#e9ebed]">Also goes to {leadEmail}, this lead&rsquo;s address.</p>
+        )}
         {showCc && !contactsHidden && (
           <div className={ROW}>
             <label htmlFor="zd-mail-cc" className={ROW_LABEL}>Cc</label>
@@ -1992,10 +2017,18 @@ function EmailBox({ leadId, leadEmail, siteId, siteName, contactsHidden, recipie
             <button type="button" onClick={() => { setShowCc(false); set({ cc: '' }) }} className={ICON_BTN} aria-label="Remove Cc" title="Remove Cc"><X size={14} /></button>
           </div>
         )}
+        {showBcc && !contactsHidden && (
+          <div className={ROW}>
+            <label htmlFor="zd-mail-bcc" className={ROW_LABEL}>Bcc</label>
+            <input id="zd-mail-bcc" value={draft.bcc} placeholder={recipientLocked ? 'A company address, such as your own. The customer does not see it' : 'name@example.com. The customer does not see it'} onChange={(e) => set({ bcc: e.target.value })} className={ROW_INPUT} />
+            <button type="button" onClick={() => { setShowBcc(false); set({ bcc: '' }) }} className={ICON_BTN} aria-label="Remove Bcc" title="Remove Bcc"><X size={14} /></button>
+          </div>
+        )}
         <div className={ROW}>
           <label htmlFor="zd-mail-subject" className={ROW_LABEL}>Subject</label>
           <input id="zd-mail-subject" value={draft.subject} maxLength={300} required placeholder="What is this about?" onChange={(e) => set({ subject: e.target.value })} className={`${ROW_INPUT} font-medium`} />
         </div>
+        <div className="px-2.5 py-1.5 border-b border-[#e9ebed]"><EmailTemplates subject={draft.subject} body={draft.body} onUse={applyTemplate} /></div>
         {aiHelp && <AiHelp leadId={leadId} draftText={draft.body} onUse={(html, text) => set({ html, body: text })} />}
         <RichEditor html={draft.html} placeholder="Write your message. Your signature is added when it sends."
           onChange={(html, text) => set({ html, body: text })} onDropFiles={(f) => void addFiles(f)} onDragStateChange={setDragging} />
