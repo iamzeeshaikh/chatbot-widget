@@ -57,5 +57,5 @@ export function draftHtmlToText(html: string): string {
 
 /** Did the agent use any formatting, as opposed to only changing words? */
 export function hasFormatting(html: string): boolean {
-  return /<(b|strong|i|em|u|a)\b/i.test(String(html ?? ''))
+  return /<(b|strong|i|em|u|s|a|table)\b|<(span|div|p|li)\s+style=|<font\b/i.test(String(html ?? ''))
 }

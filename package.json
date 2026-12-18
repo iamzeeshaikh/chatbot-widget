@@ -45,7 +45,9 @@
     "test:taskfollow": "node --import ./scripts/ts-resolve.mjs scripts/taskfollow.test.ts",
     "test:recipients": "node --import ./scripts/ts-resolve.mjs scripts/recipients.test.ts",
     "test:emailtemplates": "node --import ./scripts/ts-resolve.mjs scripts/emailtemplates.test.ts",
-    "test:dtmf": "node --import ./scripts/ts-resolve.mjs scripts/dtmf.test.ts"
+    "test:dtmf": "node --import ./scripts/ts-resolve.mjs scripts/dtmf.test.ts",
+    "test:mailformat": "node --import ./scripts/ts-resolve.mjs scripts/mailformat.test.ts",
+    "test:pastehtml": "node --import ./scripts/ts-resolve.mjs scripts/pastehtml.test.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.108.0",

@@ -42,7 +42,7 @@ import LeadInvoices, { CopyBtn } from './LeadInvoices'
 import LeadQuote from './LeadQuote'
 import RichEditor from '../RichEditor'
 import EmailTemplates from '../EmailTemplates'
-import { fillTemplate, firstNameOf, unfilledVars, type EmailTemplate } from '@/lib/emailtemplates'
+import { fillTemplate, fillTemplateHtml, firstNameOf, unfilledVars, type EmailTemplate } from '@/lib/emailtemplates'
 import WaTemplates from '../WaTemplates'
 import WaAssistant from '../WaAssistant'
 import { LeadTierControl } from '../LeadTier'
@@ -1460,7 +1460,7 @@ function SentEmail({ entry, files }: { entry: NonNullable<TimelineEvent['email']
       {open ? (
         // Sanitized by the server when it was sent and again when it is read.
         entry.html
-          ? <div className="mt-1.5 break-words leading-5 overflow-x-auto [&_a]:text-[#1f73b7] [&_a]:underline [&_p]:my-1 [&_img]:max-w-full" dangerouslySetInnerHTML={{ __html: entry.html }} />
+          ? <div className="mt-1.5 break-words leading-5 overflow-x-auto [&_a]:text-[#1f73b7] [&_a]:underline [&_p]:my-1 [&_img]:max-w-full [&_table]:max-w-full [&_table]:my-1 [&_s]:line-through [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5" dangerouslySetInnerHTML={{ __html: entry.html }} />
           : <p className="mt-1.5 whitespace-pre-wrap break-words leading-5">{entry.body}</p>
       ) : <p className="mt-1.5 break-words leading-5">{entry.snippet}</p>}
       {hasMore && (
@@ -1964,7 +1964,8 @@ function EmailBox({ leadId, leadEmail, leadName, product, siteId, siteName, cont
     const vars = { first_name: firstNameOf(leadName), product: product.trim(), site: siteName, agent: sig?.who?.split(' · ')[0] ?? '' }
     const body = fillTemplate(t.body, vars)
     const subject = !replyTo && !draft.subject.trim() && t.subject ? fillTemplate(t.subject, vars) : draft.subject
-    set({ body, html: draftTextToHtml(body), subject })
+    // A template saved with formatting (a table, colours) comes back with it.
+    set({ body, html: t.html ? fillTemplateHtml(t.html, vars) : draftTextToHtml(body), subject })
   }
   const ROW = 'flex items-center gap-2 px-2.5 min-h-9 border-b border-[#e9ebed]'
   const ROW_LABEL = 'w-14 shrink-0 text-[11px] font-semibold uppercase tracking-wide text-[#68737d]'
@@ -2028,7 +2029,7 @@ function EmailBox({ leadId, leadEmail, leadName, product, siteId, siteName, cont
           <label htmlFor="zd-mail-subject" className={ROW_LABEL}>Subject</label>
           <input id="zd-mail-subject" value={draft.subject} maxLength={300} required placeholder="What is this about?" onChange={(e) => set({ subject: e.target.value })} className={`${ROW_INPUT} font-medium`} />
         </div>
-        <div className="px-2.5 py-1.5 border-b border-[#e9ebed]"><EmailTemplates subject={draft.subject} body={draft.body} onUse={applyTemplate} /></div>
+        <div className="px-2.5 py-1.5 border-b border-[#e9ebed]"><EmailTemplates subject={draft.subject} body={draft.body} html={draft.html} onUse={applyTemplate} /></div>
         {aiHelp && <AiHelp leadId={leadId} draftText={draft.body} onUse={(html, text) => set({ html, body: text })} />}
         <RichEditor html={draft.html} placeholder="Write your message. Your signature is added when it sends."
           onChange={(html, text) => set({ html, body: text })} onDropFiles={(f) => void addFiles(f)} onDragStateChange={setDragging} />

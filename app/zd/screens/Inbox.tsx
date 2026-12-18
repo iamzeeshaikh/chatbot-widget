@@ -698,7 +698,7 @@ function ThreadPane({ leadId, thread, composeNew, gmail, gmailFailed, ensureGmai
 
 // ── One email in the conversation ───────────────────────────────────────────
 
-const BODY_HTML = 'break-words leading-[1.55] [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_a]:text-[#1f73b7] [&_a]:underline [&_blockquote]:border-l-2 [&_blockquote]:border-[#d8dcde] [&_blockquote]:pl-3 [&_blockquote]:text-[#68737d]'
+const BODY_HTML = 'break-words leading-[1.55] [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_a]:text-[#1f73b7] [&_a]:underline [&_blockquote]:border-l-2 [&_blockquote]:border-[#d8dcde] [&_blockquote]:pl-3 [&_blockquote]:text-[#68737d] [&_table]:max-w-full [&_table]:my-1 [&_s]:line-through'
 
 function MessageCard({ e, isNew, onReply, onRetryFile }: {
   e: TimelineEvent

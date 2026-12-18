@@ -119,7 +119,7 @@ export default function BotDraftCard({ leadId, siteId, draft, onDone }: { leadId
             <AiCompose leadId={leadId} siteId={siteId} draftText={text} tone="amber" onUse={(next) => { setHtml(next); setTouched(true); setAiUsed(true) }} />
           </div>
           <div className="bot-draft-editor mt-0.5 overflow-hidden rounded-md border border-amber-300 bg-white focus-within:ring-2 focus-within:ring-amber-400">
-            <RichText html={html} placeholder="Write the reply…"
+            <RichText html={html} placeholder="Write the reply…" rich
               onChange={(next) => { setHtml(next); setTouched(true) }}
               onDropFiles={(f) => void addFiles(f)} dragging={dragging} onDragStateChange={setDragging} />
             {files.length > 0 && (

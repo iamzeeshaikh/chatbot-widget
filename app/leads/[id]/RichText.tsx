@@ -16,21 +16,30 @@
 // reported upwards comes back to us unchanged and is ignored.
 
 import { useEffect, useRef, useState } from 'react'
-import { Bold, Italic, Underline, List, ListOrdered, Link2, Eraser } from 'lucide-react'
+import TableTools from './TableTools'
+import { insertClean, pastedHtml, tableKey } from '@/lib/richtabledom'
+import { Bold, Italic, Underline, List, ListOrdered, Link2, Eraser, ClipboardType } from 'lucide-react'
 
-export default function RichText({ html, onChange, placeholder, onDropFiles, dragging, onDragStateChange }: {
+export default function RichText({ html, onChange, placeholder, onDropFiles, dragging, onDragStateChange, rich }: {
   html: string
   onChange: (html: string, text: string) => void
   placeholder?: string
   onDropFiles?: (files: File[]) => void
   dragging?: boolean
   onDragStateChange?: (dragging: boolean) => void
+  /** Packaging: a paste keeps its tables, colours and lists, and the toolbar
+   *  has Table and Paste as plain text. Without it (sports) the box is as it
+   *  always was: every paste is plain text. */
+  rich?: boolean
 }) {
   const ref = useRef<HTMLDivElement | null>(null)
   const emitted = useRef('')
   const [linking, setLinking] = useState(false)
   const [linkUrl, setLinkUrl] = useState('')
   const savedRange = useRef<Range | null>(null)
+  // Ctrl/Cmd+Shift+V was just pressed: the paste that follows is plain text.
+  const plainUntil = useRef(0)
+  const [pasteNote, setPasteNote] = useState('')
 
   useEffect(() => {
     const el = ref.current
@@ -55,6 +64,31 @@ export default function RichText({ html, onChange, placeholder, onDropFiles, dra
     ref.current?.focus()
     document.execCommand(cmd, false, value)
     emit()
+  }
+
+  /** Where the caret is, when it is inside the message. */
+  function caretIn(): Range | null {
+    const sel = window.getSelection()
+    const r = sel && sel.rangeCount > 0 ? sel.getRangeAt(0) : null
+    return r && ref.current?.contains(r.commonAncestorContainer) ? r.cloneRange() : null
+  }
+
+  // "Paste as plain text" from the toolbar. Reading the clipboard from a button
+  // needs the browser's permission; where it is refused, the keys still work.
+  async function pastePlain() {
+    const el = ref.current
+    if (!el) return
+    const at = caretIn()
+    try {
+      const t = await navigator.clipboard.readText()
+      el.focus()
+      if (at) { const sel = window.getSelection(); sel?.removeAllRanges(); sel?.addRange(at) }
+      if (t) document.execCommand('insertText', false, t)
+      setPasteNote('')
+      emit()
+    } catch {
+      setPasteNote(`The browser did not allow reading the clipboard. Press ${/Mac|iPhone|iPad/i.test(navigator.platform) ? '⌘' : 'Ctrl'}+Shift+V in the message instead.`)
+    }
   }
 
   function openLink() {
@@ -121,9 +155,16 @@ export default function RichText({ html, onChange, placeholder, onDropFiles, dra
         <span className="w-px h-4 bg-gray-300 mx-1" aria-hidden />
         <button type="button" className={btn} title="Add a link" aria-label="Add a link"
           onMouseDown={(e) => { e.preventDefault(); openLink() }}><Link2 size={14} strokeWidth={2.5} aria-hidden /></button>
+        {rich && <TableTools getRoot={() => ref.current} onChanged={emit} btn={btn} />}
+        {rich && (
+          <button type="button" className={btn} title="Paste as plain text (Ctrl/⌘+Shift+V)" aria-label="Paste as plain text" data-paste-plain
+            onMouseDown={(e) => { e.preventDefault(); void pastePlain() }}><ClipboardType size={14} strokeWidth={2.5} aria-hidden /></button>
+        )}
         <button type="button" className={btn} title="Clear formatting" aria-label="Clear formatting"
           onMouseDown={(e) => { e.preventDefault(); run('removeFormat') }}><Eraser size={14} strokeWidth={2.5} aria-hidden /></button>
       </div>
+
+      {pasteNote && <p className="px-3 py-1.5 border-b border-gray-200 bg-amber-50 text-[11px] text-amber-800" role="status">{pasteNote}</p>}
 
       {linking && (
         <div className="flex items-center gap-2 px-3 py-2 border-b border-gray-200 bg-white">
@@ -147,13 +188,23 @@ export default function RichText({ html, onChange, placeholder, onDropFiles, dra
         aria-label="Message"
         data-placeholder={placeholder ?? 'Write your message…'}
         onInput={emit}
-        // Paste as PLAIN text. Copying from a website otherwise drags its
-        // fonts, colours and background into the email, and the result looks
-        // like a forwarded advert rather than a reply from a person.
+        onKeyDown={(e) => {
+          if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'v') plainUntil.current = Date.now() + 1500
+          if (rich && ref.current && tableKey(e, ref.current)) emit()
+        }}
+        // Paste keeps what was copied (19 Dec 2026): a quote template from
+        // Gmail, Docs, Word or a spreadsheet arrives with its tables, colours,
+        // highlights and lists. The clipboard's HTML is never inserted as it
+        // is: lib/pastehtml.ts rewrites it into the few tags and styles an
+        // email may carry, and the send sanitiser passes over it again.
+        // Ctrl/Cmd+Shift+V (and the toolbar button) pastes the plain text.
         onPaste={(e) => {
           e.preventDefault()
-          const t = e.clipboardData.getData('text/plain')
-          document.execCommand('insertText', false, t)
+          const plain = Date.now() < plainUntil.current
+          plainUntil.current = 0
+          const formatted = plain || !rich ? '' : pastedHtml(e.clipboardData)
+          if (formatted && ref.current) insertClean(ref.current, formatted)
+          else document.execCommand('insertText', false, e.clipboardData.getData('text/plain'))
           emit()
         }}
         onDragOver={(e) => { e.preventDefault(); onDragStateChange?.(true) }}
@@ -166,6 +217,9 @@ export default function RichText({ html, onChange, placeholder, onDropFiles, dra
         .rt-body ul { list-style: disc; padding-left: 1.25rem; margin: 0.25rem 0; }
         .rt-body ol { list-style: decimal; padding-left: 1.25rem; margin: 0.25rem 0; }
         .rt-body a { color: #1d4ed8; text-decoration: underline; }
+        .rt-body table { border-collapse: collapse; max-width: 100%; margin: 4px 0; }
+        .rt-body td, .rt-body th { min-width: 28px; }
+        .rt-body s { text-decoration: line-through; }
       `}</style>
     </div>
   )

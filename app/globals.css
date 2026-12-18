@@ -364,6 +364,9 @@ html[data-ws="zeedesk"] [data-appbar] .border-gray-300 { border-color: #2f5f62 !
 .tl-email ol { list-style: decimal; padding-left: 1.1rem; margin: 0.2rem 0; }
 .tl-email a { color: #1d4ed8; text-decoration: underline; }
 .tl-email blockquote { border-left: 2px solid #cbd5e1; padding-left: 0.6rem; color: #475569; margin: 0.3rem 0; }
+/* A pasted table carries its own borders, widths and colours inline (lib/richtext.ts). */
+.tl-email table { border-collapse: collapse; max-width: 100%; margin: 4px 0; }
+.tl-email s { text-decoration: line-through; }
 
 
 /* Inbox thread view: the record's message components at reading size. */

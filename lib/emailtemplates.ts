@@ -15,6 +15,7 @@
 //
 // Pure: no database here (lib/emailtemplatesload.ts reads and writes).
 import { priceIn } from './botprice'
+import { htmlToPlain, sanitizeHtml } from './richtext'
 
 export const CRM_EMAIL_TEMPLATE_ROLE = 'crm_email_template'
 export const EMAIL_TEMPLATE_SESSION = 'zeeops-crm-email-templates'
@@ -22,6 +23,8 @@ export const EMAIL_TEMPLATE_SESSION = 'zeeops-crm-email-templates'
 export const MAX_TEMPLATE_NAME = 60
 export const MAX_TEMPLATE_SUBJECT = 200
 export const MAX_TEMPLATE_BODY = 5000
+/** The formatted copy of a template (tables, colours): markup is far longer than its words. */
+export const MAX_TEMPLATE_HTML = 60_000
 /** How many of their own an agent can keep, and how many shared a dashboard. */
 export const MAX_TEMPLATES_EACH = 40
 
@@ -31,6 +34,9 @@ export interface EmailTemplate {
   /** '' = leave the subject as it is. */
   subject: string
   body: string
+  /** The same message with its formatting (a table, colours, a list), when it
+   *  was saved with any: sanitised on save and again on read. */
+  html?: string
   scope: 'shared' | 'mine'
   /** One of the set below, as shipped (an admin's edit of one is not). */
   builtin?: boolean
@@ -89,19 +95,34 @@ export function unfilledVars(text: string): string[] {
 // ── saving ──────────────────────────────────────────────────────────────────
 const clean = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/\r\n?/g, '\n').trim().slice(0, max) : '')
 
-export function cleanTemplate(raw: { name?: unknown; subject?: unknown; body?: unknown }): { name: string; subject: string; body: string } {
+export function cleanTemplate(raw: { name?: unknown; subject?: unknown; body?: unknown; html?: unknown }): { name: string; subject: string; body: string; html?: string } {
+  // Formatting is kept only when there is some: a plain template stays the
+  // text it always was. Too long a copy is left out rather than cut in half.
+  const html = typeof raw.html === 'string' && raw.html.length <= MAX_TEMPLATE_HTML ? sanitizeHtml(raw.html).trim() : ''
+  const formatted = /<(table|b|strong|i|em|u|s|a|ul|ol)\b|<(span|div|p|li|td|th)\s+style=/i.test(html)
   return {
     name: clean(raw.name, MAX_TEMPLATE_NAME).replace(/\s+/g, ' '),
     subject: clean(raw.subject, MAX_TEMPLATE_SUBJECT).replace(/\s+/g, ' '),
     body: clean(raw.body, MAX_TEMPLATE_BODY),
+    ...(formatted ? { html } : {}),
   }
 }
 
+const escHtml = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+
+/** `fillTemplate` for the formatted copy: a value goes in as words, never as markup. */
+export function fillTemplateHtml(html: string, vars: Partial<Record<TemplateVar, string>>): string {
+  const safe: Partial<Record<TemplateVar, string>> = {}
+  for (const k of TEMPLATE_VARS) if (vars[k]) safe[k] = escHtml(String(vars[k]).trim())
+  return fillTemplate(html, safe)
+}
+
 /** Why this cannot be saved as a template, or null. */
-export function templateProblem(t: { name: string; subject: string; body: string }): string | null {
+export function templateProblem(t: { name: string; subject: string; body: string; html?: string }): string | null {
   if (!t.name) return 'Give the template a name.'
   if (!t.body) return 'Write the message first: an empty template cannot be saved.'
-  const price = priceIn(`${t.subject}\n${t.body}`)
+  // The formatted copy is read too: a price in a table cell is still a price.
+  const price = priceIn(`${t.subject}\n${t.body}`) || (t.html ? priceIn(htmlToPlain(t.html)) : null)
   if (price) return `A template cannot state a price ("${price}"). Take it out; prices go in the price quote for each customer.`
   return null
 }
@@ -153,7 +174,7 @@ export function templatesFor(rows: TemplateRow[], who: { workspace: string; emai
   return [...shared, ...stored.filter((t) => t.scope === 'shared').sort(byName), ...stored.filter((t) => t.scope === 'mine').sort(byName)]
 }
 
-const view = (r: TemplateRow): EmailTemplate => ({ id: r.id, name: r.name, subject: r.subject, body: r.body, scope: r.scope })
+const view = (r: TemplateRow): EmailTemplate => ({ id: r.id, name: r.name, subject: r.subject, body: r.body, ...(r.html ? { html: r.html } : {}), scope: r.scope })
 
 export const isBuiltinId = (id: string) => BUILTIN_TEMPLATES.some((b) => b.id === id)
 

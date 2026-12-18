@@ -9,10 +9,12 @@ import { useCallback, useState } from 'react'
 import { FileText, Loader2, Trash2, X } from 'lucide-react'
 import { TEMPLATE_VARS, TEMPLATE_VAR_HELP, templateProblem, type EmailTemplate } from '@/lib/emailtemplates'
 
-export default function EmailTemplates({ subject, body, onUse }: {
+export default function EmailTemplates({ subject, body, html, onUse }: {
   /** What is in the composer now: what "Save as a template" saves. */
   subject: string
   body: string
+  /** The formatted copy of the message, saved with the template so a table or a colour comes back with it. */
+  html?: string
   /** The agent picked one. The composer fills the placeholders and the boxes. */
   onUse: (t: EmailTemplate) => void
 }) {
@@ -44,7 +46,7 @@ export default function EmailTemplates({ subject, body, onUse }: {
     if (problem) { setErr(problem); return }
     setBusy('save'); setErr('')
     try {
-      const r = await fetch('/api/email-templates', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...draft, shared: canShare && shared }) })
+      const r = await fetch('/api/email-templates', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...draft, ...(html ? { html } : {}), shared: canShare && shared }) })
       const j = await r.json().catch(() => null)
       if (!r.ok || !j?.ok) { setErr(j?.error ?? 'The template could not be saved.'); return }
       setList(j.templates); setSaving(false); setName(''); setShared(false)

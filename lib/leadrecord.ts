@@ -33,7 +33,8 @@ import {
 import {
   CRM_TASK_ROLE, parseCrmTask, byDueAsc, byCompletedDesc, type CrmTaskEntry,
 } from './tasks'
-import { CRM_EMAIL_ROLE, parseCrmEmail, type CrmEmailEntry } from './crmemail'
+import { CRM_EMAIL_ROLE, parseCrmEmail as parseCrmEmailRich, type CrmEmailEntry } from './crmemail'
+import { sanitizeHtmlBasic } from './richtext'
 import { CRM_WA_IN_ROLE, CRM_WA_OUT_ROLE, CRM_CALL_ROLE } from './crm'
 import { CRM_EMAIL_OPEN_ROLE, parseCrmEmailOpen } from './emailtrack'
 import { cachedLineType, whatsAppStateFrom, type WhatsAppStatus } from './whatsappstatus'
@@ -410,6 +411,14 @@ export async function loadLeadRecord(member: Member, id: string): Promise<LeadRe
   if (!resolved) return null
   const { siteId } = resolved
   if (!canAccessSite(member, siteId)) return null
+  // A sent email keeps its tables and colours on a packaging or ZeeDesk record
+  // (lib/richtext.ts); a sports record shows it exactly as it always did.
+  const basicMail = siteWorkspace(siteId) === 'sports'
+  const parseCrmEmail = (message: string): CrmEmailEntry | null => {
+    const e = parseCrmEmailRich(message)
+    if (e?.html && basicMail) e.html = sanitizeHtmlBasic(e.html)
+    return e
+  }
 
   const [logs, siteRes, visRes, membersRes] = await Promise.all([
     // A single conversation is small; paging keeps a pathological one (a bot

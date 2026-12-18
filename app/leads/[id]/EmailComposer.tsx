@@ -13,7 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import RichText from './RichText'
 import AiCompose from './AiCompose'
 import EmailTemplates from './EmailTemplates'
-import { fillTemplate, firstNameOf, unfilledVars, type EmailTemplate } from '@/lib/emailtemplates'
+import { fillTemplate, fillTemplateHtml, firstNameOf, unfilledVars, type EmailTemplate } from '@/lib/emailtemplates'
 import { draftTextToHtml } from '@/lib/draftrich'
 import { plainToHtml } from '@/lib/richtext'
 import { matchSiteAlias } from '@/lib/sitealias'
@@ -221,7 +221,8 @@ export default function EmailComposer({ leadId, leadEmail, leadName, siteId, sit
     const vars = { first_name: firstNameOf(leadName), product: (product ?? '').trim(), site: siteName, agent: sigWho.split(' · ')[0] ?? '' }
     const body = fillTemplate(t.body, vars)
     const subject = !replyTo && !draft.subject.trim() && t.subject ? fillTemplate(t.subject, vars) : draft.subject
-    set({ body, html: draftTextToHtml(body), subject })
+    // A template saved with formatting (a table, colours) comes back with it.
+    set({ body, html: t.html ? fillTemplateHtml(t.html, vars) : draftTextToHtml(body), subject })
   }
   // A non-admin can add people beside the lead on packaging; the server
   // (lib/recipients.ts) always keeps the lead and refuses anyone not allowed.
@@ -490,7 +491,7 @@ export default function EmailComposer({ leadId, leadEmail, leadName, siteId, sit
                   className="w-full bg-transparent border-0 px-0 py-0 text-sm font-semibold text-gray-900 placeholder:font-normal placeholder:text-gray-400 focus:outline-none" />
               </Row>
 
-              {extended && <EmailTemplates subject={draft.subject} body={draft.body} onUse={applyTemplate} />}
+              {extended && <EmailTemplates subject={draft.subject} body={draft.body} html={draft.html} onUse={applyTemplate} />}
 
               <AiCompose leadId={leadId} siteId={siteId} draftText={draft.body} onUse={(html, text) => set({ html, body: text, aiUsed: true })} />
 
@@ -498,6 +499,7 @@ export default function EmailComposer({ leadId, leadEmail, leadName, siteId, sit
                 html={draft.html}
                 onChange={(html, text) => set({ html, body: text })}
                 placeholder="Write your message…"
+                rich={extended}
                 dragging={dragging}
                 onDragStateChange={setDragging}
                 onDropFiles={(f) => addFiles(f)}

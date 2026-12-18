@@ -15,12 +15,12 @@ import {
   CRM_EMAIL_ROLE, MAX_SUBJECT, MAX_BODY, makeSnippet, newEmailId,
   parseAddressList, type CrmEmailEntry,
 } from '@/lib/crmemail'
-import { sanitizeHtml, htmlToPlain, plainToHtml } from '@/lib/richtext'
+import { sanitizeHtml, sanitizeHtmlBasic, htmlToPlain, plainToHtml } from '@/lib/richtext'
 import { buildSendSignature } from '@/lib/sendsignature'
 import { retireFirstDrafts } from '@/lib/draftretire'
 
 import { resolveRecipients } from '@/lib/recipients'
-import { workspaceKind } from '@/lib/workspaces'
+import { siteWorkspace, workspaceKind } from '@/lib/workspaces'
 import { conversationAddresses } from '@/lib/recipientsload'
 export const dynamic = 'force-dynamic'
 export const maxDuration = 30
@@ -58,7 +58,10 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   // here rather than trusted from the client, so the two halves of the message
   // can never say different things.
   const rawHtml = String(body.html ?? '')
-  const html = rawHtml.trim() ? sanitizeHtml(rawHtml) : ''
+  // Tables, colours and highlights are kept for packaging and ZeeDesk leads
+  // (19 Dec 2026); a sports lead's email is cleaned exactly as it always was.
+  const clean = siteWorkspace(access.siteId) === 'sports' ? sanitizeHtmlBasic : sanitizeHtml
+  const html = rawHtml.trim() ? clean(rawHtml) : ''
   const text = html ? htmlToPlain(html) : String(body.body ?? '')
   // The client only ever names WHICH message it is replying to. The thread and
   // the header chain are rebuilt from our own rows below — a browser must not
