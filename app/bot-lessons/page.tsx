@@ -4,6 +4,7 @@
 // themselves; the owner can add a lesson of their own or remove a wrong one.
 import { useEffect, useState } from 'react'
 import { ArrowLeft, Plus, RefreshCw, Trash2 } from 'lucide-react'
+import ChatLessons from './ChatLessons'
 
 interface Lesson { id: string; text: string; from: 'edited' | 'discarded' | 'human' | 'owner'; at: string; evidence?: string }
 interface Lessons { lessons: Lesson[]; at: string; by: string; learnedFrom?: { edited: number; discarded: number; human: number } }
@@ -89,6 +90,7 @@ export default function BotLessonsPage() {
           ))}
         </ul>
         {data && data.lessons.length === 0 && <p className="text-sm text-gray-500">Nothing learned yet. Press “Learn now”.</p>}
+        <ChatLessons />
       </div>
     </main>
   )

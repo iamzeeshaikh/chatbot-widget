@@ -113,6 +113,9 @@ export const CRM_ROLES = [
   'crm_costing',
   // "Off for new leads" switches (lib/agentoff.ts) — reserved zeeops-crm site.
   'crm_agent_off',
+  // Website chat: a member's mistake mark on an assistant reply (lib/botmistake.ts)
+  // and the nightly chat review's run record (lib/chatlearn.ts) — reserved site.
+  'crm_chat_mistake', 'crm_chat_learn',
   // Both live on the reserved zeeops-crm site, not on a lead — but registered
   // here anyway, as the second line of defence the reserved site is the first.
   CRM_SIGNATURE_ROLE, CRM_SITE_CONTACT_ROLE, CRM_TEAM_LEAD_ROLE,

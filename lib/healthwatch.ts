@@ -301,6 +301,28 @@ async function inspect(now: number): Promise<Problem[]> {
       })
     }
   } catch { /* the next run reads again */ }
+  // The website chat assistant's nightly review (lib/chatlearn.ts, 02:30 PKT):
+  // every run leaves a crm_chat_learn row per team, even one that finds nothing.
+  // Checked from the morning after it first ships (its first run is 18 Dec 2026, 21:30 UTC).
+  if (now >= Date.parse('2026-12-19T00:30:00Z')) try {
+    const { data: learnRows } = await supabase.from('chat_logs').select('session_id, message, created_at')
+      .eq('site_id', REMINDER_SITE).eq('role', 'crm_chat_learn').in('session_id', ['zeeops-chat-learn', 'zeeops-chat-learn-zeedesk'])
+      .gte('created_at', new Date(now - 30 * HOUR).toISOString()).order('created_at', { ascending: false }).limit(50)
+    for (const [session, team] of [['zeeops-chat-learn', 'packaging'], ['zeeops-chat-learn-zeedesk', 'ZeeDesk']] as const) {
+      const newest = (learnRows ?? []).find((r) => r.session_id === session)
+      let failedWhy = ''
+      try { const o = newest ? JSON.parse(String(newest.message)) : null; if (o && o.ok === false) failedWhy = String(o.why ?? 'failed') } catch { /* skip */ }
+      if (!newest || failedWhy) {
+        problems.push({
+          key: `chatlearn-${team === 'ZeeDesk' ? 'zeedesk' : 'packaging'}`,
+          title: `The chat assistant's nightly review (${team}) did not run`,
+          body: newest
+            ? `Last night's review of the ${team} website chats failed: ${failedWhy}. The assistant keeps its current lessons; marked mistakes still reach it.`
+            : `No review of the ${team} website chats in the last 30 hours (it runs at 2:30 AM). Check the cron /api/crm/bot-learn?part=chat.`,
+        })
+      }
+    }
+  } catch { /* the next run reads again */ }
   return problems
 }
 

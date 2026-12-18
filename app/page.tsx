@@ -35,6 +35,7 @@ import { memberPhotoUrl } from '@/lib/memberphoto'
 import type { LostReason } from '@/lib/lostreasons'
 import LostReasonDialog from '@/app/components/LostReasonPicker'
 import AskOps from '@/app/components/AskOps'
+import MarkMistake from '@/app/components/MarkMistake'
 
 const SITE_URLS: Record<string, string> = {
   texasfootball: 'texasfootballuniforms.com',
@@ -3973,6 +3974,10 @@ export default function Dashboard() {
                             }`}>
                               {msg.message}
                             </div>
+                          )}
+                          {/* An assistant reply can be marked as a mistake (packaging only; lib/botmistake.ts). */}
+                          {workspace === 'packaging' && !isUser && !isAdmin && !file && msg.role === 'assistant' && selectedSession && (
+                            <MarkMistake sessionId={selectedSession.session_id} messageId={msg.id} />
                           )}
                           {/* Language detection + translation (visitor text messages only) */}
                           {isUser && !file && (() => {

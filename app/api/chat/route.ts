@@ -20,6 +20,7 @@ import { shapeReply, modelPrompt } from '@/lib/replyshape'
 import { loneMeasurement, measureTurnNote, withMeasureAsk } from '@/lib/onemeasure'
 import { asksOurNumber, numberTurnNote, withOurNumber } from '@/lib/chatnumber'
 import { chatContactFacts } from '@/lib/chatphone'
+import { chatLessonsBlock } from '@/lib/chatlearn'
 
 export const maxDuration = 30
 export const dynamic = 'force-dynamic'
@@ -113,8 +114,11 @@ export async function POST(req: NextRequest) {
     // size question first on a lone measurement. Sports is untouched.
     const chatWsKind = siteWorkspace(siteId)
     const shaped = !!chatWsKind && workspaceKind(chatWsKind) === 'packaging'
+    // What the nightly review and the team's mistake marks taught this team's
+    // chat assistant (lib/chatlearn.ts); placed before the no-price rules, which win.
+    const lessons = shaped ? await chatLessonsBlock(chatWsKind === 'zeedesk' ? 'zeedesk' : 'packaging') : ''
     const systemPrompt: string =
-      siteIdentityPrompt(siteId, siteRes.data.name ?? '') + (shaped ? modelPrompt(siteRes.data.system_prompt ?? '') : siteRes.data.system_prompt)
+      siteIdentityPrompt(siteId, siteRes.data.name ?? '') + (shaped ? modelPrompt(siteRes.data.system_prompt ?? '') + lessons : siteRes.data.system_prompt)
       // No bot states a price (lib/botprice.ts). Sports has its own wording
       // of the same rule; every other site gets the general one.
       + (siteWorkspace(siteId) === 'sports' ? SPORTS_SALES_RULES : NO_PRICE_RULES)
