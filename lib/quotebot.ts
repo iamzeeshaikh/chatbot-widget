@@ -725,8 +725,27 @@ export async function runQuoteBot(origin: string, now = new Date(), opts: { dryR
       }
       await writeControlRow({ sessionId: id, siteId: lead.site_id, role: CRM_TASK_ROLE, message: JSON.stringify(task) })
       await sendPushToMember(agent, team.workspace, {
-        title: 'Quote ready to price',
+        title: 'New enquiry — the bot emailed them, quote ready to price',
         body: `${who} (${siteName.get(lead.site_id) ?? lead.site_id}) sent everything. Send the price.`,
+        url: `/leads/${encodeURIComponent(id)}`, tag: `quotebot-${id}`,
+      }).catch(() => 0)
+    } else {
+      // Shahzi, 2026-12-18: when the bot sends the first email itself the
+      // agent must still hear about it, as they did when it was a draft —
+      // otherwise nobody knows which enquiries the bot answered and they get
+      // missed. Complete leads already get the price task above.
+      const who = lead.name || to
+      const task: CrmTaskEntry = {
+        id: newTaskId(),
+        title: `Check the enquiry from ${who} — the bot emailed them asking for ${missing.join(', ') || 'details'}; follow up when they reply`.slice(0, 200),
+        type: 'email',
+        due_at: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+        assignee: agent, status: 'open', created_by: BOT_ACTOR, created_at: at,
+      }
+      await writeControlRow({ sessionId: id, siteId: lead.site_id, role: CRM_TASK_ROLE, message: JSON.stringify(task) })
+      await sendPushToMember(agent, team.workspace, {
+        title: 'New enquiry — the bot emailed them',
+        body: `${who} (${siteName.get(lead.site_id) ?? lead.site_id}). The bot asked for ${missing.join(', ') || 'details'}. Check the enquiry.`,
         url: `/leads/${encodeURIComponent(id)}`, tag: `quotebot-${id}`,
       }).catch(() => 0)
     }
