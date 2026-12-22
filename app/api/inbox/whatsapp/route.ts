@@ -108,6 +108,7 @@ export async function GET(req: NextRequest) {
     lastOutAt: string
     /** Newest outbound's delivery state, so a failed send shows up here too. */
     failed: boolean
+    seen: Set<string>
   }
   const threads = new Map<string, Thread>()
   for (const r of rows) {
@@ -115,9 +116,13 @@ export async function GET(req: NextRequest) {
     if (!w) continue
     let t = threads.get(r.session_id)
     if (!t) {
-      t = { leadId: r.session_id, siteId: r.site_id, phone: '', body: '', at: '', direction: 'in', messages: 0, unanswered: 0, hasMedia: false, agents: [], lastOutAt: '', failed: false }
+      t = { leadId: r.session_id, siteId: r.site_id, phone: '', body: '', at: '', direction: 'in', messages: 0, unanswered: 0, hasMedia: false, agents: [], lastOutAt: '', failed: false, seen: new Set<string>() }
       threads.set(r.session_id, t)
     }
+    // One message is one WhatsApp id: its delivery reports are extra rows.
+    const key = w.sid || `row-${r.created_at}`
+    if (t.seen.has(key)) { if (w.direction !== 'inbound' && (w.at || r.created_at) >= t.lastOutAt) t.failed = w.status === 'failed' || w.status === 'undelivered'; continue }
+    t.seen.add(key)
     t.messages++
     if (w.media?.length) t.hasMedia = true
     const at = w.at || r.created_at

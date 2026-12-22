@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { shouldRecordWaStatus } from '@/lib/wastatusrank'
 import { supabase } from '@/lib/supabase'
 import { twilioAuth, verifyTwilioSignature } from '@/lib/twilio'
 import { CRM_WA_OUT_ROLE } from '@/lib/crm'
@@ -71,6 +72,9 @@ async function record(req: NextRequest) {
     if (w?.sid === sid) { original = w; break }
   }
   if (!original) return new NextResponse(null, { status: 204 })
+  // Twilio repeats reports and sends them out of order, like Meta: write one
+  // only when it moves the message forward (lib/wastatusrank.ts).
+  if (!shouldRecordWaStatus(original.status, status)) return new NextResponse(null, { status: 204 })
 
   const errorCode = Number(params.ErrorCode ?? '0') || undefined
   await supabase.from('chat_logs').insert([{
