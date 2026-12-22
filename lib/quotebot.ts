@@ -72,7 +72,7 @@ import {
   ASSESS_SYSTEM, BOT_ACTOR, parseAssessment, buildFirstEmail, missingOf, buildFollowUp,
   FOLLOW_UP_GAP_DAYS, CALL_TASK_EVERY, REPLY_SYSTEM, parseReplyDecision, buildReplyAnswer,
   buildQuoteFollowUp, currentOrNextCampaign, buildPromoEmail, promoFooterHtml, type Missing,
-  quoteTextForAssessment, withCustomerEmails, emailHtml, type QuoteAssessment, oversizeIn, hasMeasurement, feasibilityIn,
+  quoteTextForAssessment, withCustomerEmails, emailHtml, type QuoteAssessment, oversizeIn, hasMeasurement, labelledDimensions, feasibilityIn,
 } from './quotebotcore'
 
 
@@ -410,6 +410,9 @@ export async function assessQuote(message: string, name: string | null, siteId?:
   // A size word with no measurement anywhere ("Standard", "Medium") is not a
   // size: ask for it rather than promise a quote (hasMeasurement).
   if (a && a.hasSize && !hasMeasurement(message)) a.hasSize = false
+  // Two or more sides given as form fields ("Width mm: 80", "Height mm: 130")
+  // is a size, whatever the assessment read (Saifullah, 21 Dec 2026).
+  if (a && !a.hasSize && labelledDimensions(message) >= 2) a.hasSize = true
   // A size we may not be able to make at all: no price promise, a person
   // checks with production first (oversizeIn, lib/quotebotcore.ts).
   if (a) { const big = oversizeIn(message); if (big) a.oversize = big }

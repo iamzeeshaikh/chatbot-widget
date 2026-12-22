@@ -86,8 +86,24 @@ export function hasMeasurement(text: string): boolean {
   if (/\d+(\.\d+)?\s*("|”)/.test(t)) return true
   if (/\b(l|length|w|width|h|height|d|depth|dia|diameter)\s*[:=-]?\s*\d+(\.\d+)?\b[\s\S]{0,30}\b(w|width|h|height|d|depth)\s*[:=-]?\s*\d/i.test(t)) return true
   if (/\b(length|width|height|depth|diameter)\s*[:=-]?\s*\d/i.test(t)) return true
+  // A form field with its unit in the label: "Width mm: 80", "Height (cm): 13"
+  // (Saifullah, 21 Dec 2026: thedisplayboxes sent Width mm 80, Depth mm 20,
+  // Height mm 130 and the bot still asked for the size).
+  if (labelledDimensions(t) >= 1) return true
   if (/\b(A[3-6]|letter[- ]size|business[- ]card[- ]size)\b/i.test(t)) return true
   return false
+}
+
+/**
+ * How many different sides the customer gave as labelled numbers: "Width: 80",
+ * "Width mm: 80", "Height (cm) 13", "Depth in = 2". A form that sends two or
+ * more of length / width / height / depth / diameter has given the size.
+ */
+export function labelledDimensions(text: string): number {
+  const re = /\b(length|width|height|depth|diameter)\b\s*(?:\(?\s*(?:mm|cm|in|inch(?:es)?|")\s*\)?)?\s*[:=-]?\s*\d/gi
+  const seen = new Set<string>()
+  for (const m of String(text || '').matchAll(re)) seen.add(m[1].toLowerCase())
+  return seen.size
 }
 
 /** A request we cannot make as asked, in words for the agent and the email. */
