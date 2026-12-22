@@ -28,7 +28,8 @@ import {
   parsePrefs, prefsFor, quietHoldUntil,
 } from './reminders'
 import { sendPushToMember } from './push'
-import { siteWorkspace, workspaceKind, hasFeature, SPORTS_SITES, type Workspace } from './workspaces'
+import { siteWorkspace, workspaceKind, hasFeature, SPORTS_SITES, ZEEDESK_SITES, type Workspace } from './workspaces'
+import { isDwdMailbox } from './gmaildwd'
 import { SITE_DOMAINS } from './sitedomains'
 import { QUOTE_TAG, isLikelySpamQuote } from './quoteintake'
 import { recordIntakeDrop, INTAKE_DROP_ROLE, INTAKE_DROP_SESSION } from './intakedrop'
@@ -416,6 +417,92 @@ async function customerThreads(
 export const MIRRORED_MAILBOXES: Record<string, { workspace: Workspace; fallbackSite: string }> = {
   'info@thebaseballjerseys.com': { workspace: 'sports', fallbackSite: 'baseballjerseys' },
 }
+/**
+ * Mailboxes read ONLY for one workspace's own customers, through the Workspace
+ * service account (lib/gmaildwd.ts) rather than a "Connect Gmail".
+ *
+ * irish@theproductboxes.com (owner, 22 Dec 2026): ZeeDesk's CSR answered
+ * ZeeDesk customers from it (prices among them), and
+ * none of it reached ZeeDesk. So the sweep searches it for mail FROM or TO an
+ * address that already has a ZeeDesk lead, and files what it finds on that
+ * lead: the customer's messages and the mailbox's own sends, nothing else. It
+ * never creates a lead, nothing is ever sent from it (sendEmail refuses), and
+ * the rest of the mailbox, The Product Boxes' own work, is never read.
+ */
+export const WATCHED_MAILBOXES: Record<string, { sites: readonly string[] }> = {
+  'irish@theproductboxes.com': { sites: ZEEDESK_SITES },
+}
+const WATCH_LOOKBACK_DAYS = 90
+const WATCH_THREADS_PER_RUN = 30
+
+/** Every customer address with a lead on `sites` in the last 90 days. */
+async function watchedCustomers(sites: readonly string[], now: Date): Promise<Set<string>> {
+  const since = new Date(now.getTime() - WATCH_LOOKBACK_DAYS * 86_400_000).toISOString()
+  const out = new Set<string>()
+  const add = (v: unknown) => {
+    const e = addressOf(String(v ?? ''))
+    if (e && !isNoiseSender(e) && !OWN_DOMAINS.has(e.split('@')[1] ?? '')) out.add(e)
+  }
+  for (let from = 0; ; from += 1000) {
+    const { data } = await supabase.from('leads').select('email').in('site_id', [...sites]).gte('created_at', since).range(from, from + 999)
+    for (const r of data ?? []) add(r.email)
+    if (!data || data.length < 1000) break
+  }
+  for (let from = 0; ; from += 1000) {
+    const { data } = await supabase.from('chat_logs').select('message').eq('role', 'lead_capture')
+      .in('site_id', [...sites]).gte('created_at', since).range(from, from + 999)
+    for (const r of data ?? []) { try { add(JSON.parse(r.message)?.email) } catch { /* skip */ } }
+    if (!data || data.length < 1000) break
+  }
+  return out
+}
+
+/** Threads in a watched mailbox that involve a known customer, as refs on that customer's lead. */
+async function watchedThreads(
+  agent: string, cfg: NonNullable<ReturnType<typeof googleConfig>>, now: Date,
+  known: Set<string>, capturedIn: Set<string>, days: number, deadline: number,
+): Promise<ThreadRef[]> {
+  const w = WATCHED_MAILBOXES[agent.toLowerCase()]
+  if (!w) return []
+  const customers = await watchedCustomers(w.sites, now)
+  const addrs = [...customers]
+  const hits: { id: string; threadId: string; inbound: boolean }[] = []
+  for (let i = 0; i < addrs.length; i += CUSTOMER_SEARCH_BATCH) {
+    if (Date.now() > deadline) break
+    const b = addrs.slice(i, i + CUSTOMER_SEARCH_BATCH).join(' OR ')
+    const [inb, outb] = await Promise.all([
+      searchIntakeMessageIds(agent, cfg, `from:(${b}) newer_than:${days}d -in:chats`, 100),
+      searchIntakeMessageIds(agent, cfg, `in:sent to:(${b}) newer_than:${days}d`, 100),
+    ])
+    hits.push(...inb.map((h) => ({ ...h, inbound: true })), ...outb.map((h) => ({ ...h, inbound: false })))
+  }
+  // A thread already tracked is read again only for a customer message not yet
+  // on record; the rotation reaches its later sends anyway.
+  const threadIds = [...new Set(hits
+    .filter((h) => !known.has(h.threadId) || (h.inbound && !capturedIn.has(h.id)))
+    .map((h) => h.threadId))].slice(0, WATCH_THREADS_PER_RUN)
+  const refs: ThreadRef[] = []
+  for (const wave of chunks(threadIds, 5)) {
+    if (Date.now() > deadline) break
+    const read = await Promise.all(wave.map(async (threadId) => ({ threadId, msgs: await fetchThread(agent, cfg, threadId) })))
+    for (const { threadId, msgs } of read) {
+      let email: string | undefined
+      for (const m of [...msgs].sort((a, b) => a.at.localeCompare(b.at))) {
+        const f = parseFromHeader(m.from).email.toLowerCase()
+        if (customers.has(f)) { email = f; break }
+        const t = `${m.to ?? ''} ${m.cc ?? ''}`.toLowerCase().match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/g) ?? []
+        email = t.find((a) => customers.has(a))
+        if (email) break
+      }
+      if (!email) continue
+      const lead = await leadFor(email, w.sites)
+      if (!lead) continue   // never a new lead from a watched mailbox
+      refs.push({ threadId, sessionId: lead.sessionId, siteId: lead.siteId, agent, lastAt: new Date().toISOString(), to: email })
+    }
+  }
+  return refs
+}
+
 const OWN_DOMAINS = new Set([...Object.values(SITE_DOMAINS), 'zeeops.dev', 'zeesportswear.com', 'shopcardboardboxes.com', 'zeecustomboxes.com'])
 
 function isOurs(email: string, agent: string): boolean {
@@ -563,6 +650,7 @@ export async function runEmailSweep(
   const byAgent = new Map<string, ThreadRef[]>()
   for (const t of all) if (!byAgent.has(t.agent)) byAgent.set(t.agent, [])
   for (const a of Object.keys(MIRRORED_MAILBOXES)) if (!byAgent.has(a)) byAgent.set(a, [])
+  for (const a of Object.keys(WATCHED_MAILBOXES)) if (!byAgent.has(a)) byAgent.set(a, [])
   for (const t of threads) byAgent.get(t.agent)!.push(t)
   const knownThreads = new Set([...all.map((t) => t.threadId), ...inboundThreadIds])
   // Mirrored-mailbox threads already dropped as pitches: never re-read them, or
@@ -582,7 +670,13 @@ export async function runEmailSweep(
   for (const [agent, refs] of byAgent) {
     if (opts.onlyAgent && agent.toLowerCase() !== opts.onlyAgent.toLowerCase()) continue
     const res: SweepAgentResult = { agent, threads: refs.length, captured: 0 }
-    const conn = await connectionFor(agent)
+    const watched = WATCHED_MAILBOXES[agent.toLowerCase()]
+    if (watched && !isDwdMailbox(agent)) {
+      res.error = 'This watched mailbox needs the Workspace service account (GOOGLE_DWD_SA_JSON).'
+      results.push(res)
+      continue
+    }
+    const conn = watched ? { revoked: false, revokedReason: undefined, canRead: true } : await connectionFor(agent)
     if (!conn || conn.revoked) {
       res.error = conn?.revokedReason ?? 'Gmail is not connected for this agent.'
       res.needsReconnect = true
@@ -610,6 +704,22 @@ export async function runEmailSweep(
       }
     } catch (e) {
       res.error = `customer-mail search: ${e instanceof Error ? e.message : 'failed'}`
+    }
+    // A watched mailbox: mail with a known customer of its workspace (see WATCHED_MAILBOXES).
+    if (watched) {
+      try {
+        const wr = await watchedThreads(agent, cfg, now, new Set([...knownThreads, ...refs.map((r) => r.threadId)]),
+          inboundGmailIds, Math.max(1, Math.min(60, opts.customerDays ?? CUSTOMER_SEARCH_DAYS)), Date.now() + 15_000)
+        if (wr.length) {
+          for (const id of await alreadyCaptured([...new Set(wr.map((t) => t.sessionId))])) captured.add(id)
+          const have = new Set(refs.map((r) => r.threadId))
+          refs.push(...wr.filter((r) => !have.has(r.threadId)))
+          res.threads = refs.length
+          res.customerThreads = (res.customerThreads ?? 0) + wr.length
+        }
+      } catch (e) {
+        res.error = `watched mailbox: ${e instanceof Error ? e.message : 'failed'}`
+      }
     }
     // A mirrored mailbox: everything else that arrived, too (see MIRRORED_MAILBOXES).
     if (MIRRORED_MAILBOXES[agent.toLowerCase()]) {
@@ -712,6 +822,9 @@ export async function runEmailSweep(
             res.captured++
             continue
           }
+          // A watched mailbox's thread can carry colleagues' forwards and
+          // notes: only the customer's own messages go on the lead.
+          if (watched && (!ref.to || from.email.toLowerCase() !== ref.to.toLowerCase())) continue
           const grabbed = await grabAttachments(agent, cfg, m, ref.siteId, ref.sessionId)
           const split = splitQuoted(m.bodyText)
           const entry: CrmEmailInEntry = {

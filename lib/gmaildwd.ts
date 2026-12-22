@@ -18,8 +18,18 @@
 
 import { createSign } from 'crypto'
 
-/** The only mailboxes delegation is ever used for. */
-export const DWD_MAILBOXES: readonly string[] = ['info@zeecustomboxes.com']
+/**
+ * The only mailboxes delegation is ever used for. Every one of them is READ
+ * ONLY here: lib/gmail.ts sendEmail() refuses to send from any of them.
+ *
+ * irish@theproductboxes.com (owner, 22 Dec 2026): the ZeeDesk CSR was
+ * answering ZeeDesk customers from this mailbox, so those emails and the
+ * prices in them never reached ZeeDesk. The reply sweep reads it ONLY for mail
+ * to or from customers who already have a ZeeDesk lead (lib/emailsweep.ts,
+ * WATCHED_MAILBOXES); the rest of the mailbox is The Product Boxes' own work
+ * and is never read.
+ */
+export const DWD_MAILBOXES: readonly string[] = ['info@zeecustomboxes.com', 'irish@theproductboxes.com']
 
 const SCOPE = 'https://www.googleapis.com/auth/gmail.modify'
 const TOKEN_URL = 'https://oauth2.googleapis.com/token'

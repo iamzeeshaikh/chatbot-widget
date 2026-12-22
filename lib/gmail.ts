@@ -18,7 +18,7 @@
 // nothing usable. The plaintext token never leaves this module — no route
 // returns it, and it is never logged.
 
-import { isDwdMailbox, dwdAccessToken } from './gmaildwd'
+import { isDwdMailbox, dwdAccessToken, DWD_MAILBOXES } from './gmaildwd'
 import { createCipheriv, createDecipheriv, randomBytes, createHash, createHmac, timingSafeEqual } from 'crypto'
 import { supabase } from './supabase'
 import { REMINDER_SITE } from './reminders'
@@ -811,6 +811,11 @@ export function buildMime(m: OutgoingEmail, messageId: string): string {
  * email waits with the rest of the background work.
  */
 export async function sendEmail(agentEmail: string, cfg: GoogleConfig, m: OutgoingEmail, byPerson = false): Promise<SentResult> {
+  // A mailbox reached through the service account is read, never sent from
+  // (lib/gmaildwd.ts).
+  if (DWD_MAILBOXES.includes(agentEmail.trim().toLowerCase())) {
+    throw new Error(`${agentEmail} is read-only here. Send from your own Gmail.`)
+  }
   const token = await accessTokenFor(agentEmail, cfg, byPerson)
 
   // Verify the From against Google's own list on every send — the composer's
@@ -831,13 +836,19 @@ export async function sendEmail(agentEmail: string, cfg: GoogleConfig, m: Outgoi
 
   // A throttled send is refused before Gmail acts on it, so the retry inside
   // gapi() cannot deliver the same message twice.
-  const { res, json: j } = await gapi(`${API}/messages/send`, {
+  const send = (threadId?: string) => gapi(`${API}/messages/send`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
     // threadId here is what makes Gmail file it in the existing conversation
     // rather than starting a new one.
-    body: JSON.stringify(m.threadId ? { raw, threadId: m.threadId } : { raw }),
+    body: JSON.stringify(threadId ? { raw, threadId } : { raw }),
   }, 'your email', true)
+  let { res, json: j } = await send(m.threadId)
+  // The thread lives in ANOTHER mailbox (the customer's message was captured
+  // from a colleague's Gmail or a watched mailbox): Gmail refuses the id and
+  // sends nothing. Sent again as its own thread; In-Reply-To and References
+  // still keep it in the customer's conversation.
+  if (m.threadId && res.status === 404) ({ res, json: j } = await send())
   if (res.status === 401 || res.status === 403) {
     forgetAccessToken(agentEmail)
     throw new GmailAuthError(j.error?.message || 'Gmail refused to send. Reconnect Gmail and try again.')
