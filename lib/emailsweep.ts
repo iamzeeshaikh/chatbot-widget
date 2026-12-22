@@ -429,14 +429,17 @@ export const MIRRORED_MAILBOXES: Record<string, { workspace: Workspace; fallback
  * never creates a lead, nothing is ever sent from it (sendEmail refuses), and
  * the rest of the mailbox, The Product Boxes' own work, is never read.
  */
-export const WATCHED_MAILBOXES: Record<string, { sites: readonly string[] }> = {
-  'irish@theproductboxes.com': { sites: ZEEDESK_SITES },
+export const WATCHED_MAILBOXES: Record<string, { sites: readonly string[]; leadsBefore?: string }> = {
+  // Only the customers this mailbox was already dealing with (owner, 22 Dec
+  // 2026): new ZeeDesk customers are handled from a ZeeDesk mailbox, so a lead
+  // made after this date is never looked for here.
+  'irish@theproductboxes.com': { sites: ZEEDESK_SITES, leadsBefore: '2026-12-22T19:00:00Z' },
 }
 const WATCH_LOOKBACK_DAYS = 90
 const WATCH_THREADS_PER_RUN = 30
 
 /** Every customer address with a lead on `sites` in the last 90 days. */
-async function watchedCustomers(sites: readonly string[], now: Date): Promise<Set<string>> {
+async function watchedCustomers(sites: readonly string[], now: Date, before = '9999-12-31'): Promise<Set<string>> {
   const since = new Date(now.getTime() - WATCH_LOOKBACK_DAYS * 86_400_000).toISOString()
   const out = new Set<string>()
   const add = (v: unknown) => {
@@ -444,13 +447,13 @@ async function watchedCustomers(sites: readonly string[], now: Date): Promise<Se
     if (e && !isNoiseSender(e) && !OWN_DOMAINS.has(e.split('@')[1] ?? '')) out.add(e)
   }
   for (let from = 0; ; from += 1000) {
-    const { data } = await supabase.from('leads').select('email').in('site_id', [...sites]).gte('created_at', since).range(from, from + 999)
+    const { data } = await supabase.from('leads').select('email').in('site_id', [...sites]).gte('created_at', since).lt('created_at', before).range(from, from + 999)
     for (const r of data ?? []) add(r.email)
     if (!data || data.length < 1000) break
   }
   for (let from = 0; ; from += 1000) {
     const { data } = await supabase.from('chat_logs').select('message').eq('role', 'lead_capture')
-      .in('site_id', [...sites]).gte('created_at', since).range(from, from + 999)
+      .in('site_id', [...sites]).gte('created_at', since).lt('created_at', before).range(from, from + 999)
     for (const r of data ?? []) { try { add(JSON.parse(r.message)?.email) } catch { /* skip */ } }
     if (!data || data.length < 1000) break
   }
@@ -464,7 +467,7 @@ async function watchedThreads(
 ): Promise<ThreadRef[]> {
   const w = WATCHED_MAILBOXES[agent.toLowerCase()]
   if (!w) return []
-  const customers = await watchedCustomers(w.sites, now)
+  const customers = await watchedCustomers(w.sites, now, w.leadsBefore)
   const addrs = [...customers]
   const hits: { id: string; threadId: string; inbound: boolean }[] = []
   for (let i = 0; i < addrs.length; i += CUSTOMER_SEARCH_BATCH) {
