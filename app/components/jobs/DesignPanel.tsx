@@ -75,10 +75,12 @@ export function FilesGrid({ files, skin }: { files: RequestFile[]; skin: JobSkin
   )
 }
 
-export default function DesignPanel({ job, perms, files, nameOf, me, skin, onChanged, postJson }: {
+export default function DesignPanel({ job, perms, files, briefFiles = 0, nameOf, me, skin, onChanged, postJson }: {
   job: Job
   perms: DesignPerms | null
   files: RequestFile[]
+  /** How many files the customer sent on the lead itself (shown under Customer brief). */
+  briefFiles?: number
   nameOf: (email: string) => string
   me: string
   skin: JobSkin
@@ -132,8 +134,9 @@ export default function DesignPanel({ job, perms, files, nameOf, me, skin, onCha
 
       {/* 1. What the person who asked attached. */}
       <div>
-        <p className={skin.label}>Customer&apos;s files{job.createdBy ? ` from ${nameOf(job.createdBy)}` : ''}{files.length ? ` (${files.length})` : ''}</p>
-        {files.length > 0 ? <FilesGrid files={files} skin={skin} /> : <p className={skin.muted}>No files were attached to this request.</p>}
+        <p className={skin.label}>Files from {job.createdBy ? nameOf(job.createdBy) : 'the request'}{files.length ? ` (${files.length})` : ''}</p>
+        {files.length > 0 ? <FilesGrid files={files} skin={skin} />
+          : <p className={skin.muted}>{briefFiles ? 'No extra files were attached. The customer’s own files are under Customer brief below.' : 'No files were attached to this request.'}</p>}
       </div>
 
       {/* 2. Sent back: what to change, in the reviewer's words. */}

@@ -398,7 +398,7 @@ function JobView({ me, jobId, openLead }: Props) {
 
             {/* Design board: the files and the link come right after the request, then the server folder. */}
             {flow && (
-              <DesignPanel job={job} perms={design} files={requestFiles} nameOf={(e) => memberName(members, e)} me={myEmail} skin={ZD_SKIN}
+              <DesignPanel job={job} perms={design} files={requestFiles} briefFiles={brief?.files.length ?? 0} nameOf={(e) => memberName(members, e)} me={myEmail} skin={ZD_SKIN}
                 postJson={(url, body) => fetch(url, postJson(body))}
                 onChanged={(j, p) => {
                   const wasDirty = JSON.stringify(job) !== JSON.stringify(draft)

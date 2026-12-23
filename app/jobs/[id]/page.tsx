@@ -366,7 +366,7 @@ export default function JobPage() {
 
             {/* Design board: the files and the link come right after the request, then the server folder. */}
             {flow && (
-              <DesignPanel job={job} perms={design} files={requestFiles} nameOf={nameOf} me={me} skin={ZEEOPS_SKIN}
+              <DesignPanel job={job} perms={design} files={requestFiles} briefFiles={brief_?.files.length ?? 0} nameOf={nameOf} me={me} skin={ZEEOPS_SKIN}
                 onChanged={(j, p) => {
                   // Unsaved typing in the form is kept; an untouched form simply follows the job.
                   const wasDirty = JSON.stringify(job) !== JSON.stringify(draft)
