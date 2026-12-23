@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getMember, canAccessSite } from '@/lib/auth'
 import { hasFeature } from '@/lib/workspaces'
 import { mayOpenJob } from '@/lib/jobaccess'
-import { listJobs, jobCount, writeJob, notifyJob } from '@/lib/jobstore'
+import { refusalFor, listJobs, jobCount, writeJob, notifyJob } from '@/lib/jobstore'
 import { newJobId, type Job } from '@/lib/jobs'
 import { jobContactsHidden, jobWithoutContacts } from '@/lib/jobprivacy'
 
@@ -19,7 +19,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   const all = await listJobs(m.workspace)
   const design = all.find((j) => j.id === id)
   if (!design || (design.siteId && !canAccessSite(m, design.siteId))) return NextResponse.json({ error: 'Not found' }, { status: 404 })
-  if (!(await mayOpenJob(m, design))) return NextResponse.json({ error: 'This job is on a lead that is not yours.' }, { status: 403 })
+  if (!(await mayOpenJob(m, design))) return NextResponse.json({ error: await refusalFor(m.workspace, design) }, { status: 403 })
   if (design.track === 'production') return NextResponse.json({ error: 'Only a design job can be sent to production.' }, { status: 400 })
   // A member who may not see customer contacts (lib/jobprivacy.ts; never true
   // for the Model Town workspace, whose answer is untouched).

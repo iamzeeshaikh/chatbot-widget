@@ -51,7 +51,8 @@
     "test:mailformat": "node --import ./scripts/ts-resolve.mjs scripts/mailformat.test.ts",
     "test:pastehtml": "node --import ./scripts/ts-resolve.mjs scripts/pastehtml.test.ts",
     "test:dialledcalls": "node --import ./scripts/ts-resolve.mjs scripts/dialledcalls.test.ts",
-    "test:sizefields": "node --import ./scripts/ts-resolve.mjs scripts/sizefields.test.ts"
+    "test:sizefields": "node --import ./scripts/ts-resolve.mjs scripts/sizefields.test.ts",
+    "test:jobsdesign": "node --import ./scripts/ts-resolve.mjs scripts/jobsdesign.test.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.108.0",

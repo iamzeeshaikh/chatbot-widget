@@ -1207,3 +1207,42 @@ profit in rupees over the orders whose profit is known (`fig.profitPkr`). It fol
 a click sets the Month filter (`'YYYY-MM'`, `'<YYYY-MM'` for Older, `NO_DATE`). Expenses and net profit
 follow a single calendar month only (`plainMonth`). There is no "awaiting check" review in this ledger
 (every sale counts as soon as it is saved), so that column and the bulk check are not here.
+
+## Design jobs: files in, a server link out, reviewed by whoever asked (2026-12)
+
+Packaging and ZeeDesk only (every route is gated on `'jobs'`; sports has no Jobs). Pure rules in
+`lib/designflow.ts` (the loop) and `lib/jobboard.ts` (board counts and filters), who-may-do-what in
+`lib/designaccess.ts`, `npm run test:jobsdesign`. Estimation and Production jobs are unchanged.
+- **Statuses.** Stored values are unchanged, so older jobs read as before; the Design board adds
+  `changes` ("Changes requested", design track only; `parseJob` turns it into `in_process` anywhere
+  else). `statusLabel(status, track)` gives the Design board plain names: Not started, Designer
+  working, Changes requested, Ready for review (`verification`), Approved. The job page shows the
+  Changes requested step only while a job is there.
+- **Request.** "New job" from a lead (ZeeOps `/jobs?new=1&lead=`, ZeeDesk `NewJobDrawer`) may attach up
+  to 10 customer files (email attachment types, 10 MB each): `POST /api/jobs/upload` (guardLeadAccess
+  'jobs'; designer accounts refused) hands a signed upload URL into the private `crm-email-attachments`
+  bucket under `jobs/<site>/<lead>/req-…`; `DELETE` removes a file taken off the form. `POST /api/jobs`
+  keeps only paths in that lead's folder that exist (`job.attachments`), plus an optional server folder
+  (`job.folder`) and the first `designLog` line. Removing a job keeps its files.
+- **Designer** = the job's assignee (an unassigned job is taken by a designer account, which then has it);
+  admins too. The designer never uploads: the box takes a link only and `POST /api/jobs/[id]/design` is
+  JSON only (multipart or a file-ish key → 415). Pending shows one button, Start work; Designer working /
+  Changes requested show "Paste the server link" + "Send to customer team".
+- **Reviewer** = admin, the person who asked (`createdBy`), a team lead, or the lead's owner; never the
+  person who sent the newest link, never a jobs-only account. Approve, or Ask for changes with a reason.
+- **PATCH** may move a design job only back to Not started / Designer working, and out of review or
+  approval only for a reviewer (`patchMoveAllowed`); the review steps go through `/design` so
+  `job.designLog` (requested, started, moved, link, approved, rejected) stays whole.
+- **Alerts** use the existing push (`sendPushToMember`, link `jobUrl(ws, id)` so ZeeDesk opens `/#job/<id>`):
+  link sent → the person who asked and the lead's owner; approve / ask for changes → the designer.
+  A reassignment alerts only the new assignee. Choosing a name in Assigned to saves at once.
+- **Page order** (`app/jobs/[id]` and `app/zd/screens/JobDetail.tsx`, shared pieces in
+  `app/components/jobs/` drawn with a skin): the request, then Files and design link, then Server folder,
+  then the customer brief. A designer who opens a colleague's job is told whose it is; a member refused a
+  job is told whose job it is by name (`jobRefusal`).
+- **Board** (`/jobs`, ZeeDesk `#jobs`): designer / asked by / website / month filters, a totals line with
+  "Waiting on" buttons (who each review waits on, longest wait), needed-by with overdue, the Approved /
+  Shipped column shows the newest 7 days (at most 10) with "Show older". Designers open on Mine only
+  (`?who=all` on `/jobs` shows everyone's). "Assign to" lists the designers first.
+- Not ported from the sister app: the "Review design link" task on the lead (alerts only here), the
+  estimator role split, the RFQ form and client-name fields.

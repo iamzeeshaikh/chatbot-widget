@@ -12,7 +12,8 @@
 
 import { useEffect, useState } from 'react'
 import { Plus } from 'lucide-react'
-import { JOB_STATUS_LABEL, JOB_TRACK_LABEL, JOB_TYPE_LABEL, type Job } from '@/lib/jobs'
+import { JOB_TRACK_LABEL, JOB_TYPE_LABEL, statusLabel, type Job } from '@/lib/jobs'
+import { latestLink, openRejection } from '@/lib/designflow'
 import { timeAgo } from '@/lib/datetime'
 import { jobHref } from '../jobhash'
 import { NewJobDrawer, STATUS_RULE, memberName, type JobMember } from './Jobs'
@@ -76,9 +77,11 @@ export default function LeadJobs({ leadId, me, leadName }: {
                 <span className="flex items-baseline gap-2">
                   <span className="min-w-0 truncate font-medium text-[#1f73b7]">{j.number} · {j.title}</span>
                   <span className="ml-auto shrink-0 inline-flex items-center gap-1.5 text-[12px] text-[#49545c]">
-                    <span className="h-2 w-2 rounded-full" style={{ backgroundColor: STATUS_RULE[j.status] }} aria-hidden />{JOB_STATUS_LABEL[j.status]}
+                    <span className="h-2 w-2 rounded-full" style={{ backgroundColor: STATUS_RULE[j.status] }} aria-hidden />{statusLabel(j.status, j.track)}
                   </span>
                 </span>
+                {openRejection(j) && <span className="block truncate text-[12px] text-[#cc3340]">Changes asked: {openRejection(j)?.note}</span>}
+                {!openRejection(j) && latestLink(j) && <span className="block truncate text-[12px] text-[#49545c]">Design link: {latestLink(j)?.link}</span>}
                 <span className="block truncate text-[11px] text-[#87929d]">
                   {[j.track === 'production' ? JOB_TRACK_LABEL.production : JOB_TYPE_LABEL[j.type], j.assignee ? memberName(members, j.assignee) : 'Unassigned', `in this step since ${timeAgo(j.statusAt || j.updatedAt)}`].join(' · ')}
                 </span>
