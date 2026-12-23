@@ -3,6 +3,9 @@
 import { useEffect, useState } from 'react'
 import { Delete, Phone, X } from 'lucide-react'
 import { requestBrowserCall, watchSoftphoneReady } from '@/lib/softphonebus'
+import { DIAL_COUNTRIES, DEFAULT_DIAL_COUNTRY, isDialCountry, normaliseDialed, type DialCountry } from '@/lib/dialcountry'
+import { formatPhone } from '@/lib/phoneformat'
+import { browserIsPackagingKind } from '@/lib/clientworkspace'
 
 // Calling a number that is NOT on a record yet.
 //
@@ -34,6 +37,24 @@ function dialHint(typed: string): string {
   return 'Start with + and the country code'
 }
 
+// Packaging + ZeeDesk (ported from WizPack, 21 Dec 2026): the pad carries +1 /
+// +44 / +61, and a number typed without a code gets the picked one. The hint
+// says exactly what will be dialled. The sports pad keeps dialHint above.
+function countryHint(typed: string, country: DialCountry): string {
+  const t = typed.trim()
+  const name = DIAL_COUNTRIES.find((c) => c.id === country)!.name
+  if (!t.replace(/\D/g, '')) return `Numbers without a code are dialled as ${name}`
+  const r = normaliseDialed(t, country)
+  if (!r.ok) return r.error
+  const f = formatPhone(r.e164)
+  return `${f.display}${f.country ? ` · ${f.country}` : ''}`
+}
+
+const COUNTRY_KEY = 'zee-dial-country'
+function savedCountry(): DialCountry {
+  try { const v = localStorage.getItem(COUNTRY_KEY); return isDialCountry(v) ? v : DEFAULT_DIAL_COUNTRY } catch { return DEFAULT_DIAL_COUNTRY }
+}
+
 export default function DialPad() {
   const [ready, setReady] = useState(false)
   const [open, setOpen] = useState(false)
@@ -41,6 +62,15 @@ export default function DialPad() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [made, setMade] = useState<{ leadId: string } | null>(null)
+  // The pad renders only after the softphone registers (in the browser), so
+  // reading the cookie and the saved pick at first render cannot mismatch the
+  // server's HTML. Sports: no country picker, the old behaviour exactly.
+  const [withCountry] = useState(() => (typeof window === 'undefined' ? false : browserIsPackagingKind()))
+  const [country, setCountry] = useState<DialCountry>(() => (typeof window === 'undefined' ? DEFAULT_DIAL_COUNTRY : savedCountry()))
+  const pickCountry = (c: DialCountry) => {
+    setCountry(c); setError('')
+    try { localStorage.setItem(COUNTRY_KEY, c) } catch { /* private window: this session only */ }
+  }
 
   useEffect(() => watchSoftphoneReady(setReady), [])
 
@@ -54,7 +84,7 @@ export default function DialPad() {
       const res = await fetch('/api/calls/target', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ phone: typed }),
+        body: JSON.stringify(withCountry ? { phone: typed, country } : { phone: typed }),
       })
       const j = await res.json().catch(() => ({}))
       if (!res.ok) { setError(j?.error ?? 'That call could not be started.'); return }
@@ -98,8 +128,20 @@ export default function DialPad() {
               <X className="h-3.5 w-3.5" aria-hidden />
             </button>
           </div>
+          {/* Country code for a number typed without one: +1 by default, the last pick remembered. */}
+          {withCountry && (
+            <div role="group" aria-label="Country code" data-testid="dial-country" className="mt-3 grid grid-cols-3 gap-1 rounded-lg border border-gray-300 p-0.5">
+              {DIAL_COUNTRIES.map((c) => (
+                <button key={c.id} type="button" onClick={() => pickCountry(c.id)} aria-pressed={country === c.id}
+                  title={`Numbers without a code are dialled as ${c.name}`}
+                  className={`rounded-md px-1 py-1 text-[11px] font-semibold leading-tight ${country === c.id ? 'bg-blue-600 text-white' : 'text-gray-700 hover:bg-gray-100'}`}>
+                  {c.label}<span className="block text-[9px] font-medium opacity-80">{c.name}</span>
+                </button>
+              ))}
+            </div>
+          )}
           {/* The number as it will be dialled: typed, pasted or tapped in. */}
-          <div className="mt-3 flex items-center gap-1 border-b border-gray-200 pb-2">
+          <div className={`${withCountry ? 'mt-2' : 'mt-3'} flex items-center gap-1 border-b border-gray-200 pb-2`}>
             <input
               value={number} onChange={(e) => setNumber(e.target.value.replace(/[^\d+*#\s()-]/g, ''))}
               onKeyDown={(e) => { if (e.key === 'Enter') call() }}
@@ -113,7 +155,9 @@ export default function DialPad() {
               <Delete className="h-4 w-4" aria-hidden />
             </button>
           </div>
-          <p className="mt-1.5 h-4 text-center text-[11px] text-gray-500">{dialHint(number)}</p>
+          {withCountry
+            ? <p className="mt-1.5 min-h-4 text-center text-[11px] text-gray-500" aria-live="polite" data-testid="dial-hint">{countryHint(number, country)}</p>
+            : <p className="mt-1.5 h-4 text-center text-[11px] text-gray-500">{dialHint(number)}</p>}
           <div className="mt-2 grid grid-cols-3 gap-2">
             {KEYS.map(([k, sub]) => (
               <button key={k} type="button" onClick={() => setNumber((n) => n + k)}

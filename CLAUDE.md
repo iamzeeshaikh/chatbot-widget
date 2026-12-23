@@ -493,6 +493,19 @@ first live run cannot push 139 notifications at once, which the dry run showed.
   status `inbound_missed` and no `by`. It is NOT a person's contact: quotebot
   (`isPersonCallRow`), firstresponse and wabot skip it. Keep that in any new reader.
 
+### Parity batch 3 with WizPack (packaging + ZeeDesk, 23 Dec 2026)
+Sports is untouched by every item here: server paths check `workspaceKind(ws) === 'packaging'`,
+client pieces check `browserIsPackagingKind()` (`lib/clientworkspace.ts`, the `zee-auth` cookie)
+and render nothing / the old markup otherwise.
+- **Dial pad country codes** (`lib/dialcountry.ts`, pure, `npm run test:dialcountry`): the pad
+  has +1 US/Canada (default), +44 UK, +61 Australia; the pick is remembered per browser
+  (`zee-dial-country`). A number typed with `+`, `00` (or `011` on +1) is dialled as typed; one
+  without a code is read the way that country writes it or refused with a plain reason, never
+  guessed. `/api/calls/target` takes `{phone, country}` (an old tab sends none = +1) and
+  normalises again. A NEW record for a UK number is filed on the workspace's first .co.uk site
+  as a labelled placeholder (`dialPlaceholderSite`), so `callerIdForSite` rings out from the UK
+  line; US numbers and countries with no site of their own keep the old rule. Sports: the old pad.
+
 ### Enforce access server-side
 Workspace isolation and per-member site access are decided **on the server**, in the
 API route — never only by hiding UI. A member without access to a lead's site gets
