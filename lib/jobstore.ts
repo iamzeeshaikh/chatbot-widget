@@ -81,3 +81,11 @@ export async function notifyJob(ws: Workspace, job: Job, actor: Member, title: s
     title, body, url: jobUrl(ws, job.id), tag: `job-${job.id}`,
   }).catch(() => 0)))
 }
+
+/** The refusal for a member who may not open this job, naming whose job it is (lib/jobaccess.ts jobRefusal). */
+export async function refusalFor(ws: Workspace, job: Pick<Job, 'assignee' | 'createdBy'>): Promise<string> {
+  const { jobRefusal } = await import('./jobaccess')
+  const members = await workspaceMembers(ws).catch(() => [])
+  const nameOf = (email: string) => members.find((m) => m.email === email)?.name || email.split('@')[0]
+  return jobRefusal(job, nameOf)
+}

@@ -9,26 +9,36 @@
 //   DELETE /api/jobs/[id]              remove the job
 //   POST   /api/jobs/[id]/messages     write a message
 //   POST   /api/jobs/[id]/production   open the production job of an approved design
+//   POST   /api/jobs/[id]/design       Design board: start, send the link, approve, ask for changes
 //   GET    /api/logo/[siteId]          the site's logo, on the printed production form
 //
 // The step line across the top is the whole workflow and the button under it
 // is the one next step. Any step can still be picked from the list, because
 // real work goes backwards too. The server looks the job up in this member's
 // own workspace and nowhere else; an id from anywhere else is "not found".
+//
+// Design-board jobs (Dec 2026, lib/designflow.ts) move through the Files and
+// design link box (app/components/jobs/DesignPanel.tsx, the same one ZeeOps
+// shows): the request first, then the files and the link, then the server
+// folder. Choosing a name in Assigned to saves at once.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowLeft, Loader2, Plus, Printer, Save, Send, Trash2 } from 'lucide-react'
 import { formatDateTime, timeAgo } from '@/lib/datetime'
 import {
-  JOB_STATUS_LABEL, JOB_TRACK_LABEL, JOB_TYPES, JOB_TYPE_LABEL, NEXT_ACTION, ORDER_TYPES,
-  blankEstimate, blankProductionItem, jobDesigners, statusesOf, tierMath,
+  JOB_TRACK_LABEL, JOB_TYPES, JOB_TYPE_LABEL, NEXT_ACTION, ORDER_TYPES,
+  blankEstimate, blankProductionItem, jobDesigners, statusesOf, statusLabel, tierMath,
   type Estimate, type EstimateTier, type Job, type JobMessage, type JobStatus, type JobType,
   type ProductionForm, type ProductionItem,
 } from '@/lib/jobs'
 import type { JobBrief } from '@/lib/jobbrief'
 import { JOBS_HREF, jobHref } from '../jobhash'
-import { STATUS_RULE, TypeChip, memberName, rememberBoard, serverSaid, type JobMember } from './Jobs'
+import { AssignChoices, STATUS_RULE, TypeChip, ZD_SKIN, memberName, rememberBoard, serverSaid, type JobMember } from './Jobs'
+import DesignPanel, { type DesignPerms, type RequestFile } from '@/app/components/jobs/DesignPanel'
+import ServerFolder from '@/app/components/jobs/ServerFolder'
+import { assignOptions } from '@/lib/jobboard'
+import { usesDesignFlow, DESIGN_PATCH_STATUSES } from '@/lib/designflow'
 import {
   Chip, Empty, LeadLink, Notice, postJson,
   BTN_DANGER, BTN_PLAIN, BTN_PRIMARY, CARD, INPUT, LABEL, TEXTAREA,
@@ -88,6 +98,9 @@ function JobView({ me, jobId, openLead }: Props) {
   const [brief, setBrief] = useState<JobBrief | null>(null)
   const [productionDraft, setProductionDraft] = useState<ProductionForm | null>(null)
   const [contactsHidden, setContactsHidden] = useState(false)
+  const [design, setDesign] = useState<DesignPerms | null>(null)
+  const [requestFiles, setRequestFiles] = useState<RequestFile[]>([])
+  const [designer, setDesigner] = useState(false)
   const [loadError, setLoadError] = useState('')
   const [error, setError] = useState('')
   const [note, setNote] = useState('')
@@ -113,6 +126,7 @@ function JobView({ me, jobId, openLead }: Props) {
       setMessages(j.messages ?? []); setMembers(j.members ?? []); setJob(j.job); setDraft(j.job)
       setBrief(j.brief ?? null); setProductionDraft(j.productionDraft ?? null)
       setContactsHidden(!!j.contactsHidden || !!j.jobsOnly)
+      setDesign(j.design ?? null); setRequestFiles(Array.isArray(j.requestFiles) ? j.requestFiles : []); setDesigner(!!j.designer)
       rememberBoard((j.job as Job).track)
     }).catch(() => { if (alive) setLoadError('Could not reach the server. Check your connection and try again.') })
     return () => { alive = false }
@@ -125,6 +139,7 @@ function JobView({ me, jobId, openLead }: Props) {
     if (!r?.ok) return
     const j = await r.json().catch(() => null)
     if (j && Array.isArray(j.messages)) setMessages(j.messages)
+    if (j?.design) setDesign(j.design)
   }, [api])
   useEffect(() => { const t = window.setInterval(() => { void refreshMessages() }, 15000); return () => window.clearInterval(t) }, [refreshMessages])
   // Scroll the message list, not the page.
@@ -154,17 +169,28 @@ function JobView({ me, jobId, openLead }: Props) {
 
   /** `all` = the whole form was sent, so the saved job replaces the draft; a
    *  status change alone leaves unsaved typing where it is. */
-  async function patch(body: Partial<Job>, all = false) {
+  async function patch(body: Partial<Job>, all = false): Promise<boolean> {
     setBusy(true); setError(''); setNote('')
     const r = await fetch(api, postJson(body, 'PATCH')).catch(() => null)
     const j = r ? await r.json().catch(() => null) : null
     setBusy(false)
-    if (!r) { setError('Could not reach the server. Check your connection and try again.'); return }
-    if (!r.ok || !j?.job) { setError(serverSaid(j?.error, 'That did not save. Try again.')); return }
+    if (!r) { setError('Could not reach the server. Check your connection and try again.'); return false }
+    if (!r.ok || !j?.job) { setError(serverSaid(j?.error, 'That did not save. Try again.')); return false }
     const saved = j.job as Job
     setJob(saved)
-    setDraft((d) => (all || !d ? saved : { ...d, status: saved.status, statusAt: saved.statusAt, updatedAt: saved.updatedAt, updatedBy: saved.updatedBy }))
+    setDraft((d) => (all || !d ? saved : { ...d, ...body, status: saved.status, statusAt: saved.statusAt, updatedAt: saved.updatedAt, updatedBy: saved.updatedBy, ...(saved.designLog ? { designLog: saved.designLog } : {}) }))
     setNote(shippingNote(j.saleSync as SaleSync | undefined))
+    return true
+  }
+
+  // Choosing a name in "Assigned to" saves at once; if the server refuses, the
+  // list goes back to who has the job and the reason shows.
+  async function assign(assignee: string) {
+    const before = job?.assignee ?? ''
+    setDraft((d) => (d ? { ...d, assignee } : d))
+    if (assignee === before) return
+    if (!(await patch({ assignee }))) setDraft((d) => (d ? { ...d, assignee: before } : d))
+    else void refreshMessages()
   }
 
   async function saveEdits() {
@@ -172,7 +198,8 @@ function JobView({ me, jobId, openLead }: Props) {
     const { title, type, requirements, assignee, dueAt, estimate } = draft
     // A form filled from the invoice and not saved yet is saved with the first Save.
     const production = draft.production ?? (job.track === 'production' ? productionDraft : null)
-    await patch({ title, type, requirements, assignee, dueAt, estimate, ...(production ? { production } : {}) }, true)
+    const folder = usesDesignFlow(job) ? { folder: (draft.folder ?? '').trim() } : {}
+    await patch({ title, type, requirements, assignee, dueAt, estimate, ...folder, ...(production ? { production } : {}) }, true)
   }
 
   async function send(e: React.FormEvent) {
@@ -209,12 +236,19 @@ function JobView({ me, jobId, openLead }: Props) {
   const set = (p: Partial<Job>) => setDraft((d) => (d ? { ...d, ...p } : d))
   const est: Estimate | null = draft.estimate
   const setEst = (p: Partial<Estimate>) => set({ estimate: { ...(est ?? blankEstimate()), ...p } })
-  const steps = statusesOf(job.track)
+  const flow = usesDesignFlow(job)
+  // "Changes requested" is a detour, not a step every design passes: shown only while the job is there.
+  const steps = statusesOf(job.track).filter((st) => st !== 'changes' || job.status === 'changes')
   const idx = steps.indexOf(job.status)
-  const next = NEXT_ACTION[job.status]
+  // Design board: the Files and design link box moves the job, never a bare status button.
+  const next = flow ? undefined : NEXT_ACTION[job.status]
+  const stepChoices = flow ? steps.filter((st) => st === job.status || (DESIGN_PATCH_STATUSES as readonly string[]).includes(st)) : steps
+  const showStepList = !flow || !!design?.review
+  const someoneElses = designer && !!job.assignee && job.assignee.toLowerCase() !== myEmail
   const form = draft.production ?? (job.track === 'production' ? productionDraft : null)
   const canSendToProduction = job.track !== 'production' && job.status === 'approved' && !job.productionJobId
   const designers = jobDesigners(me.workspace)
+  const opts = assignOptions(members, designers, job.track)
   const siteName = brief?.site || job.siteId
   // The assignee may have left the team since: keep them in the list so saving
   // the job does not quietly unassign it.
@@ -239,7 +273,7 @@ function JobView({ me, jobId, openLead }: Props) {
             <TypeChip type={job.type} />
             <h1 className="min-w-0 text-[16px] font-semibold break-words">{job.title}</h1>
           </div>
-          <p className="text-[12px] text-[#68737d] truncate">{JOB_TRACK_LABEL[job.track]} board · {JOB_STATUS_LABEL[job.status]}</p>
+          <p className="text-[12px] text-[#68737d] truncate">{JOB_TRACK_LABEL[job.track]} board · {statusLabel(job.status, job.track)}</p>
         </div>
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {confirming ? (
@@ -269,11 +303,17 @@ function JobView({ me, jobId, openLead }: Props) {
 
         {/* Where it stands */}
         <section className={`${CARD} px-4 py-3`} aria-label="Status">
+          {someoneElses && (
+            <p className={`mb-3 ${ZD_SKIN.note.info}`} role="note">
+              This is {memberName(members, job.assignee)}&apos;s job{job.createdBy ? `, asked for by ${memberName(members, job.createdBy)}` : ''}. Ask them before you change anything.
+            </p>
+          )}
+          {designer && !job.assignee && flow && <p className={`mb-3 ${ZD_SKIN.note.info}`} role="note">Nobody has this job yet. Press Start work below and it becomes yours.</p>}
           <ol className="grid gap-2" style={{ gridTemplateColumns: `repeat(${steps.length}, minmax(0, 1fr))` }} aria-label="Steps on this board">
             {steps.map((st, i) => (
-              <li key={st} className="min-w-0" aria-current={i === idx ? 'step' : undefined} title={JOB_STATUS_LABEL[st]}>
+              <li key={st} className="min-w-0" aria-current={i === idx ? 'step' : undefined} title={statusLabel(st, job.track)}>
                 <div className="h-1 rounded-full" style={{ backgroundColor: i <= idx ? STATUS_RULE[job.status] : '#e9ebed' }} />
-                <p className={`mt-1 truncate text-[12px] ${i === idx ? 'font-semibold text-[#2f3941]' : i < idx ? 'text-[#49545c]' : 'text-[#87929d]'}`}>{JOB_STATUS_LABEL[st]}</p>
+                <p className={`mt-1 truncate text-[12px] ${i === idx ? 'font-semibold text-[#2f3941]' : i < idx ? 'text-[#49545c]' : 'text-[#87929d]'}`}>{statusLabel(st, job.track)}</p>
               </li>
             ))}
           </ol>
@@ -283,20 +323,27 @@ function JobView({ me, jobId, openLead }: Props) {
                 {NEXT_LABEL[job.status] ?? next.label}
               </button>
             )}
-            {job.status === 'verification' && (
+            {!flow && job.status === 'verification' && (
               <button type="button" disabled={busy} onClick={() => void patch({ status: 'in_process' })} className={BTN_PLAIN}>Needs changes, back to In Process</button>
+            )}
+            {flow && job.status !== 'approved' && (
+              <a href="#" className={LINK} onClick={(e) => { e.preventDefault(); document.getElementById('design')?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }}>
+                {job.status === 'verification' ? 'Review it in Files and design link' : 'Send the design in Files and design link'}
+              </a>
             )}
             {canSendToProduction && (
               <button type="button" disabled={busy} onClick={() => void toProduction()} className={dirty ? BTN_PLAIN : BTN_PRIMARY}>Send to production</button>
             )}
             {job.productionJobId && <a href={jobHref(job.productionJobId)} className={LINK}>In production: open the production job</a>}
             {job.sourceJobId && <a href={jobHref(job.sourceJobId)} className={LINK}>Open the approved design job</a>}
-            <label className="ml-auto inline-flex items-center gap-1.5 text-[12px] text-[#68737d]">Step
-              <select value={job.status} disabled={busy} onChange={(e) => void patch({ status: e.target.value as JobStatus })}
-                className="h-8 px-2 rounded-md bg-white border border-[#d8dcde] text-[13px] text-[#2f3941] outline-none focus:border-[#1f73b7] cursor-pointer">
-                {steps.map((st) => <option key={st} value={st}>{JOB_STATUS_LABEL[st]}</option>)}
-              </select>
-            </label>
+            {showStepList && (
+              <label className="ml-auto inline-flex items-center gap-1.5 text-[12px] text-[#68737d]">{flow ? 'Put back to' : 'Step'}
+                <select value={job.status} disabled={busy} onChange={(e) => void patch({ status: e.target.value as JobStatus })}
+                  className="h-8 px-2 rounded-md bg-white border border-[#d8dcde] text-[13px] text-[#2f3941] outline-none focus:border-[#1f73b7] cursor-pointer">
+                  {stepChoices.map((st) => <option key={st} value={st}>{statusLabel(st, job.track)}</option>)}
+                </select>
+              </label>
+            )}
             <span className="text-[12px] text-[#68737d]" title={formatDateTime(job.statusAt || job.updatedAt)}>since {timeAgo(job.statusAt || job.updatedAt)}, last change by {memberName(members, job.updatedBy)}</span>
           </div>
           {canSendToProduction && <p className="mt-2 text-[12px] text-[#68737d]">Send to production opens a new job on the Production board with the same customer, requirements and estimate.</p>}
@@ -311,7 +358,7 @@ function JobView({ me, jobId, openLead }: Props) {
 
             {/* Requirements, then the estimate under them: the estimator reads one while filling the other. */}
             <section className={`${CARD} px-4 py-3 space-y-3`} aria-label="Requirements">
-              <h2 className={SECTION_HEAD}>Requirements</h2>
+              <h2 className={SECTION_HEAD}>{flow ? 'Request' : 'Requirements'}</h2>
               <F label="Title"><input className={INPUT} value={draft.title} maxLength={160} onChange={(e) => set({ title: e.target.value })} /></F>
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                 <F label="Type">
@@ -320,10 +367,10 @@ function JobView({ me, jobId, openLead }: Props) {
                   </select>
                 </F>
                 <F label="Assigned to">
-                  <select className={INPUT} value={draft.assignee} onChange={(e) => set({ assignee: e.target.value })}>
+                  <select className={INPUT} value={draft.assignee} disabled={busy} onChange={(e) => void assign(e.target.value)}>
                     <option value="">Unassigned</option>
                     {!assigneeKnown && <option value={draft.assignee}>{memberName(members, draft.assignee)} (no longer on the team)</option>}
-                    {members.map((m) => <option key={m.email} value={m.email}>{m.name}{designers.includes(m.email) ? ' (designer / estimator)' : ''}</option>)}
+                    <AssignChoices opts={opts} />
                   </select>
                 </F>
                 <F label="Needed by"><input type="date" className={INPUT} value={draft.dueAt} onChange={(e) => set({ dueAt: e.target.value })} /></F>
@@ -337,6 +384,8 @@ function JobView({ me, jobId, openLead }: Props) {
                   placeholder="Size, style, material, printing, quantity, links to artwork" onChange={(e) => set({ requirements: e.target.value })} />
               </F>
 
+              {/* A design job shows an estimate only when one was already added (older jobs). */}
+              {(!flow || est) && (<>
               <div className="flex items-center border-t border-[#e9ebed] -mx-4 px-4 pt-3">
                 <h2 className={SECTION_HEAD}>Estimate</h2>
                 {!est && <button type="button" onClick={() => set({ estimate: blankEstimate() })} className={`${BTN_PLAIN} ml-auto`}><Plus size={14} aria-hidden />Add estimate</button>}
@@ -344,7 +393,19 @@ function JobView({ me, jobId, openLead }: Props) {
               {!est
                 ? <p className="text-[12px] text-[#68737d]">No estimate on this job yet. Add one to record the specification, the price per quantity and the cost.</p>
                 : <EstimateForm est={est} setEst={setEst} />}
+              </>)}
             </section>
+
+            {/* Design board: the files and the link come right after the request, then the server folder. */}
+            {flow && (
+              <DesignPanel job={job} perms={design} files={requestFiles} nameOf={(e) => memberName(members, e)} me={myEmail} skin={ZD_SKIN}
+                postJson={(url, body) => fetch(url, postJson(body))}
+                onChanged={(j, p) => {
+                  const wasDirty = JSON.stringify(job) !== JSON.stringify(draft)
+                  setJob(j); setDraft((d) => (d && wasDirty ? { ...d, status: j.status, statusAt: j.statusAt, updatedAt: j.updatedAt, updatedBy: j.updatedBy, assignee: j.assignee, designLog: j.designLog } : j)); setDesign(p)
+                }} />
+            )}
+            {flow && <ServerFolder saved={job.folder ?? ''} value={draft.folder ?? ''} onChange={(folder) => set({ folder })} skin={ZD_SKIN} />}
 
             {/* What the customer asked for, with their contact details taken out by the server. */}
             {hasBrief && brief && (

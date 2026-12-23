@@ -86,18 +86,39 @@ export function trackForType(type: string | undefined): JobTrack {
   return type === 'production' ? 'production' : type === 'estimate' ? 'estimate' : 'design'
 }
 
+// The Design board (Dec 2026, lib/designflow.ts) has one more step,
+// "Changes requested": the person who asked sent the designer's link back with
+// what to change. It is a detour, not a step every design passes. On the
+// Design board `verification` reads "Ready for review" (statusLabel): the
+// designer's link waits for the person who asked. The stored values are the
+// same as before, so every older job reads exactly as it did.
 export const DESIGN_STATUSES = ['pending', 'in_process', 'verification', 'approved'] as const
+export const DESIGN_BOARD_STATUSES = ['pending', 'in_process', 'changes', 'verification', 'approved'] as const
 export const PRODUCTION_STATUSES = ['stock', 'printing', 'lamination', 'die_cutting', 'packing', 'shipped'] as const
-export const JOB_STATUSES = [...DESIGN_STATUSES, ...PRODUCTION_STATUSES] as const
+export const JOB_STATUSES = [...DESIGN_BOARD_STATUSES, ...PRODUCTION_STATUSES] as const
 export type JobStatus = (typeof JOB_STATUSES)[number]
 
 export function statusesOf(track: JobTrack): readonly JobStatus[] {
-  return track === 'production' ? PRODUCTION_STATUSES : DESIGN_STATUSES
+  return track === 'production' ? PRODUCTION_STATUSES : track === 'design' ? DESIGN_BOARD_STATUSES : DESIGN_STATUSES
 }
+
+/** A status's name on its board: plain words on the Design board, where the designers work. */
+export function statusLabel(status: JobStatus, track: JobTrack): string {
+  if (track === 'design') return DESIGN_LABEL[status as keyof typeof DESIGN_LABEL] ?? JOB_STATUS_LABEL[status] ?? status
+  return JOB_STATUS_LABEL[status] ?? status
+}
+const DESIGN_LABEL = {
+  pending: 'Not started',
+  in_process: 'Designer working',
+  changes: 'Changes requested',
+  verification: 'Ready for review',
+  approved: 'Approved',
+} as const
 
 export const JOB_STATUS_LABEL: Record<JobStatus, string> = {
   pending: 'Pending',
   in_process: 'In Process',
+  changes: 'Changes requested',
   verification: 'Verification',
   approved: 'Approved',
   stock: 'Stock',
@@ -108,7 +129,7 @@ export const JOB_STATUS_LABEL: Record<JobStatus, string> = {
   shipped: 'Shipped',
 }
 export const JOB_STATUS_DOT: Record<JobStatus, string> = {
-  pending: '#9ca3af', in_process: '#2563eb', verification: '#d97706', approved: '#16a34a',
+  pending: '#9ca3af', in_process: '#2563eb', changes: '#dc2626', verification: '#d97706', approved: '#16a34a',
   stock: '#78716c', printing: '#2563eb', lamination: '#0891b2', die_cutting: '#7c3aed', packing: '#d97706', shipped: '#0f766e',
 }
 /** What the button on a job says, to move it to the next status. */
@@ -216,6 +237,12 @@ export interface Job {
   estimate: Estimate | null
   /** Production jobs: the production form, once someone saves it. */
   production?: ProductionForm | null
+  /** Design board: the customer's files the person who asked attached (paths in the private bucket, signed on read). */
+  attachments?: JobFile[]
+  /** Design board: where the files are, or should be saved, on the company server. One plain line. */
+  folder?: string
+  /** Design board: every step of the request → link → review loop (lib/designflow.ts). */
+  designLog?: DesignEvent[]
   createdBy: string
   createdAt: string
   updatedBy: string
@@ -223,6 +250,10 @@ export interface Job {
   statusAt: string
   deleted?: boolean
 }
+
+export interface JobFile { path: string; name: string; mime: string; size: number }
+export type DesignEventKind = 'requested' | 'started' | 'moved' | 'link' | 'approved' | 'rejected'
+export interface DesignEvent { id: string; kind: DesignEventKind; by: string; at: string; link?: string; note?: string }
 
 export interface JobMessage { id: string; jobId: string; author: string; body: string; at: string }
 
@@ -297,6 +328,7 @@ export function cleanJobInput(raw: unknown): Partial<Job> {
   if ('dueAt' in o) out.dueAt = /^\d{4}-\d{2}-\d{2}$/.test(String(o.dueAt)) ? String(o.dueAt) : ''
   if ('estimate' in o) out.estimate = cleanEstimate(o.estimate)
   if ('production' in o) out.production = cleanProductionForm(o.production)
+  if ('folder' in o) out.folder = String(o.folder ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 500)
   return out
 }
 
@@ -312,6 +344,8 @@ export function parseJob(message: string | null | undefined): Job | null {
     }
     // Estimate jobs saved on the old shared design board move to Estimation.
     if (j.track === 'design' && j.type === 'estimate') j.track = 'estimate'
+    // "Changes requested" lives on the Design board only; anywhere else it is work in process.
+    if (j.status === 'changes' && j.track !== 'design') j.status = 'in_process'
     if (!statusesOf(j.track).includes(j.status)) j.status = statusesOf(j.track)[0]
     return j
   } catch { return null }

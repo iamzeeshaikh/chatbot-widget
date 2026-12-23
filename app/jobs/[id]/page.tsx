@@ -8,16 +8,28 @@
 // Send to production → Mark shipped). Any status can still be picked from the
 // dropdown, because real work goes backwards too ("verification failed, fix the
 // bleed").
+//
+// Design-board jobs (Dec 2026, lib/designflow.ts) move through the Files and
+// design link box instead: the designer pastes the server link and presses
+// "Send to customer team", the person who asked presses Approve or "Ask for
+// changes". The page reads top to bottom as the work goes: the request, then
+// the files and the link, then the server folder. Choosing a name in Assigned
+// to saves at once.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useParams } from 'next/navigation'
 import { ArrowLeft, Plus, Save, Send, Trash2 } from 'lucide-react'
 import { ProductionFormEditor, ProductionSheet } from './ProductionForm'
+import DesignPanel, { type DesignPerms, type RequestFile } from '@/app/components/jobs/DesignPanel'
+import ServerFolder from '@/app/components/jobs/ServerFolder'
+import { ZEEOPS_SKIN } from '@/app/components/jobs/skin'
+import { assignOptions } from '@/lib/jobboard'
+import { usesDesignFlow, DESIGN_PATCH_STATUSES } from '@/lib/designflow'
 import { formatDateTime, timeAgo } from '@/lib/datetime'
 import {
-  JOB_STATUS_LABEL, JOB_STATUS_DOT, JOB_TYPES, JOB_TYPE_LABEL, JOB_TYPE_STYLE, NEXT_ACTION, JOB_DESIGNERS,
-  JOB_TRACK_LABEL, statusesOf,
+  JOB_STATUS_DOT, JOB_TYPES, JOB_TYPE_LABEL, JOB_TYPE_STYLE, NEXT_ACTION, JOB_DESIGNERS,
+  JOB_TRACK_LABEL, statusesOf, statusLabel,
   blankEstimate, tierMath, type Estimate, type ProductionForm, type Job, type JobMessage, type JobStatus, type JobType,
 } from '@/lib/jobs'
 
@@ -37,6 +49,9 @@ export default function JobPage() {
   const [jobsOnly, setJobsOnly] = useState(false)
   const [brief, setBrief] = useState<{ site: string; text: string; customerSaid: string[]; files: { url: string; name: string; mime: string; size: number; at: string; from: string }[] } | null>(null)
   const [productionDraft, setProductionDraft] = useState<ProductionForm | null>(null)
+  const [design, setDesign] = useState<DesignPerms | null>(null)
+  const [requestFiles, setRequestFiles] = useState<RequestFile[]>([])
+  const [designer, setDesigner] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [text, setText] = useState('')
@@ -47,7 +62,7 @@ export default function JobPage() {
     const r = await fetch(`/api/jobs/${encodeURIComponent(jobId)}`)
     if (!r.ok) return
     const j = await r.json().catch(() => null)
-    if (j) setMessages(j.messages)
+    if (j) { setMessages(j.messages); if (j.design) setDesign(j.design) }
   }, [jobId])
   useEffect(() => {
     let alive = true
@@ -56,6 +71,7 @@ export default function JobPage() {
       if (!alive) return
       if (!r.ok) { setError(j.error ?? 'Could not load this job.'); return }
       setMessages(j.messages); setMembers(j.members); setMe(j.me); setJob(j.job); setDraft(j.job); setJobsOnly(!!j.jobsOnly); setBrief(j.brief ?? null); setProductionDraft(j.productionDraft ?? null)
+      setDesign(j.design ?? null); setRequestFiles(Array.isArray(j.requestFiles) ? j.requestFiles : []); setDesigner(!!j.designer)
     }).catch(() => { if (alive) setError('Could not load this job.') })
     return () => { alive = false }
   }, [jobId])
@@ -74,8 +90,20 @@ export default function JobPage() {
     const r = await fetch(`/api/jobs/${encodeURIComponent(jobId)}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
     const j = await r.json().catch(() => ({}))
     setBusy(false)
-    if (!r.ok) { setError(j.error ?? 'That did not save.'); return }
-    setJob(j.job); setDraft((d) => (d ? { ...d, ...body, status: j.job.status, statusAt: j.job.statusAt, updatedAt: j.job.updatedAt, updatedBy: j.job.updatedBy } : j.job))
+    if (!r.ok) { setError(j.error ?? 'That did not save.'); return false }
+    setJob(j.job); setDraft((d) => (d ? { ...d, ...body, status: j.job.status, statusAt: j.job.statusAt, updatedAt: j.job.updatedAt, updatedBy: j.job.updatedBy, ...(j.job.designLog ? { designLog: j.job.designLog } : {}) } : j.job))
+    return true
+  }
+
+  // Choosing a name in "Assigned to" saves at once: a designer picked a
+  // colleague, did not press Save changes, and took the job for locked. If the
+  // server refuses, the list goes back to who has the job and the reason shows.
+  async function assign(assignee: string) {
+    const before = job?.assignee ?? ''
+    setDraft((d) => (d ? { ...d, assignee } : d))
+    if (assignee === before) return
+    if (!(await patch({ assignee }))) setDraft((d) => (d ? { ...d, assignee: before } : d))
+    else void load()
   }
 
   async function saveEdits() {
@@ -83,7 +111,8 @@ export default function JobPage() {
     const { title, type, requirements, assignee, dueAt, estimate } = draft
     // An unsaved form filled from the invoice is saved with the first Save.
     const production = draft.production ?? (job?.track === 'production' ? productionDraft : null)
-    await patch({ title, type, requirements, assignee, dueAt, estimate, ...(production ? { production } : {}) })
+    const folder = job && usesDesignFlow(job) ? { folder: (draft.folder ?? '').trim() } : {}
+    await patch({ title, type, requirements, assignee, dueAt, estimate, ...folder, ...(production ? { production } : {}) })
   }
 
   async function send(e: React.FormEvent) {
@@ -116,9 +145,21 @@ export default function JobPage() {
   const set = (p: Partial<Job>) => setDraft((d) => (d ? { ...d, ...p } : d))
   const est: Estimate | null = draft.estimate
   const setEst = (p: Partial<Estimate>) => set({ estimate: { ...(est ?? blankEstimate()), ...p } })
-  const steps = statusesOf(job.track)
+  const flow = usesDesignFlow(job)
+  // "Changes requested" is a detour, not a step every design passes: shown only while the job is there.
+  const steps = statusesOf(job.track).filter((st) => st !== 'changes' || job.status === 'changes')
   const idx = steps.indexOf(job.status)
-  const next = NEXT_ACTION[job.status]
+  // Design board: the Files and design link box moves the job, never a bare status button.
+  const next = flow ? undefined : NEXT_ACTION[job.status]
+  // On a design job the Step list is for putting a job back (reviewers and admins only).
+  const stepChoices = flow ? steps.filter((st) => st === job.status || (DESIGN_PATCH_STATUSES as readonly string[]).includes(st)) : steps
+  const showStepList = !flow || !!design?.review
+  const designers = Object.values(JOB_DESIGNERS).flat()
+  const opts = assignOptions(members, designers, job.track)
+  const assigneeKnown = !draft.assignee || members.some((m) => m.email === draft.assignee)
+  // A designer who opens a colleague's job is told whose it is (and who asked).
+  const someoneElses = designer && !!job.assignee && job.assignee.toLowerCase() !== me.toLowerCase()
+  const brief_ = brief && (brief.text || brief.customerSaid.length > 0 || brief.files.length > 0) ? brief : null
   const form = draft.production ?? (job.track === 'production' ? productionDraft : null)
   const canSendToProduction = job.track !== 'production' && job.status === 'approved' && !job.productionJobId
 
@@ -146,11 +187,19 @@ export default function JobPage() {
         {/* ── where it stands ─────────────────────────────────────────── */}
         <section className="rounded-xl border border-gray-200 bg-white p-4">
           <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-gray-500">{JOB_TRACK_LABEL[job.track]}</p>
-          <ol className={`grid grid-cols-3 gap-2 ${steps.length > 4 ? 'sm:grid-cols-6' : 'sm:grid-cols-4'}`} aria-label="Job status">
+          {someoneElses && (
+            <p className={`mb-3 ${ZEEOPS_SKIN.note.info}`} role="note">
+              This is {nameOf(job.assignee)}&apos;s job{job.createdBy ? `, asked for by ${nameOf(job.createdBy)}` : ''}. Ask them before you change anything.
+            </p>
+          )}
+          {designer && !job.assignee && flow && (
+            <p className={`mb-3 ${ZEEOPS_SKIN.note.info}`} role="note">Nobody has this job yet. Press Start work below and it becomes yours.</p>
+          )}
+          <ol className={`grid grid-cols-3 gap-2 ${steps.length > 5 ? 'sm:grid-cols-6' : steps.length > 4 ? 'sm:grid-cols-5' : 'sm:grid-cols-4'}`} aria-label="Job status">
             {steps.map((st, i) => (
               <li key={st} className="min-w-0">
                 <div className="h-1.5 rounded-full" style={{ background: i <= idx ? JOB_STATUS_DOT[job.status] : '#e5e7eb' }} />
-                <p className={`mt-1 truncate text-[11px] ${i === idx ? 'font-bold text-gray-900' : 'text-gray-500'}`}>{JOB_STATUS_LABEL[st]}</p>
+                <p className={`mt-1 truncate text-[11px] ${i === idx ? 'font-bold text-gray-900' : 'text-gray-500'}`}>{statusLabel(st, job.track)}</p>
               </li>
             ))}
           </ol>
@@ -161,7 +210,7 @@ export default function JobPage() {
                 {next.label}
               </button>
             )}
-            {job.status === 'verification' && (
+            {!flow && job.status === 'verification' && (
               <button type="button" disabled={busy} onClick={() => patch({ status: 'in_process' })}
                 className="rounded-lg border border-amber-300 bg-amber-100 px-3 py-1.5 text-sm font-semibold text-amber-700 hover:bg-amber-200">
                 Needs changes — back to In Process
@@ -179,12 +228,19 @@ export default function JobPage() {
             {job.sourceJobId && (
               <a href={`/jobs/${encodeURIComponent(job.sourceJobId)}`} className="text-xs font-semibold text-blue-700 hover:underline">← the approved design job</a>
             )}
-            <label className="ml-auto inline-flex items-center gap-1.5 text-xs text-gray-600">Status
-              <select value={job.status} disabled={busy} onChange={(e) => patch({ status: e.target.value as JobStatus })}
-                className="rounded-lg border border-gray-300 bg-white px-2 py-1 text-xs">
-                {steps.map((st) => <option key={st} value={st}>{JOB_STATUS_LABEL[st]}</option>)}
-              </select>
-            </label>
+            {flow && (
+              <a href="#design" className="text-xs font-semibold text-blue-700 hover:underline">
+                {job.status === 'verification' ? 'Review it in Files and design link ↓' : job.status === 'approved' ? '' : 'Send the design in Files and design link ↓'}
+              </a>
+            )}
+            {showStepList && (
+              <label className="ml-auto inline-flex items-center gap-1.5 text-xs text-gray-600">{flow ? 'Put back to' : 'Status'}
+                <select value={job.status} disabled={busy} onChange={(e) => patch({ status: e.target.value as JobStatus })}
+                  className="rounded-lg border border-gray-300 bg-white px-2 py-1 text-xs">
+                  {stepChoices.map((st) => <option key={st} value={st}>{statusLabel(st, job.track)}</option>)}
+                </select>
+              </label>
+            )}
             <span className="text-[11px] text-gray-500">since {timeAgo(job.statusAt || job.updatedAt)} · by {nameOf(job.updatedBy)}</span>
           </div>
         </section>
@@ -201,7 +257,7 @@ export default function JobPage() {
                 estimator reads one while filling the other (2026-10-31: tabs
                 meant switching back and forth) ─────────────────────────── */}
             <section className="rounded-xl border border-gray-200 bg-white p-4 space-y-3">
-              <h2 className="text-sm font-bold text-gray-800">Requirements</h2>
+              <h2 className="text-sm font-bold text-gray-800">{flow ? 'Request' : 'Requirements'}</h2>
                 <div className="space-y-3">
               <div>
                 <label className={label} htmlFor="j-title">Title</label>
@@ -216,9 +272,15 @@ export default function JobPage() {
                 </div>
                 <div>
                   <label className={label} htmlFor="j-assignee">Assigned to</label>
-                  <select id="j-assignee" className={input} value={draft.assignee} onChange={(e) => set({ assignee: e.target.value })}>
+                  <select id="j-assignee" className={input} value={draft.assignee} disabled={busy} onChange={(e) => void assign(e.target.value)}>
                     <option value="">Unassigned</option>
-                    {members.map((m) => <option key={m.email} value={m.email}>{m.name}{Object.values(JOB_DESIGNERS).flat().includes(m.email) ? ' — designer / estimator' : ''}</option>)}
+                    {!assigneeKnown && <option value={draft.assignee}>{nameOf(draft.assignee)} (no longer on the team)</option>}
+                    {opts.designers.length > 0 ? (
+                      <>
+                        <optgroup label="Designers">{opts.designers.map((m) => <option key={m.email} value={m.email}>{m.name}</option>)}</optgroup>
+                        <optgroup label="Everyone else">{opts.others.map((m) => <option key={m.email} value={m.email}>{m.name}</option>)}</optgroup>
+                      </>
+                    ) : opts.others.map((m) => <option key={m.email} value={m.email}>{m.name}</option>)}
                   </select>
                 </div>
                 <div>
@@ -237,6 +299,8 @@ export default function JobPage() {
                 <textarea id="j-req" className={input} rows={7} value={draft.requirements} onChange={(e) => set({ requirements: e.target.value })} />
               </div>
                 </div>
+              {/* A design job shows an estimate only when one was already added (older jobs). */}
+              {(!flow || est) && (<>
               <div className="flex items-center border-t border-gray-100 -mx-4 px-4 pt-3">
                 <h2 className="text-sm font-bold text-gray-800">Estimate</h2>
                 {!est && <button type="button" onClick={() => set({ estimate: blankEstimate() })} className="ml-auto inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline"><Plus size={12} aria-hidden /> Add estimate</button>}
@@ -297,28 +361,41 @@ export default function JobPage() {
                   <div className="max-w-xs"><label className={label} htmlFor="j-pcost">Production cost</label><input id="j-pcost" className={input} value={est.productionCost ?? ''} placeholder="$" onChange={(e) => setEst({ productionCost: e.target.value })} /></div>
                 </>
               )}
+              </>)}
             </section>
+
+            {/* Design board: the files and the link come right after the request, then the server folder. */}
+            {flow && (
+              <DesignPanel job={job} perms={design} files={requestFiles} nameOf={nameOf} me={me} skin={ZEEOPS_SKIN}
+                onChanged={(j, p) => {
+                  // Unsaved typing in the form is kept; an untouched form simply follows the job.
+                  const wasDirty = JSON.stringify(job) !== JSON.stringify(draft)
+                  setJob(j); setDraft((d) => (d && wasDirty ? { ...d, status: j.status, statusAt: j.statusAt, updatedAt: j.updatedAt, updatedBy: j.updatedBy, assignee: j.assignee, designLog: j.designLog } : j)); setDesign(p)
+                }} />
+            )}
+            {flow && <ServerFolder saved={job.folder ?? ''} value={draft.folder ?? ''} onChange={(folder) => set({ folder })} skin={ZEEOPS_SKIN} />}
+
             {/* ── what the customer asked for (lib/jobbrief.ts) ─────── */}
-            {brief && (brief.text || brief.customerSaid.length > 0 || brief.files.length > 0) && (
+            {brief_ && (
               <section className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-4 space-y-3">
                 <div className="flex items-center gap-2">
                   <h2 className="text-sm font-bold text-gray-800">Customer brief</h2>
-                  <span className="text-[11px] text-gray-500">{brief.site} · what the customer sent us (contact details hidden)</span>
+                  <span className="text-[11px] text-gray-500">{brief_.site} · what the customer sent us (contact details hidden)</span>
                 </div>
-                {brief.text && <pre className="whitespace-pre-wrap font-sans text-[13px] leading-relaxed text-gray-800 bg-white rounded-lg border border-indigo-100 p-3 max-h-72 overflow-y-auto">{brief.text}</pre>}
-                {brief.customerSaid.length > 0 && (
+                {brief_.text && <pre className="whitespace-pre-wrap font-sans text-[13px] leading-relaxed text-gray-800 bg-white rounded-lg border border-indigo-100 p-3 max-h-72 overflow-y-auto">{brief_.text}</pre>}
+                {brief_.customerSaid.length > 0 && (
                   <div>
                     <p className="text-[11px] font-semibold text-gray-600 mb-1">Customer&apos;s messages</p>
                     <ul className="space-y-1 max-h-60 overflow-y-auto">
-                      {brief.customerSaid.map((m, i) => <li key={i} className="text-[13px] text-gray-800 bg-white rounded-lg border border-indigo-100 px-3 py-1.5 whitespace-pre-wrap">{m}</li>)}
+                      {brief_.customerSaid.map((m, i) => <li key={i} className="text-[13px] text-gray-800 bg-white rounded-lg border border-indigo-100 px-3 py-1.5 whitespace-pre-wrap">{m}</li>)}
                     </ul>
                   </div>
                 )}
-                {brief.files.length > 0 && (
+                {brief_.files.length > 0 && (
                   <div>
-                    <p className="text-[11px] font-semibold text-gray-600 mb-1">Customer&apos;s files · {brief.files.length}</p>
+                    <p className="text-[11px] font-semibold text-gray-600 mb-1">Customer&apos;s files · {brief_.files.length}</p>
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                      {brief.files.map((f, i) => (
+                      {brief_.files.map((f, i) => (
                         <a key={i} href={f.url} target="_blank" rel="noopener" className="block rounded-lg border border-indigo-100 bg-white p-1.5 hover:border-indigo-400" title={f.name}>
                           {/^image\//.test(f.mime)
                             ? <img src={f.url} alt={f.name} className="h-24 w-full object-contain rounded" />

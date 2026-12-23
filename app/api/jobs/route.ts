@@ -8,6 +8,8 @@ import { listJobs, jobCount, writeJob, workspaceMembers, notifyJob } from '@/lib
 import { withoutContacts } from '@/lib/productionform'
 import { jobContactsHidden, jobWithoutContacts } from '@/lib/jobprivacy'
 import { cleanJobInput, newJobId, statusesOf, trackForType, JOB_TYPE_LABEL, type Job } from '@/lib/jobs'
+import { cleanFolder, cleanRequestFiles, designEvent } from '@/lib/designflow'
+import { existingFiles } from '@/lib/jobfiles'
 
 export const dynamic = 'force-dynamic'
 
@@ -43,7 +45,8 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const c = await member(req)
   if ('error' in c) return c.error
-  const input = cleanJobInput(await req.json().catch(() => ({})))
+  const raw = await req.json().catch(() => ({})) as Record<string, unknown>
+  const input = cleanJobInput(raw)
   if (!input.title) return NextResponse.json({ error: 'Give the job a title.' }, { status: 400 })
 
   let leadName = ''
@@ -60,6 +63,14 @@ export async function POST(req: NextRequest) {
     leadName = r.lead?.name || r.lead?.email || ''
   }
   const now = new Date().toISOString()
+  const track = input.track ?? trackForType(input.type)
+  // Design board (lib/designflow.ts): the customer's files the person asking
+  // attached (only paths in this lead's own folder that really exist), the
+  // server folder, and the first line of the job's history.
+  const attachments = track === 'design' && input.leadId && siteId
+    ? await existingFiles(cleanRequestFiles(raw.attachments, siteId, input.leadId)).catch(() => [])
+    : []
+  const folder = track === 'design' ? cleanFolder(raw.folder) : ''
   const job: Job = {
     id: newJobId(),
     number: `J-${String((await jobCount(c.m.workspace)) + 1).padStart(4, '0')}`,
@@ -71,6 +82,9 @@ export async function POST(req: NextRequest) {
     leadId: input.leadId ?? '', leadName, siteId, dueAt: input.dueAt ?? '',
     estimate: input.estimate ?? null,
     createdBy: c.m.email, createdAt: now, updatedBy: c.m.email, updatedAt: now, statusAt: now,
+    ...(track === 'design' ? { designLog: [designEvent('requested', c.m.email, {}, now)] } : {}),
+    ...(attachments.length ? { attachments } : {}),
+    ...(folder ? { folder } : {}),
   }
   const err = await writeJob(c.m.workspace, job)
   if (err) return NextResponse.json({ error: 'The job did not save.' }, { status: 500 })
