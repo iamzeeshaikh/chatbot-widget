@@ -2,7 +2,9 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getMember, canAccessSite, HARDCODED_ACCOUNTS, appSecret, type Member } from '@/lib/auth'
 import { createHmac } from 'node:crypto'
 import { safeEqual } from '@/lib/safeequal'
-import { hasFeature, defaultOwnerForSite } from '@/lib/workspaces'
+import { hasFeature, defaultOwnerForSite, workspaceKind } from '@/lib/workspaces'
+import { sendPushToMember } from '@/lib/push'
+import { agentDisplayName } from '@/lib/agentname'
 import { canSeeAllLeads, visibleToMember } from '@/lib/teamlead'
 import { isOwnLeadsOnly } from '@/lib/ownleads'
 import { supabase } from '@/lib/supabase'
@@ -225,6 +227,24 @@ export async function POST(req: NextRequest) {
     })
 
     const appliedSet = new Set(applied)
+    // Packaging + ZeeDesk (ported from WizPack, 20 Dec 2026): tell each new
+    // owner once, however many leads they were given. Not on an undo, not for
+    // leads taken for oneself, not for a lead that was already theirs. Never
+    // fatal. Sports: unchanged.
+    if (action === 'owner' && workspaceKind(member.workspace) === 'packaging') {
+      const me = member.email.trim().toLowerCase()
+      const given = new Map<string, string[]>()
+      for (const w of work) {
+        if (!w.email || w.email === me || !appliedSet.has(w.id)) continue
+        if ((before.get(w.id)?.owner ?? '').trim().toLowerCase() === w.email) continue
+        given.set(w.email, [...(given.get(w.email) ?? []), w.id])
+      }
+      await Promise.all([...given].map(([to, ids]) => sendPushToMember(to, member.workspace, {
+        title: ids.length === 1 ? 'A lead was assigned to you' : `${ids.length} leads were assigned to you`,
+        body: `${agentDisplayName(member.email)} assigned you ${ids.length === 1 ? 'a lead' : `${ids.length} leads`}. Open ${ids.length === 1 ? 'it' : 'them'} to answer.`,
+        url: ids.length === 1 ? `/leads/${encodeURIComponent(ids[0])}` : '/pipeline', tag: `assigned-bulk-${to}`,
+      }).catch(() => 0)))
+    }
     const allSkipped = [...skipped, ...unassignable.map((id) => ({ id, reason: 'no-access' as const }))]
     return respond({ applied, skipped: allSkipped, failed }, {
       note: describeSkipped(skipped) + (unassignable.length

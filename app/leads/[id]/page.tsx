@@ -50,6 +50,7 @@ import EmailComposer, { type ReplyTo } from './EmailComposer'
 import { orderDetails } from '@/lib/lostreasons'
 import { Card, EmptyLine, EmptyState, InlineField, Prop, PropGroup, QuickAction, Skeleton } from './ui'
 import GlobalSearch from '@/app/components/GlobalSearch'
+import NotifyBell from '@/app/components/NotifyBell'
 import { useLiveVersion } from '@/app/components/useLiveVersion'
 
 // Kept in step with lib/whatsappstatus.ts. Deliberately hedged wording: an
@@ -562,6 +563,7 @@ export default function LeadRecordPage() {
                 {markingRead ? 'Marking…' : `${record.unreadReplies} new repl${record.unreadReplies === 1 ? 'y' : 'ies'}`}
               </button>
             )}
+            <NotifyBell />
             <GlobalSearch compact />
             <span className="hidden lg:inline-flex items-center gap-1 text-[10px] font-medium text-gray-500 bg-gray-100 border border-gray-200 rounded-full px-2 py-0.5"
               title="Counted automatically from agent replies — a burst of replies in one sitting counts as one follow-up">

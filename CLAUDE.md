@@ -505,6 +505,16 @@ and render nothing / the old markup otherwise.
   normalises again. A NEW record for a UK number is filed on the workspace's first .co.uk site
   as a labelled placeholder (`dialPlaceholderSite`), so `callerIdForSite` rings out from the UK
   line; US numbers and countries with no site of their own keep the old rule. Sports: the old pad.
+- **Notifications bell** (`lib/notifycore.ts` pure, `lib/notify.ts`, `/api/notifications`,
+  `app/components/NotifyBell.tsx`, `npm run test:notify`): every `sendPushToMember` alert is also
+  kept as a `crm_notify` row (in `CRM_ROLES`) on the reserved `zeeops-crm` site, ONE session per
+  member (`zeeops-notify-<ws>-<email>`); `crm_notify_read` holds what they read (newest wins). The
+  bell (dashboard header, Pipeline, Tasks, lead record, Inbox, Reports, Jobs; an "Alerts" button
+  on the ZeeDesk rail) lists the last 7 days, 50 max, unread count, "Mark all as read"; it polls
+  once a minute while visible. A lead given by hand (`/api/leads/[id]/owner`, bulk owner) pushes
+  its new owner "A lead was assigned to you" (no customer detail). The team-wide broadcast
+  (`sendPushToWorkspace`) skips the jobs-only designer account. Jobs-only and own-leads-only
+  accounts may call `/api/notifications`. Sports: no rows written, the route 403s, no bell.
 
 ### Enforce access server-side
 Workspace isolation and per-member site access are decided **on the server**, in the

@@ -17,7 +17,8 @@ export const JOBS_ONLY_EMAILS = ['jenniferwright@shopcardboardboxes.com']
 export const JOBS_ONLY_UIDS = ['1d90b4ee-f0d1-4014-9b20-5ba8ff1eab87']
 
 /** What a jobs-only account may call. */
-const JOBS_ONLY_API = ['/api/jobs', '/api/auth/', '/api/admin/push-subscribe', '/api/version', '/api/logo/']
+// '/api/notifications': their own alerts under the bell, only what was already pushed to them.
+const JOBS_ONLY_API = ['/api/jobs', '/api/auth/', '/api/admin/push-subscribe', '/api/version', '/api/logo/', '/api/notifications']
 
 export function isJobsOnly(email: string | null | undefined): boolean {
   return JOBS_ONLY_EMAILS.includes(String(email ?? '').trim().toLowerCase())

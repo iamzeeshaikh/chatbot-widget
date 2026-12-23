@@ -11,6 +11,7 @@
 // member's workspace; this file never decides whose data is shown.
 
 import MarkMistake from './MarkMistake'
+import NotifyBell from '@/app/components/NotifyBell'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   LayoutDashboard, MessageSquare, Users, Inbox, KanbanSquare, CheckSquare, BarChart3, UserCog, LogOut, Volume2, VolumeX, Bell, BellOff,
@@ -779,6 +780,8 @@ export default function ZdApp() {
           ? <RailButton key={g.items[0].href} href={g.items[0].href} icon={g.items[0].railIcon ?? g.items[0].icon} label={g.items[0].title ?? g.items[0].label} text={g.items[0].label} active={g.items[0].active} onClick={g.items[0].onClick} />
           : g.items.length > 1 ? <RailGroup key={g.text} icon={g.icon} text={g.text} label={g.label} items={g.items} /> : null)}
         <div className="flex-1" />
+        {/* My own alerts (lib/notifycore.ts), the same list as the bell on the other dashboards. */}
+        <NotifyBell variant="rail" />
         <RailButton icon={<UserCheck size={20} />} label={`Who is online: ${online} of ${team.length} teammate${team.length === 1 ? '' : 's'}`} text={`${online} online`} active={showTeam} expanded={showTeam} onClick={() => setShowTeam((v) => !v)} />
         <RailButton href="#team" icon={<UserCog size={20} />} label={me.role === 'admin' ? 'Team and settings' : 'Your profile'} text={me.role === 'admin' ? 'Team' : 'Profile'} active={section === 'team'} onClick={() => setSection('team')} />
         {/* Sound, alerts and sign out sit behind the avatar: with every screen

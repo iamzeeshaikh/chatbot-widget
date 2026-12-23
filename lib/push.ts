@@ -9,6 +9,8 @@ import { supabase } from './supabase'
 import type { Workspace } from './workspaces'
 import { ownLeadsOnlyEmails, hideContactsEmails } from './auth'
 import { scrubText } from './pii'
+import { recordNotification, notifyApplies } from './notify'
+import { isJobsOnly } from './jobsonly'
 
 export const PUSH_SUB_ROLE = 'push_sub'
 const PUSH_SITE = 'zeeops-push'
@@ -132,6 +134,10 @@ export async function sendPushToWorkspace(ws: Workspace, payload: PushPayload): 
   } catch (err) {
     console.error('[push] own-leads lookup failed (non-fatal):', err instanceof Error ? err.message : err)
   }
+  // Packaging + ZeeDesk (ported from WizPack, 20 Dec 2026): the designer's
+  // jobs-only account never gets the team's broadcast, which names customers it
+  // may not see. Its own alerts still reach it through sendPushToMember.
+  if (notifyApplies(ws)) subs = subs.filter((s) => !isJobsOnly(s.email))
   return deliverRespectingPrivacy(ws, subs, payload)
 }
 
@@ -162,12 +168,19 @@ async function deliverRespectingPrivacy(ws: Workspace, subs: SubRow[], payload: 
 // them and nobody else — so this filters the workspace's subscriptions down to
 // a single email rather than broadcasting.
 //
+// Packaging + ZeeDesk: every alert sent here is ALSO listed under the bell in
+// the top bar for that member (lib/notifycore.ts, ported from WizPack 20 Dec
+// 2026), device or no device, so every sender is covered without knowing about
+// it. recordNotification never throws, so it cannot cost the push. Sports: no
+// list, the push alone as before.
+//
 // Returns how many devices actually accepted the push, so the reminder sweep
 // can tell "delivered" from "this member has no device registered".
 export async function sendPushToMember(email: string, ws: Workspace, payload: PushPayload): Promise<number> {
   const target = email.trim().toLowerCase()
   if (!target) return 0
-  const subs = (await safeSubs(ws)).filter((s) => (s.email ?? '').trim().toLowerCase() === target)
+  const [all] = await Promise.all([safeSubs(ws), recordNotification(target, ws, payload)])
+  const subs = all.filter((s) => (s.email ?? '').trim().toLowerCase() === target)
   if (subs.length === 0) return 0
   await deliverRespectingPrivacy(ws, subs, payload)
   return subs.length

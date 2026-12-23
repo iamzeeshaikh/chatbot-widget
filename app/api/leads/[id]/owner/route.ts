@@ -3,6 +3,9 @@ import { getMember, canAccessSite, HARDCODED_ACCOUNTS, type Member } from '@/lib
 import { guardLeadAccess } from '@/lib/leadrecord'
 import { setAssignment } from '@/lib/assignment'
 import { supabase } from '@/lib/supabase'
+import { sendPushToMember } from '@/lib/push'
+import { agentDisplayName } from '@/lib/agentname'
+import { workspaceKind } from '@/lib/workspaces'
 
 export const dynamic = 'force-dynamic'
 
@@ -49,5 +52,15 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   }
 
   await setAssignment(id, access.siteId, target)
+  // Packaging + ZeeDesk (ported from WizPack, 20 Dec 2026): a lead given by
+  // hand used to arrive in silence. The new owner gets a push and a line under
+  // the bell; no customer detail in it. Never fatal. Sports: unchanged.
+  if (workspaceKind(access.member.workspace) === 'packaging' && target !== access.member.email.trim().toLowerCase()) {
+    await sendPushToMember(target, access.member.workspace, {
+      title: 'A lead was assigned to you',
+      body: `${agentDisplayName(access.member.email)} assigned you a lead. Open it to answer.`,
+      url: `/leads/${encodeURIComponent(id)}`, tag: `assigned-${id}`,
+    }).catch(() => 0)
+  }
   return NextResponse.json({ ok: true, owner: target })
 }

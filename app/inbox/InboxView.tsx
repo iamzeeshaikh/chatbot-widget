@@ -20,6 +20,7 @@ import Link from 'next/link'
 import { ArrowLeft, ExternalLink, FileText, Image as ImageIcon, Inbox as InboxIcon, Mail, MessageCircle, Paperclip, PenLine, RefreshCw, Reply, Search, Send, X, type LucideIcon } from 'lucide-react'
 import { formatDateTime, formatShortDate, formatTime, pktDayKey } from '@/lib/datetime'
 import GlobalSearch from '@/app/components/GlobalSearch'
+import NotifyBell from '@/app/components/NotifyBell'
 import type { LeadRecord, TimelineEvent } from '@/lib/leadrecord'
 import { EmailEntry, InboundEntry, Files, type ReplyContext } from '@/app/leads/[id]/Timeline'
 import EmailComposer from '@/app/leads/[id]/EmailComposer'
@@ -176,6 +177,7 @@ export default function InboxView({ mode = 'mail' }: { mode?: 'mail' | 'whatsapp
               )}
             </label>
           )}
+          <NotifyBell />
           <GlobalSearch compact />
           {!open && !openWa && (folder === 'inbox' || folder === 'whatsapp') && !q && (
             <button onClick={() => setOnlyUnread((v) => !v)}
