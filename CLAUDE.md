@@ -524,6 +524,20 @@ and render nothing / the old markup otherwise.
   as the gate. Shared mailboxes (watched / mirrored) and non-members are never senders. A dry-run
   sweep counts `dupWork` and writes nothing. Reply-all / forward from the same WizPack commit were
   not ported. Sports: never reached (the imported-send branch is packaging-kind only).
+- **Calls never off in silence** (`lib/callready.ts` pure, `npm run test:callready`): the
+  softphone (packaging-kind only, `browserIsPackagingKind`) retries the token on network/5xx,
+  runs ONE single-flight recovery loop (not one per 31005/31009), a 20 s watchdog (also on
+  visibilitychange/online), never turns a ringing/live call idle on re-register, and shows a
+  bottom banner (`data-testid=call-device-banner`) with the one step: phone off (red, Reload),
+  microphone blocked (red), alerts off (amber, "Turn on alerts", "Not now" hides 7 days in
+  `zee-call-hint-hide`). A call ringing while the tab is behind raises a system notification
+  (no caller details). Each tab POSTs its phone state to `/api/calls/phone` on change and every
+  minute → `active_visitors` row on reserved site `zeeops-agent-phone` (`lib/phonepresence.ts`;
+  attendance rows untouched). Incoming calls (`ringableAgents`, packaging-kind): phone-off
+  computers skipped, working phones first, designer skipped, cap 8; with no reports it is the
+  old first eight; a failed read falls back to the old query. `/calls/ready` "Who can receive
+  calls" (admins + team leads: everyone; others: own row), linked from Missed calls on both
+  desks. `window.zeeCallHealth()` for headless checks. Sports: none of it runs.
 
 ### Enforce access server-side
 Workspace isolation and per-member site access are decided **on the server**, in the

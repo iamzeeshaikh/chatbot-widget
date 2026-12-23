@@ -66,3 +66,26 @@ export function requestBrowserCall(req: CallRequest): boolean {
   handler(req)
   return true
 }
+
+// What this tab's phone can do right now (packaging + ZeeDesk, ported from
+// WizPack 22 Dec 2026), for the banner and the phone report (lib/phonereport.ts):
+// 'none' = this login or page has no phone at all (signed out, the designer,
+// calling not set up, or the sports dashboard), 'starting' = still connecting.
+export type SoftphoneHealth = { s: 'none' | 'starting' | 'ok' | 'off'; why: 'connect' | 'lost' | 'line' | '' }
+let health: SoftphoneHealth = { s: 'none', why: '' }
+const healthWatchers = new Set<(h: SoftphoneHealth) => void>()
+
+export function setSoftphoneHealth(h: SoftphoneHealth): void {
+  if (health.s === h.s && health.why === h.why) return
+  health = h
+  for (const w of healthWatchers) w(h)
+}
+
+export function softphoneHealth(): SoftphoneHealth {
+  return health
+}
+
+export function watchSoftphoneHealth(fn: (h: SoftphoneHealth) => void): () => void {
+  healthWatchers.add(fn)
+  return () => { healthWatchers.delete(fn) }
+}

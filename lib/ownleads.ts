@@ -208,7 +208,10 @@ const OWN_LEADS_API = [
   '/api/jobs', '/api/jobs/*', '/api/jobs/*/messages', '/api/jobs/*/production', '/api/crm/version',
   '/api/calls/target', '/api/twilio/voice/dial',
   // the incoming-call card: he is rung too; "Open lead" follows guardLeadAccess
-  '/api/calls/caller', '/api/lost', '/api/lost/recover', '/api/lost/reason',
+  '/api/calls/caller',
+  // his own phone's state, and his own row on "Who can receive calls" (lib/callready.ts)
+  '/api/calls/phone', '/api/calls/ready',
+  '/api/lost', '/api/lost/recover', '/api/lost/reason',
   '/api/ask', '/api/ask/compose',
   '/api/leads/*', '/api/leads/*/*', '/api/leads/*/*/*', '/api/leads/*/*/*/*',
   // refused (403) for him — by this rule, or already admin/owner-only

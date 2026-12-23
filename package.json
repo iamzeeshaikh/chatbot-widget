@@ -52,7 +52,8 @@
     "test:sizefields": "node --import ./scripts/ts-resolve.mjs scripts/sizefields.test.ts",
     "test:dialcountry": "node --import ./scripts/ts-resolve.mjs scripts/dialcountry.test.ts",
     "test:notify": "node --import ./scripts/ts-resolve.mjs scripts/notify.test.ts",
-    "test:dupwork": "node --import ./scripts/ts-resolve.mjs scripts/dupwork.test.ts"
+    "test:dupwork": "node --import ./scripts/ts-resolve.mjs scripts/dupwork.test.ts",
+    "test:callready": "node --import ./scripts/ts-resolve.mjs scripts/callready.test.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.108.0",
