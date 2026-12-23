@@ -1178,3 +1178,32 @@ health-watch people for packaging, the ZeeDesk admins for ZeeDesk leads).
 shapes, checks totals and deletes them; never sends; `SELFTEST-…` numbers are
 ignored by `nextInvoiceNumber()`. Tests: `npm run test:paypalsafe`. Body changes
 go in `buildDraftBody`, never inline in `createDraft`.
+
+## Costing sheet and Sales by month (packaging + ZeeDesk, 2026-12-23)
+
+**Costing is a sheet** (`app/costing/CostingSheet.tsx`, shown by `/costing` and by ZeeDesk's
+`app/zd/screens/Costing.tsx` with `desk`). Pure rules in `lib/costingsheet.ts`
+(`npm run test:costingsheet`). Month tabs first ("Dec 2026 · 2 of 14 costed", newest first, "All
+months"), opening on the newest month that still has an order without a cost. Chips: Needs a cost (no
+cost yet, paid or not; an unpaid one says "not paid yet") / Costed / All orders / Shipping (not
+delivered yet, the old Shipping tab's rule). Filters: search (customer, company, order ref, product,
+specs, tracking) and Website. One compact row per order with the cost typed in the row: Enter saves and
+moves to the next row's amount, leaving a changed row saves it, Esc restores. `quickCostLines` keeps the
+stored shape (ONE PKR cost line, "Production" or the existing line's id and label) and posts to the same
+`POST /api/costing`, so profit on /sales is computed exactly as before. An unclear amount ("45k") is
+refused; a cleared amount removes the cost. A saved row is `pinned` until a filter changes. "Add
+breakdown" opens the itemised lines under the row; Shipping opens the old status + tracking controls
+(same `POST /api/costing/shipping`, tracking still goes to PayPal). `/api/costing` items now carry
+`siteId` (read off the lead by `leadSitesFor`, one `leads` query per 150 form leads) and costed orders
+stay listed 400 days (`keepOnPage`, was 45). Still no sale money in the payload (the test walks an item).
+Made in (China / Local) is not stored on ZeeOps sales, so that filter is not here.
+
+**Sales by month** (`app/sales/MonthDashboard.tsx`, rules in `lib/salesmonths.ts`,
+`npm run test:salesmonths`) sits above the totals on `/sales` (packaging tabs and master; NOT on the
+sports workspace or the sports stream, whose page is unchanged) and on ZeeDesk's Sales screen. One row
+per ORDER month, newest first: the last 6 months with an order, then "Older", then "No order date";
+orders, order value and received per currency (never added across currencies), cost entered n of N,
+profit in rupees over the orders whose profit is known (`fig.profitPkr`). It follows every other filter;
+a click sets the Month filter (`'YYYY-MM'`, `'<YYYY-MM'` for Older, `NO_DATE`). Expenses and net profit
+follow a single calendar month only (`plainMonth`). There is no "awaiting check" review in this ledger
+(every sale counts as soon as it is saved), so that column and the bulk check are not here.

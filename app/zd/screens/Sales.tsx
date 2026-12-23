@@ -30,6 +30,8 @@ import {
   BTN_DANGER, BTN_PLAIN, BTN_PRIMARY, CARD, Chip, Drawer, Empty, INPUT, LABEL, Notice, PageHead, Table, TEXTAREA,
   postJson, saveFromApi, short, type ZdScreenProps,
 } from '../ui'
+import { monthDashboard, monthMatches, monthFilterLabel, plainMonth } from '@/lib/salesmonths'
+import { MonthDashboard } from '@/app/sales/MonthDashboard'
 
 interface Payload {
   workspace: Workspace
@@ -196,6 +198,19 @@ function profitHint(t: StreamTotals): string {
   return [pending, t.profitEstimated ? 'estimated' : 'at locked rates'].filter(Boolean).join(' · ')
 }
 
+/** Every list filter except the month: payment status, website, lead type, sales person and the search box. */
+function matchesRest(v: SaleView, filters: Filters, search: string): boolean {
+  const s = v.sale
+  const q = search.trim().toLowerCase()
+  if (filters.agent && s.salesPerson.trim().toLowerCase() !== filters.agent) return false
+  if (filters.site && (s.siteId ?? '') !== filters.site) return false
+  if (filters.via && (s.leadKind ?? '') !== filters.via) return false
+  if (filters.status === '@owed') { if (v.fig.closed || !(v.fig.outstanding > 0)) return false }
+  else if (filters.status === '@received') { if (!(v.fig.received > 0)) return false }
+  else if (filters.status && v.fig.status !== filters.status) return false
+  return !q || [s.customer, s.company, s.reference, s.product, s.email, s.phone, s.salesPerson, s.tracking ?? ''].some((x) => x.toLowerCase().includes(q))
+}
+
 export default function Sales({ me, openLead, fromLead }: ZdScreenProps & {
   /** A lead record id to start a new sale from (`#sales/lead/<id>`). */
   fromLead?: string
@@ -284,7 +299,7 @@ export default function Sales({ me, openLead, fromLead }: ZdScreenProps & {
       const m = monthKey(v.sale.orderDate); if (m) months.set(m, (months.get(m) ?? 0) + 1)
       // The other menus list what the chosen period holds, so none of them
       // can offer a value that would match nothing.
-      if (filters.month && m !== filters.month) continue
+      if (!monthMatches(v.sale.orderDate, filters.month)) continue
       const a = v.sale.salesPerson.trim().toLowerCase(); if (a) agents.set(a, (agents.get(a) ?? 0) + 1)
       const site = v.sale.siteId ?? ''; if (site) sites.set(site, (sites.get(site) ?? 0) + 1)
       const via = v.sale.leadKind ?? ''; if (via) vias.set(via, (vias.get(via) ?? 0) + 1)
@@ -302,31 +317,24 @@ export default function Sales({ me, openLead, fromLead }: ZdScreenProps & {
     }
   }, [all, filters.month])
 
-  const inMonth = useMemo(() => all.filter((v) => !filters.month || monthKey(v.sale.orderDate) === filters.month), [all, filters.month])
-  const rows = useMemo(() => {
-    const q = search.trim().toLowerCase()
-    return inMonth.filter((v) => {
-      const s = v.sale
-      if (filters.agent && s.salesPerson.trim().toLowerCase() !== filters.agent) return false
-      if (filters.site && (s.siteId ?? '') !== filters.site) return false
-      if (filters.via && (s.leadKind ?? '') !== filters.via) return false
-      if (filters.status === '@owed') { if (v.fig.closed || !(v.fig.outstanding > 0)) return false }
-      else if (filters.status === '@received') { if (!(v.fig.received > 0)) return false }
-      else if (filters.status && v.fig.status !== filters.status) return false
-      return !q || [s.customer, s.company, s.reference, s.product, s.email, s.phone, s.salesPerson, s.tracking ?? ''].some((x) => x.toLowerCase().includes(q))
-    })
-  }, [inMonth, filters.agent, filters.site, filters.via, filters.status, search])
+  // The Month filter: '', 'YYYY-MM', '<YYYY-MM' (the dashboard's Older row) or no order date (lib/salesmonths.ts).
+  const inMonth = useMemo(() => all.filter((v) => monthMatches(v.sale.orderDate, filters.month)), [all, filters.month])
+  const rows = useMemo(() => inMonth.filter((v) => matchesRest(v, filters, search)), [inMonth, filters, search])
+  // Sales by month: every filter but the month, which a click on a row sets.
+  const months = useMemo(() => monthDashboard(all.filter((v) => matchesRest(v, filters, search))), [all, filters, search])
+  // Expenses and net profit follow ONE calendar month only ('' = all time).
+  const expenseMonth = plainMonth(filters.month)
 
   // The tiles follow whatever the list is narrowed to: the same arithmetic over fewer rows.
   const t = useMemo(() => totals(rows, rates), [rows, rates])
   // Expenses belong to the office, not to an agent or a search, so their "net
   // after expenses" is set against the whole month.
-  const monthProfit = useMemo(() => (filters.month ? totals(all.filter((v) => profitMonthOf(v.sale) === filters.month), rates).profitPkr : null), [filters.month, all, rates])
+  const monthProfit = useMemo(() => (expenseMonth ? totals(all.filter((v) => profitMonthOf(v.sale) === expenseMonth), rates).profitPkr : null), [expenseMonth, all, rates])
   // What the "net profit after expenses" card is worked out from: the whole
   // period's sales, dated by the month their profit belongs to, never narrowed
   // by an agent, a website or a search.
   const net = useMemo(() => {
-    const list = all.filter((v) => !filters.month || profitMonthOf(v.sale) === filters.month)
+    const list = all.filter((v) => !expenseMonth || profitMonthOf(v.sale) === expenseMonth)
     let costedProfit = 0, costedRevenue = 0, awaitingRevenue = 0
     for (const v of list) {
       if (v.fig.closed) continue
@@ -337,7 +345,7 @@ export default function Sales({ me, openLead, fromLead }: ZdScreenProps & {
       else awaitingRevenue += v.fig.netPkr
     }
     return { t: totals(list, rates), avgMargin: costedRevenue > 0 ? costedProfit / costedRevenue : null, awaitingRevenue }
-  }, [all, filters.month, rates])
+  }, [all, expenseMonth, rates])
 
   async function exportCsv() {
     setExporting(true)
@@ -361,7 +369,7 @@ export default function Sales({ me, openLead, fromLead }: ZdScreenProps & {
     setFilters({ ...filters, status: filters.status === k ? '' : k })
     setTimeout(() => document.getElementById('zd-sales-table')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 50)
   }
-  const period = filters.month ? monthLabel(filters.month) : 'All time'
+  const period = monthFilterLabel(filters.month)
   const est = t.estimated || t.incomplete
   const afterSave = () => { setEditing(null); setPaying(null); void load() }
 
@@ -373,6 +381,7 @@ export default function Sales({ me, openLead, fromLead }: ZdScreenProps & {
             <select value={filters.month} onChange={(e) => setFilters({ ...filters, month: e.target.value })} aria-label="Period" className={`${SELECT} !w-auto !h-8`}>
               <option value="">All time</option>
               {options.months.map(([m, n]) => <option key={m} value={m}>{monthLabel(m)} ({n})</option>)}
+              {filters.month && !options.months.some(([m]) => m === filters.month) && <option value={filters.month}>{monthFilterLabel(filters.month)} ({inMonth.length})</option>}
             </select>
             <button type="button" className={BTN_PLAIN} disabled={exporting || status !== 'ok'} onClick={() => void exportCsv()}><Download size={14} aria-hidden />{exporting ? 'Preparing…' : 'Export CSV'}</button>
             <button type="button" className={BTN_PRIMARY} disabled={!mine[0]} onClick={() => setEditing({ form: blankForm(mine[0]), view: null, key: `new-${Date.now()}` })}>
@@ -401,6 +410,16 @@ export default function Sales({ me, openLead, fromLead }: ZdScreenProps & {
 
         {tab === 'sales' && status === 'ok' && (
           <>
+            <MonthDashboard desk rows={months.rows} total={months.total} month={filters.month}
+              onPick={(month) => setFilters({ ...filters, month })}
+              narrowedBy={[
+                filters.site && siteLabel(filters.site),
+                filters.via && viaLabel(filters.via as SaleLeadKind),
+                filters.agent && person(filters.agent),
+                filters.status && (filters.status === '@owed' ? 'money still owed' : filters.status === '@received' ? 'money received' : PAYMENT_STATUS_LABEL[filters.status as PaymentStatus] ?? filters.status),
+                search.trim() && `search “${search.trim()}”`,
+              ].filter(Boolean).join(' · ')} />
+
             <div className="rounded-lg border border-[#d8dcde] bg-[#e9ebed] grid grid-cols-2 lg:grid-cols-5 gap-px overflow-hidden">
               <Tile label="Orders" value={String(t.open)} sub={t.closed ? `plus ${t.closed} refunded or cancelled` : 'open orders'}
                 onOpen={filters.status ? () => pickStatus(filters.status) : undefined} openLabel="Show every payment status" />
@@ -424,7 +443,7 @@ export default function Sales({ me, openLead, fromLead }: ZdScreenProps & {
                 : <>Today&apos;s rate could not be fetched, so a payment without a rate of its own cannot be shown in PKR yet.</>}
             </p>
 
-            <NetProfit month={filters.month} t={net.t} avgMargin={net.avgMargin} awaitingRevenuePkr={net.awaitingRevenue} version={expVersion} openExpenses={() => setTab('expenses')} />
+            <NetProfit month={expenseMonth} t={net.t} avgMargin={net.avgMargin} awaitingRevenuePkr={net.awaitingRevenue} version={expVersion} openExpenses={() => setTab('expenses')} />
 
             <div id="zd-sales-table" className="flex flex-wrap items-center gap-2 scroll-mt-4">
               <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search customer, reference, product or tracking" aria-label="Search sales" className={`${INPUT} !w-[320px] max-w-full`} />
@@ -485,7 +504,7 @@ export default function Sales({ me, openLead, fromLead }: ZdScreenProps & {
         )}
 
         {tab === 'payouts' && <Payouts onChanged={() => { void load() }} />}
-        {tab === 'expenses' && <Expenses month={filters.month} monthProfitPkr={monthProfit} onChanged={() => setExpVersion((n) => n + 1)} />}
+        {tab === 'expenses' && <Expenses month={expenseMonth} monthProfitPkr={monthProfit} onChanged={() => setExpVersion((n) => n + 1)} />}
       </div>
 
       {editing && data && (

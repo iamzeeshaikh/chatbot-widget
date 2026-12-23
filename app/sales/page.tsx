@@ -34,6 +34,8 @@ import {
 import { Card, Skeleton, EmptyState } from '@/app/leads/[id]/ui'
 import GlobalSearch from '@/app/components/GlobalSearch'
 import { PayoutsCard, ExpensesCard, NetProfitCard } from './money'
+import { MonthDashboard } from './MonthDashboard'
+import { monthDashboard, monthMatches, monthFilterLabel, plainMonth, NO_DATE } from '@/lib/salesmonths'
 
 interface Payload {
   scope: string
@@ -250,6 +252,28 @@ export default function SalesPage() {
   }, [tabRows, filters, search])
 
   const narrowed = !!search.trim() || filtersActive(filters)
+
+  // Sales by month (packaging and ZeeDesk; the sports ledger keeps its page as
+  // it was). It follows every filter except the month, which it sets itself.
+  const showMonths = !!data && data.workspace !== 'sports' && tab !== null && tab !== 'sp_direct'
+  const months = useMemo(() => {
+    if (!showMonths || !data) return null
+    const q = search.trim().toLowerCase()
+    const views = tabRows
+      .filter((v) => matchesFilters(v, { ...filters, month: '' }))
+      .filter((v) => !q || [v.sale.customer, v.sale.company, v.sale.reference, v.sale.product, v.sale.email]
+        .some((x) => x.toLowerCase().includes(q)))
+    return monthDashboard(views)
+  }, [showMonths, data, tabRows, filters, search])
+  const monthsNarrowedBy = [
+    filters.site && (SITE_DOMAINS[filters.site] ?? filters.site),
+    filters.via && (SALE_LEAD_KIND_LABEL[filters.via as SaleLeadKind] ?? filters.via),
+    filters.agent && agentLabel(filters.agent),
+    filters.status && (filterOptions.statuses.find((o) => o.value === filters.status)?.label ?? filters.status),
+    search.trim() && `search “${search.trim()}”`,
+  ].filter(Boolean).join(' · ')
+  // Expenses and net profit follow ONE calendar month only ('' = all time).
+  const expenseMonth = plainMonth(filters.month)
   // The totals cards follow the filter: "this month on thepapercups.com" is a
   // question people ask of the ledger, and the answer is the same arithmetic
   // over fewer rows. Unfiltered, the server's figures are used unchanged.
@@ -336,7 +360,7 @@ export default function SalesPage() {
 
       {/* Month at a glance (owner, 2026-10-26: "sirf Oct ki sale dekh sakon").
           The same Month filter the table has, lifted to where the totals are. */}
-      {filterOptions.months.length > 0 && (
+      {!showMonths && filterOptions.months.length > 0 && (
         <div role="group" aria-label="Show totals for a month" className="mb-3 flex flex-wrap items-center gap-1.5">
           {[{ value: '', label: 'All time', n: tabRows.length }, ...filterOptions.months].map((m) => {
             const on = filters.month === m.value
@@ -348,6 +372,11 @@ export default function SalesPage() {
             )
           })}
         </div>
+      )}
+
+      {months && (
+        <MonthDashboard rows={months.rows} total={months.total} month={filters.month}
+          onPick={(month) => setFilters({ ...filters, month })} narrowedBy={monthsNarrowedBy} />
       )}
 
       <TotalsGrid t={t} picked={filters.status} pick={(status) => {
@@ -369,7 +398,7 @@ export default function SalesPage() {
       {(tab === 'pk_direct' || tab === 'master') && data.workspace === 'packaging' && (() => {
         // Profit is dated by profitMonthOf(): a sale paid in one month but made
         // in a later one counts there (Krystian, owner 25 Nov), not in its order month.
-        const direct = data.sales.filter((v) => v.sale.stream === 'pk_direct' && (!filters.month || profitMonthOf(v.sale) === filters.month))
+        const direct = data.sales.filter((v) => v.sale.stream === 'pk_direct' && (!expenseMonth || profitMonthOf(v.sale) === expenseMonth))
         const dt = totals(direct, data.rates?.rates ?? null)
         let costedProfit = 0, costedRevenue = 0, awaitingRevenue = 0
         for (const v of direct) {
@@ -382,7 +411,7 @@ export default function SalesPage() {
           else awaitingRevenue += v.fig.netPkr
         }
         return (
-          <NetProfitCard month={filters.month} t={dt} version={expVersion}
+          <NetProfitCard month={expenseMonth} t={dt} version={expVersion}
             avgMargin={costedRevenue > 0 ? costedProfit / costedRevenue : null}
             awaitingRevenuePkr={awaitingRevenue} />
         )
@@ -390,7 +419,7 @@ export default function SalesPage() {
       {/* The office's expenses are not the partner's business (owner, 2026-10-29:
           "hamdan men ye show na karwao"). */}
       {tab !== 'pk_partner' && (
-        <ExpensesCard month={filters.month} monthProfitPkr={filters.month && data ? totals(data.sales.filter((v) => profitMonthOf(v.sale) === filters.month), data.rates?.rates ?? null).profitPkr : null} onChanged={() => setExpVersion((n) => n + 1)} />
+        <ExpensesCard month={expenseMonth} monthProfitPkr={expenseMonth && data ? totals(data.sales.filter((v) => profitMonthOf(v.sale) === expenseMonth), data.rates?.rates ?? null).profitPkr : null} onChanged={() => setExpVersion((n) => n + 1)} />
       )}
 
       <div id="sales-table" />
@@ -668,7 +697,8 @@ function matchesFilters(v: SaleView, f: SaleFilters): boolean {
   if (f.status === '@owed') { if (v.fig.closed || !(v.fig.outstanding > 0)) return false }
   else if (f.status === '@received') { if (!(v.fig.received > 0)) return false }
   else if (f.status && v.fig.status !== f.status) return false
-  if (f.month && monthKey(s.orderDate) !== f.month) return false
+  // '' / 'YYYY-MM' / '<YYYY-MM' (before that month) / NO_DATE (lib/salesmonths.ts).
+  if (!monthMatches(s.orderDate, f.month)) return false
   return true
 }
 
@@ -743,7 +773,10 @@ function FilterBar({ filters, setFilters, options, shown, total, narrowed }: {
       <FilterSelect label="Via" value={filters.via} options={options.vias} onChange={set('via')} />
       <FilterSelect label="Agent" value={filters.agent} options={options.agents} onChange={set('agent')} />
       <FilterSelect label="Status" value={filters.status} options={options.statuses} onChange={set('status')} />
-      <FilterSelect label="Month" value={filters.month} options={options.months} onChange={set('month')} />
+      <FilterSelect label="Month" value={filters.month} onChange={set('month')}
+        options={filters.month && !options.months.some((o) => o.value === filters.month)
+          ? [...options.months, { value: filters.month, label: filters.month === NO_DATE ? 'No order date' : monthFilterLabel(filters.month), n: shown }]
+          : options.months} />
       <span className="ml-auto text-[11px] text-gray-500 tabular-nums">
         {narrowed ? `${shown} of ${total}` : `${total} sale${total === 1 ? '' : 's'}`}
       </span>
