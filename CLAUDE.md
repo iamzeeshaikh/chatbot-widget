@@ -515,6 +515,15 @@ and render nothing / the old markup otherwise.
   its new owner "A lead was assigned to you" (no customer detail). The team-wide broadcast
   (`sendPushToWorkspace`) skips the jobs-only designer account. Jobs-only and own-leads-only
   accounts may call `/api/notifications`. Sports: no rows written, the route 403s, no bell.
+- **Two people emailing one customer** (`lib/dupworkcore.ts` pure, `lib/dupwork.ts`,
+  `npm run test:dupwork`): no new Gmail read. When the sweep records a SENT message it found in a
+  thread it already polls (an `imported` outbound row) and that mailbox's member is not the lead's
+  owner, `raiseDupWork` tells both (push + bell + a note in their own inbox via `emailFallback`)
+  and writes a note on the lead once per colleague. Once per sender, per lead, per Karachi day:
+  `crm_dup_work` ledger (in `CRM_ROLES`) on `zeeops-crm`, session `zeeops-dup-work`, written FIRST
+  as the gate. Shared mailboxes (watched / mirrored) and non-members are never senders. A dry-run
+  sweep counts `dupWork` and writes nothing. Reply-all / forward from the same WizPack commit were
+  not ported. Sports: never reached (the imported-send branch is packaging-kind only).
 
 ### Enforce access server-side
 Workspace isolation and per-member site access are decided **on the server**, in the
