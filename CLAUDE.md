@@ -117,6 +117,20 @@ ours to enforce: the sweep only ever calls `fetchThread(threadId)` for a
 search helper in `lib/gmail.ts`**, so the wider inbox is unreachable by
 construction rather than by policy. Do not add one.
 
+**The one exception (owner decision 2026-12-23, "Gmail-started leads").** The owner
+approved, knowing it lists each agent's recent mail and not only exact lead addresses,
+ONE morning job: `lib/convolead.ts` (cron `/api/crm/convo-leads`). It alone may call
+`convoLeadMailIds` / `convoLeadHeaders` in `lib/gmail.ts`, and their limits live there,
+not in the caller: two fixed queries (own sends / received mail, never caller text),
+1-7 days (the job uses 3), ids only and at most 300 a side per mailbox per run, then a
+fixed header list (no body) for at most 120 received messages in threads the agent also
+wrote in, then `fetchThread` for at most 15 candidates. Packaging + ZeeDesk agents with
+a connected, readable Gmail only; never sports, admins, the designer, or a shared /
+watched / mirrored / service-account mailbox. Nothing else may list or search an agent
+mailbox: every other read keeps the thread-only / exact-address rule above. Widening
+this job (more days, more mail, bodies before the filters, other mailboxes, another
+caller) needs a new owner decision, recorded here.
+
 `GMAIL_SCOPES` (send + settings.basic) stays the *required* set; `GMAIL_READ_SCOPE`
 is requested alongside but optional, so a connection made before Phase 6 keeps
 sending and only reply capture reports "reconnect". Deduped on Gmail's immutable
@@ -538,6 +552,26 @@ and render nothing / the old markup otherwise.
   old first eight; a failed read falls back to the old query. `/calls/ready` "Who can receive
   calls" (admins + team leads: everyone; others: own row), linked from Missed calls on both
   desks. `window.zeeCallHealth()` for headless checks. Sports: none of it runs.
+- **Gmail-started leads** (`lib/convoleadcore.ts` pure, `lib/convolead.ts`, cron
+  `/api/crm/convo-leads` `*/10 23,0 * * *` = 04:00-05:50 PKT; refuses outside 04:00-07:00 PKT
+  unless `force=1`; `?dryRun=1` any time, writes nothing; `?model=0` skips the spam model in a dry
+  run; `CONVO_LEADS=off` stops writing runs). The one owner-approved mailbox listing (see "Inbound
+  email" above for its limits). A customer who STARTED a thread with an agent, was answered from
+  Gmail, and has no lead or chat capture anywhere gets ONE lead: `[Custom Quote] Started in Gmail:
+  <subject>` (`CONVO_LEAD_LIKE`), owned by that agent (assignment row), its thread's mail written
+  as `crm_email` (imported) / `crm_email_in` rows BEFORE the lead row, so the sweep follows it
+  from then on and the quote bot / speed ladder see it as already answered. Dropped before any body
+  is read: colleagues and every member address, our sites' and company domains (and every
+  non-freemail member domain), system / notification / calendar senders, couriers and print
+  vendors, supplier domains, the intake's known spam senders, List-Unsubscribe / List-ID /
+  Precedence bulk / Auto-Submitted / auto-replies, pitch subjects; threads we started; threads the
+  agent never answered. The spam check's model reads the customer's first email: a sure pitch is
+  skipped, an unsure one becomes a lead labelled Possible spam (ledger row + "[Possible spam]").
+  NEVER billable: `.not('message','ilike', CONVO_LEAD_LIKE)` on every quote-lead read in
+  `/api/admin/leads-billing` and `lib/report.ts` (`npm run test:convolead` runs the real billing
+  route against a stub and fails if a convo lead changes a total). At most 20 leads a run; a
+  cursor on `crm_convo_lead_run` (in `CRM_ROLES`). Undo = delete the leads whose message has
+  `Run: convo-leads-<day>` and the rows on their `quote-<id>` sessions (rows carry `convoRun`).
 
 ### Enforce access server-side
 Workspace isolation and per-member site access are decided **on the server**, in the

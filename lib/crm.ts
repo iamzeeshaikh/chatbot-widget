@@ -93,6 +93,8 @@ export const CRM_ROLES = [
   'crm_notify', 'crm_notify_read',
   // The duplicate-work alert's ledger (lib/dupworkcore.ts DUP_ROLE), reserved site.
   'crm_dup_work',
+  // The morning Gmail-started-lead job's run ledger (lib/convolead.ts) — reserved site.
+  'crm_convo_lead_run',
   'crm_intake_pull',
   CRM_WA_BOT_ROLE, CRM_WA_BOT_OFF_ROLE, CRM_WA_BOT_CFG_ROLE,
   CRM_STAGE_ROLE, CRM_NOTE_ROLE, CRM_FIELD_ROLE, CRM_VALUE_ROLE, CRM_TASK_ROLE,

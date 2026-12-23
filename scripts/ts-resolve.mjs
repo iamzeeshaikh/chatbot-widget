@@ -11,6 +11,16 @@ registerHooks({
     try {
       return nextResolve(specifier, context)
     } catch (err) {
+      // The app's own `@/` alias (tsconfig paths) and Next's extensionless
+      // subpath imports (`next/server`), so a test can load a route handler.
+      if (specifier.startsWith('@/')) {
+        const root = new URL('../', import.meta.url)
+        for (const ext of ['.ts', '.tsx', '/index.ts']) {
+          const candidate = new URL(specifier.slice(2) + ext, root)
+          if (existsSync(fileURLToPath(candidate))) return { url: candidate.href, shortCircuit: true }
+        }
+      }
+      if (/^next\/[a-z-]+$/.test(specifier)) return nextResolve(`${specifier}.js`, context)
       if ((specifier.startsWith('./') || specifier.startsWith('../')) && context.parentURL) {
         const candidate = new URL(specifier + '.ts', context.parentURL)
         if (existsSync(fileURLToPath(candidate))) {
