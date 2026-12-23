@@ -116,7 +116,11 @@ export async function leadForCaller(
   phone: string,
   workspace: Workspace,
   newLeadMessage: string,
-  extra?: { name?: string; calledNumber?: string },
+  extra?: {
+    name?: string; calledNumber?: string
+    /** A number typed on the dial pad (packaging + ZeeDesk): the site of its country, as a labelled placeholder. */
+    outbound?: { placeholderSite: string; countryName: string }
+  },
 ): Promise<InboundLead | null> {
   const from = String(phone || '').trim()
   if (!from) return null
@@ -155,13 +159,17 @@ export async function leadForCaller(
   // Still unknown (a CALL carries no text): did somebody tap a tel: link on one
   // of our sites in the last few minutes? A single tap is a good guess and is
   // LABELLED as one; competing taps assert nothing and name the candidates.
-  const tap = known ? null : await siteFromRecentTap(workspace)
+  // A dial-pad number with a placeholder site of its own country: nobody tapped
+  // anything for an outbound call, so no tap guess is made for it.
+  const outbound = !known && extra?.outbound && sitesOf(workspace).includes(extra.outbound.placeholderSite) ? extra.outbound : null
+  const tap = known || outbound ? null : await siteFromRecentTap(workspace)
   const guessed = tap?.sure ? tap.siteId : null
-  const siteId = known ?? guessed ?? sitesOf(workspace)[0]
+  const siteId = known ?? guessed ?? outbound?.placeholderSite ?? sitesOf(workspace)[0]
   if (!siteId) return null
   // Said on the record rather than left to be discovered. Without this line the
   // lead asserts a site nobody chose.
   const caveat = known ? ''
+    : outbound ? `\n\nSite not identified — dialled from the dial pad as ${outbound.countryName} number, so it was filed on a site of that country as a placeholder. Please set the right one.`
     : guessed ? `\n\nSite is a BEST GUESS: the ${guessed} site's phone number was tapped moments before this arrived. Please confirm.`
     : tap && tap.candidates.length > 1 ? `\n\nSite not identified — the number was tapped on more than one site around this time (${tap.candidates.join(', ')}), so nothing was assumed and this is a placeholder. Please set the right one.`
     : '\n\nSite not identified — this phone line is shared by every site in this workspace, so it was filed here as a placeholder. Please set the right one.'

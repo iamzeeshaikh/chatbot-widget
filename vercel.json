@@ -13,6 +13,10 @@
       "schedule": "*/5 * * * *"
     },
     {
+      "path": "/api/crm/convo-leads",
+      "schedule": "*/10 23,0 * * *"
+    },
+    {
       "path": "/api/crm/quotebot",
       "schedule": "*/5 * * * *"
     },

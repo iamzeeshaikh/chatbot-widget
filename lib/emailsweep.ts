@@ -40,6 +40,8 @@ import { harvestContact } from './contactharvest'
 import { isBounce } from './emailcheckcore'
 import { fileBounce } from './bouncefile'
 import { withdrawPendingDrafts } from './draftretire'
+import { raiseDupWork } from './dupwork'
+import { getAssignment } from './assignment'
 import {
   CRM_EMAIL_IN_ROLE, parseCrmEmailIn, splitQuoted, inboundSnippet, parseFromHeader,
   MAX_INBOUND_BODY, CRM_EMAIL_SWEEP_ROLE, type CrmEmailInEntry, CRM_EMAIL_READ_ROLE } from './emailreply'
@@ -126,6 +128,8 @@ export interface SweepAgentResult {
   withdrawn?: number
   /** Delivery failures filed on their leads this run (lib/bouncefile.ts). */
   bounces?: number
+  /** Gmail sends to another member's customer: alerts raised (or, on a dry run, that would be). lib/dupwork.ts */
+  dupWork?: number
 }
 
 export interface SweepResult {
@@ -670,6 +674,8 @@ export async function runEmailSweep(
   // Replies captured THIS run — the only ones worth notifying about. Anything
   // already on the record was notified when it arrived.
   const fresh: { entry: CrmEmailInEntry; sessionId: string; siteId: string; agent: string }[] = []
+  // Each lead's owner, read once per run, for the duplicate-work check below.
+  const ownerOf = new Map<string, string>()
   for (const [agent, refs] of byAgent) {
     if (opts.onlyAgent && agent.toLowerCase() !== opts.onlyAgent.toLowerCase()) continue
     const res: SweepAgentResult = { agent, threads: refs.length, captured: 0 }
@@ -823,6 +829,22 @@ export async function runEmailSweep(
             }
             captured.add(m.gmailId)
             res.captured++
+            // Two people working one customer (lib/dupworkcore.ts, packaging +
+            // ZeeDesk): this member answered from Gmail on a lead that belongs
+            // to somebody else. Both are told, once per sender per lead per
+            // day. A shared mailbox (watched or mirrored) is never a sender.
+            if (!watched && !MIRRORED_MAILBOXES[agent.toLowerCase()]) {
+              try {
+                if (!ownerOf.has(ref.sessionId)) ownerOf.set(ref.sessionId, (await getAssignment(ref.sessionId))?.trim().toLowerCase() ?? '')
+                const owner = ownerOf.get(ref.sessionId) ?? ''
+                if (owner && owner !== agent.toLowerCase()) {
+                  const dup = await raiseDupWork({ lead: ref.sessionId, siteId: ref.siteId, owner, sender: agent, customer: ref.to ?? '', dryRun })
+                  if (dup.raised) res.dupWork = (res.dupWork ?? 0) + 1
+                }
+              } catch (e) {
+                console.error('[dup-work] check failed (non-fatal):', e instanceof Error ? e.message : e)
+              }
+            }
             continue
           }
           // A watched mailbox's thread can carry colleagues' forwards and

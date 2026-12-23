@@ -1014,7 +1014,9 @@ export class GmailScopeError extends Error {
  * pull (lib/gmailintake.ts), on the one intake mailbox, with a query that
  * targets our own sites' form notifications. Added 2026-10-15 after the Apps
  * Script intake stopped overnight and leads sat in Gmail for six hours; the
- * thread-only rule in CLAUDE.md still holds for every agent mailbox.
+ * thread-only rule in CLAUDE.md still holds for every agent mailbox. The fixed-
+ * query wrappers below (PayPal notices, customer search, the owner-approved
+ * Gmail-started-lead listing) also go through it; never call it with a free query.
  */
 export async function searchIntakeMessageIds(agentEmail: string, cfg: GoogleConfig, q: string, max = 100, includeSpam = false): Promise<{ id: string; threadId: string }[]> {
   const token = await accessTokenFor(agentEmail, cfg)
@@ -1056,6 +1058,45 @@ export async function searchPaypalPaidMail(mailbox: string, cfg: GoogleConfig): 
 export async function searchCustomerMail(agentEmail: string, cfg: GoogleConfig, q: string): Promise<{ id: string; threadId: string }[]> {
   if (!/^from:\(/.test(q)) throw new Error('customer-mail search must be scoped to customer addresses')
   return searchIntakeMessageIds(agentEmail, cfg, q, 100)
+}
+
+// ── The ONE agent-mailbox listing (owner decision 2026-12-23) ────────────────
+// Only the morning Gmail-started-lead job (lib/convolead.ts) calls these two.
+// The owner approved it knowing that it lists each packaging / ZeeDesk agent's
+// recent mail rather than only exact lead addresses. Its limits are fixed HERE,
+// not by the caller, so this can never grow into a general inbox read:
+//   • the query is one of two fixed strings (own sends / received mail) and no
+//     caller text reaches it; the window is 1-7 days;
+//   • ids only, at most CONVO_LIST_CAP per side per mailbox per run;
+//   • headers only (format=metadata, a fixed header list) for a candidate; a
+//     body is read only for the few that pass every filter, through fetchThread.
+// Every other caller still follows the rule in CLAUDE.md: no list or search of
+// an agent mailbox. Do not reuse these anywhere else.
+export const CONVO_LIST_CAP = 300
+export const CONVO_HEADERS = ['From', 'To', 'Cc', 'Reply-To', 'Subject', 'Date', 'Message-ID', 'List-Unsubscribe', 'List-ID', 'Precedence', 'Auto-Submitted', 'X-Autoreply', 'X-Auto-Response-Suppress', 'Content-Type'] as const
+
+/** Ids of one side of an agent's mail in the last `days` (1-7): their own sends, or what they received (no chats, drafts, spam or trash). */
+export async function convoLeadMailIds(mailbox: string, cfg: GoogleConfig, side: 'sent' | 'received', days: number): Promise<{ id: string; threadId: string }[]> {
+  const d = Math.max(1, Math.min(7, Math.floor(days) || 1))
+  const q = side === 'sent' ? `in:sent newer_than:${d}d` : `-in:sent -in:chats -in:drafts -in:spam -in:trash newer_than:${d}d`
+  return searchIntakeMessageIds(mailbox, cfg, q, CONVO_LIST_CAP)
+}
+
+/** The fixed headers of one message (no body). For the morning Gmail-started-lead job only. */
+export async function convoLeadHeaders(mailbox: string, cfg: GoogleConfig, id: string): Promise<{ id: string; threadId: string; labelIds: string[]; at: string; headers: Record<string, string> } | null> {
+  const token = await accessTokenFor(mailbox, cfg)
+  const qs = CONVO_HEADERS.map((h) => `metadataHeaders=${encodeURIComponent(h)}`).join('&')
+  const { res, json: j } = await gapi(`${API}/messages/${encodeURIComponent(id)}?format=metadata&${qs}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  }, 'the mail headers could not be read')
+  if (res.status === 401) { forgetAccessToken(mailbox); throw new GmailAuthError('Gmail refused the request. Reconnect Gmail.') }
+  if (res.status === 403) throw new GmailScopeError('Gmail replies need the read permission. Reconnect Gmail to enable reply capture.')
+  if (res.status === 404) return null
+  if (!res.ok) throw new Error(`Could not read the mail headers (${res.status})`)
+  const m = j as { id: string; threadId: string; internalDate?: string; labelIds?: string[]; payload?: { headers?: { name: string; value: string }[] } }
+  const headers: Record<string, string> = {}
+  for (const h of m.payload?.headers ?? []) if (!(h.name.toLowerCase() in headers)) headers[h.name.toLowerCase()] = h.value
+  return { id: m.id, threadId: m.threadId, labelIds: m.labelIds ?? [], at: m.internalDate ? new Date(Number(m.internalDate)).toISOString() : '', headers }
 }
 
 /** Every message in one thread we started. Throws rather than returning []. */

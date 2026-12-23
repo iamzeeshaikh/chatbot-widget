@@ -10,6 +10,8 @@ import { HARDCODED_ACCOUNTS } from '@/lib/auth'
 import { fileMissedCall } from '@/lib/missedcall'
 import { sealCallCard } from '@/lib/callcard'
 import { missedCallsApply } from '@/lib/missedcallcore'
+import { workspaceKind } from '@/lib/workspaces'
+import { ringableNow } from '@/lib/callreadyload'
 
 export const dynamic = 'force-dynamic'
 
@@ -49,6 +51,20 @@ function escapeXml(v: string): string {
 /** Every member who could pick up — the workspace whose number was dialled,
  *  and only that one. */
 async function ringableAgents(workspace: Workspace): Promise<string[]> {
+  // Packaging + ZeeDesk (ported from WizPack, 22 Dec 2026): a computer whose
+  // phone says it is off is skipped and working phones come first, so the
+  // eight legs go to browsers that can ring (lib/callready.ts orderRingable).
+  // If that read fails, the list below is used exactly as before. Sports:
+  // unchanged.
+  if (workspaceKind(workspace) === 'packaging') {
+    try {
+      const list = await ringableNow(workspace)
+      console.log(`[ring] ${workspace}: ${list.length} browser leg(s)`)
+      return list
+    } catch (e) {
+      console.error('[ring] phone states could not be read, ringing the plain list:', e instanceof Error ? e.message : e)
+    }
+  }
   const { data } = await supabase
     .from('members').select('email').eq('workspace', workspace).limit(MAX_CLIENT_LEGS)
   // Own-leads-only members ring too (owner 2026-12-16: Mark must get inbound

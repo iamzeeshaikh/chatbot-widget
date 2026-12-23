@@ -59,7 +59,8 @@ export async function spamLedger(sinceIso: string): Promise<Map<string, SpamLedg
   return out
 }
 
-async function classify(text: string): Promise<ReturnType<typeof parseSpamVerdict>> {
+/** One message read by the spam check's model. Also used by the Gmail-started-lead job (lib/convolead.ts). */
+export async function classify(text: string): Promise<ReturnType<typeof parseSpamVerdict>> {
   const r = await llmComplete({
     feature: 'spamcheck',
     system: SPAM_CHECK_SYSTEM,

@@ -20,6 +20,7 @@ import { formatDateTime } from '@/lib/datetime'
 import { pct, durationLabel, type ReportData, type Metrics, type AgentRow, type SiteRow, type DayRow } from '@/lib/report'
 import { Card, Skeleton } from '@/app/leads/[id]/ui'
 import GlobalSearch from '@/app/components/GlobalSearch'
+import NotifyBell from '@/app/components/NotifyBell'
 import TierReportCard from './TierReport'
 
 type Preset = 'this-month' | 'last-month' | 'last-7' | 'last-30' | 'custom'
@@ -109,6 +110,7 @@ export default function ReportsPage() {
             </div>
 
             <div className="ml-auto flex items-center gap-1.5">
+              <NotifyBell />
               <GlobalSearch />
               {/* The client-facing one: every lead itemised with billable
                   marked. Kept first because it is what gets sent out. */}

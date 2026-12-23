@@ -9,6 +9,7 @@ import { unpackVisitor } from '@/lib/visitor'
 import { notALeadSessions } from '@/lib/notalead'
 import { QUOTE_TAG, CHECKOUT_TAG, stripQuoteTag, quoteSessionId } from '@/lib/quoteintake'
 import { billableKey } from '@/lib/billablekey'
+import { CONVO_LEAD_LIKE } from '@/lib/convoleadcore'
 import { isOwnLeadsOnly, ownedSessions } from '@/lib/ownleads'
 import { CRM_STAGE_ROLE } from '@/lib/crm'
 import { foldStageRows } from '@/lib/leadstate'
@@ -58,6 +59,8 @@ export async function GET(req: NextRequest) {
       .from('leads')
       .select('id, site_id, name, email, phone, message, created_at')
       .ilike('message', `${QUOTE_TAG}%`)
+      // Leads made from a Gmail conversation an agent was already having: never billable (lib/convoleadcore.ts).
+      .not('message', 'ilike', CONVO_LEAD_LIKE)
       .gte('created_at', from)
       .lt('created_at', to)
       .order('created_at', { ascending: false }).order('id', { ascending: true }), PERIOD_ROW_CAP),
@@ -114,7 +117,7 @@ export async function GET(req: NextRequest) {
       .eq('role', LEAD_CAPTURE_ROLE).gte('created_at', prevFrom).lt('created_at', from)
       .order('created_at', { ascending: true }).order('id', { ascending: true }), PERIOD_ROW_CAP).then((data) => ({ data })),
     fetchAllPagesSerial<{ site_id: string }>(() => supabase.from('leads').select('site_id')
-      .ilike('message', `${QUOTE_TAG}%`).gte('created_at', prevFrom).lt('created_at', from)
+      .ilike('message', `${QUOTE_TAG}%`).not('message', 'ilike', CONVO_LEAD_LIKE).gte('created_at', prevFrom).lt('created_at', from)
       .order('created_at', { ascending: true }).order('id', { ascending: true }), PERIOD_ROW_CAP).then((data) => ({ data })),
     // Kept as its own query rather than an .or() — the tags contain spaces and
     // brackets, which PostgREST's or() filter syntax would need escaping for.

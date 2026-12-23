@@ -90,9 +90,13 @@ export default function MissedCalls({ openLead }: ZdScreenProps) {
   return (
     <main className="flex-1 min-w-0 overflow-y-auto">
       <PageHead title="Missed calls" sub={sub} actions={
-        <button type="button" className={BTN_PLAIN} onClick={() => void refresh()} disabled={refreshing || status === 'unavailable'}>
-          <RefreshCw size={14} className={refreshing ? 'animate-spin' : ''} aria-hidden />{refreshing ? 'Refreshing…' : 'Refresh'}
-        </button>
+        <>
+          {/* /calls/ready: who can receive a call right now (lib/callready.ts). */}
+          <a href="/calls/ready" className={BTN_PLAIN} data-testid="calls-ready-link">Who can receive calls</a>
+          <button type="button" className={BTN_PLAIN} onClick={() => void refresh()} disabled={refreshing || status === 'unavailable'}>
+            <RefreshCw size={14} className={refreshing ? 'animate-spin' : ''} aria-hidden />{refreshing ? 'Refreshing…' : 'Refresh'}
+          </button>
+        </>
       } />
       <div className="px-6 pb-10">
         {status === 'unavailable' ? <Empty text="Missed calls are not part of this desk." />

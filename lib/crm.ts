@@ -89,6 +89,12 @@ export const CRM_WA_BOT_OFF_ROLE = 'crm_wa_bot_off'
 export const CRM_WA_BOT_CFG_ROLE = 'crm_wa_bot_cfg'
 
 export const CRM_ROLES = [
+  // The bell's notification panel (lib/notifycore.ts): one alert, and what the member has read. Reserved site, one session per member.
+  'crm_notify', 'crm_notify_read',
+  // The duplicate-work alert's ledger (lib/dupworkcore.ts DUP_ROLE), reserved site.
+  'crm_dup_work',
+  // The morning Gmail-started-lead job's run ledger (lib/convolead.ts) — reserved site.
+  'crm_convo_lead_run',
   'crm_intake_pull',
   CRM_WA_BOT_ROLE, CRM_WA_BOT_OFF_ROLE, CRM_WA_BOT_CFG_ROLE,
   CRM_STAGE_ROLE, CRM_NOTE_ROLE, CRM_FIELD_ROLE, CRM_VALUE_ROLE, CRM_TASK_ROLE,

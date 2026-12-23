@@ -33,6 +33,7 @@ import { REPLY_AUTHOR_ROLE, RESPONSE_SLA_MS, RESPONSE_OUTLIER_CAP_MS, parseReply
 import { findBurstKeys, burstKey } from './botfilter'
 import { isClosingMessage } from './closing'
 import { QUOTE_TAG, CHECKOUT_TAG, quoteSessionId, stripQuoteTag } from './quoteintake'
+import { CONVO_LEAD_LIKE } from './convoleadcore'
 import { pktDayKey, pktDaysInRange, describeRange, type ReportRange } from './datetime'
 import { notALeadSessions } from './notalead'
 
@@ -157,7 +158,7 @@ export async function buildReport(member: Member, range: ReportRange): Promise<R
     // and a month of quote leads is already close to that (899 in Oct 2026).
     fetchAllPagesSerial<{ id: string; site_id: string; name: string | null; email: string | null; phone: string | null; message: string | null; created_at: string }>(
       () => supabase.from('leads').select('id, site_id, name, email, phone, message, created_at')
-        .ilike('message', `${QUOTE_TAG}%`).gte('created_at', from).lt('created_at', to)
+        .ilike('message', `${QUOTE_TAG}%`).not('message', 'ilike', CONVO_LEAD_LIKE).gte('created_at', from).lt('created_at', to)
         .order('created_at', { ascending: true }).order('id', { ascending: true }),
       ROW_CAP).then((data) => ({ data })),
     fetchAllPagesSerial<{ id: string; site_id: string; name: string | null; email: string | null; phone: string | null; message: string | null; created_at: string }>(

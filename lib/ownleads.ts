@@ -196,6 +196,8 @@ export function ownLeadsRefusal(extra: Record<string, unknown> = {}): Response {
 const OWN_LEADS_API = [
   // identity / account / plumbing
   '/api/auth/*', '/api/version', '/api/admin/push-subscribe', '/api/admin/presence', '/api/admin/sites',
+  // his own alerts under the bell (lib/notifycore.ts): only what was already pushed to him
+  '/api/notifications',
   '/api/signature', '/api/signature/site', '/api/google/gmail/*', '/api/email-templates', '/api/tasks/prefs', '/api/twilio/voice/token',
   '/api/admin/block',
   // filtered to his own leads
@@ -206,7 +208,10 @@ const OWN_LEADS_API = [
   '/api/jobs', '/api/jobs/*', '/api/jobs/*/messages', '/api/jobs/*/production', '/api/jobs/*/design', '/api/crm/version',
   '/api/calls/target', '/api/twilio/voice/dial',
   // the incoming-call card: he is rung too; "Open lead" follows guardLeadAccess
-  '/api/calls/caller', '/api/lost', '/api/lost/recover', '/api/lost/reason',
+  '/api/calls/caller',
+  // his own phone's state, and his own row on "Who can receive calls" (lib/callready.ts)
+  '/api/calls/phone', '/api/calls/ready',
+  '/api/lost', '/api/lost/recover', '/api/lost/reason',
   '/api/ask', '/api/ask/compose',
   '/api/leads/*', '/api/leads/*/*', '/api/leads/*/*/*', '/api/leads/*/*/*/*',
   // refused (403) for him — by this rule, or already admin/owner-only

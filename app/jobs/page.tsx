@@ -18,6 +18,7 @@ import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { ArrowLeft, Plus, X } from 'lucide-react'
 import GlobalSearch from '@/app/components/GlobalSearch'
+import NotifyBell from '@/app/components/NotifyBell'
 import PushButton from './PushButton'
 import { timeAgo } from '@/lib/datetime'
 import { pktDayKey } from '@/lib/datetime'
@@ -110,6 +111,7 @@ function JobsPage() {
             <p className="text-[11px] text-gray-500 leading-tight">Estimates, designs and production — from request to shipped</p>
           </div>
           <span className="ml-auto flex items-center gap-2">
+            <NotifyBell />
             {!jobsOnly && <GlobalSearch />}
             <PushButton />
             {jobsOnly && (

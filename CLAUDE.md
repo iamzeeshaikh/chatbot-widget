@@ -117,6 +117,20 @@ ours to enforce: the sweep only ever calls `fetchThread(threadId)` for a
 search helper in `lib/gmail.ts`**, so the wider inbox is unreachable by
 construction rather than by policy. Do not add one.
 
+**The one exception (owner decision 2026-12-23, "Gmail-started leads").** The owner
+approved, knowing it lists each agent's recent mail and not only exact lead addresses,
+ONE morning job: `lib/convolead.ts` (cron `/api/crm/convo-leads`). It alone may call
+`convoLeadMailIds` / `convoLeadHeaders` in `lib/gmail.ts`, and their limits live there,
+not in the caller: two fixed queries (own sends / received mail, never caller text),
+1-7 days (the job uses 3), ids only and at most 300 a side per mailbox per run, then a
+fixed header list (no body) for at most 120 received messages in threads the agent also
+wrote in, then `fetchThread` for at most 15 candidates. Packaging + ZeeDesk agents with
+a connected, readable Gmail only; never sports, admins, the designer, or a shared /
+watched / mirrored / service-account mailbox. Nothing else may list or search an agent
+mailbox: every other read keeps the thread-only / exact-address rule above. Widening
+this job (more days, more mail, bodies before the filters, other mailboxes, another
+caller) needs a new owner decision, recorded here.
+
 `GMAIL_SCOPES` (send + settings.basic) stays the *required* set; `GMAIL_READ_SCOPE`
 is requested alongside but optional, so a connection made before Phase 6 keeps
 sending and only reply capture reports "reconnect". Deduped on Gmail's immutable
@@ -492,6 +506,72 @@ first live run cannot push 139 notifications at once, which the dry run showed.
 - **Missed calls** (`lib/missedcall*.ts`, `/calls`, `#calls`): a crm_call row with
   status `inbound_missed` and no `by`. It is NOT a person's contact: quotebot
   (`isPersonCallRow`), firstresponse and wabot skip it. Keep that in any new reader.
+
+### Parity batch 3 with WizPack (packaging + ZeeDesk, 23 Dec 2026)
+Sports is untouched by every item here: server paths check `workspaceKind(ws) === 'packaging'`,
+client pieces check `browserIsPackagingKind()` (`lib/clientworkspace.ts`, the `zee-auth` cookie)
+and render nothing / the old markup otherwise.
+- **Dial pad country codes** (`lib/dialcountry.ts`, pure, `npm run test:dialcountry`): the pad
+  has +1 US/Canada (default), +44 UK, +61 Australia; the pick is remembered per browser
+  (`zee-dial-country`). A number typed with `+`, `00` (or `011` on +1) is dialled as typed; one
+  without a code is read the way that country writes it or refused with a plain reason, never
+  guessed. `/api/calls/target` takes `{phone, country}` (an old tab sends none = +1) and
+  normalises again. A NEW record for a UK number is filed on the workspace's first .co.uk site
+  as a labelled placeholder (`dialPlaceholderSite`), so `callerIdForSite` rings out from the UK
+  line; US numbers and countries with no site of their own keep the old rule. Sports: the old pad.
+- **Notifications bell** (`lib/notifycore.ts` pure, `lib/notify.ts`, `/api/notifications`,
+  `app/components/NotifyBell.tsx`, `npm run test:notify`): every `sendPushToMember` alert is also
+  kept as a `crm_notify` row (in `CRM_ROLES`) on the reserved `zeeops-crm` site, ONE session per
+  member (`zeeops-notify-<ws>-<email>`); `crm_notify_read` holds what they read (newest wins). The
+  bell (dashboard header, Pipeline, Tasks, lead record, Inbox, Reports, Jobs; an "Alerts" button
+  on the ZeeDesk rail) lists the last 7 days, 50 max, unread count, "Mark all as read"; it polls
+  once a minute while visible. A lead given by hand (`/api/leads/[id]/owner`, bulk owner) pushes
+  its new owner "A lead was assigned to you" (no customer detail). The team-wide broadcast
+  (`sendPushToWorkspace`) skips the jobs-only designer account. Jobs-only and own-leads-only
+  accounts may call `/api/notifications`. Sports: no rows written, the route 403s, no bell.
+- **Two people emailing one customer** (`lib/dupworkcore.ts` pure, `lib/dupwork.ts`,
+  `npm run test:dupwork`): no new Gmail read. When the sweep records a SENT message it found in a
+  thread it already polls (an `imported` outbound row) and that mailbox's member is not the lead's
+  owner, `raiseDupWork` tells both (push + bell + a note in their own inbox via `emailFallback`)
+  and writes a note on the lead once per colleague. Once per sender, per lead, per Karachi day:
+  `crm_dup_work` ledger (in `CRM_ROLES`) on `zeeops-crm`, session `zeeops-dup-work`, written FIRST
+  as the gate. Shared mailboxes (watched / mirrored) and non-members are never senders. A dry-run
+  sweep counts `dupWork` and writes nothing. Reply-all / forward from the same WizPack commit were
+  not ported. Sports: never reached (the imported-send branch is packaging-kind only).
+- **Calls never off in silence** (`lib/callready.ts` pure, `npm run test:callready`): the
+  softphone (packaging-kind only, `browserIsPackagingKind`) retries the token on network/5xx,
+  runs ONE single-flight recovery loop (not one per 31005/31009), a 20 s watchdog (also on
+  visibilitychange/online), never turns a ringing/live call idle on re-register, and shows a
+  bottom banner (`data-testid=call-device-banner`) with the one step: phone off (red, Reload),
+  microphone blocked (red), alerts off (amber, "Turn on alerts", "Not now" hides 7 days in
+  `zee-call-hint-hide`). A call ringing while the tab is behind raises a system notification
+  (no caller details). Each tab POSTs its phone state to `/api/calls/phone` on change and every
+  minute → `active_visitors` row on reserved site `zeeops-agent-phone` (`lib/phonepresence.ts`;
+  attendance rows untouched). Incoming calls (`ringableAgents`, packaging-kind): phone-off
+  computers skipped, working phones first, designer skipped, cap 8; with no reports it is the
+  old first eight; a failed read falls back to the old query. `/calls/ready` "Who can receive
+  calls" (admins + team leads: everyone; others: own row), linked from Missed calls on both
+  desks. `window.zeeCallHealth()` for headless checks. Sports: none of it runs.
+- **Gmail-started leads** (`lib/convoleadcore.ts` pure, `lib/convolead.ts`, cron
+  `/api/crm/convo-leads` `*/10 23,0 * * *` = 04:00-05:50 PKT; refuses outside 04:00-07:00 PKT
+  unless `force=1`; `?dryRun=1` any time, writes nothing; `?model=0` skips the spam model in a dry
+  run; `CONVO_LEADS=off` stops writing runs). The one owner-approved mailbox listing (see "Inbound
+  email" above for its limits). A customer who STARTED a thread with an agent, was answered from
+  Gmail, and has no lead or chat capture anywhere gets ONE lead: `[Custom Quote] Started in Gmail:
+  <subject>` (`CONVO_LEAD_LIKE`), owned by that agent (assignment row), its thread's mail written
+  as `crm_email` (imported) / `crm_email_in` rows BEFORE the lead row, so the sweep follows it
+  from then on and the quote bot / speed ladder see it as already answered. Dropped before any body
+  is read: colleagues and every member address, our sites' and company domains (and every
+  non-freemail member domain), system / notification / calendar senders, couriers and print
+  vendors, supplier domains, the intake's known spam senders, List-Unsubscribe / List-ID /
+  Precedence bulk / Auto-Submitted / auto-replies, pitch subjects; threads we started; threads the
+  agent never answered. The spam check's model reads the customer's first email: a sure pitch is
+  skipped, an unsure one becomes a lead labelled Possible spam (ledger row + "[Possible spam]").
+  NEVER billable: `.not('message','ilike', CONVO_LEAD_LIKE)` on every quote-lead read in
+  `/api/admin/leads-billing` and `lib/report.ts` (`npm run test:convolead` runs the real billing
+  route against a stub and fails if a convo lead changes a total). At most 20 leads a run; a
+  cursor on `crm_convo_lead_run` (in `CRM_ROLES`). Undo = delete the leads whose message has
+  `Run: convo-leads-<day>` and the rows on their `quote-<id>` sessions (rows carry `convoRun`).
 
 ### Enforce access server-side
 Workspace isolation and per-member site access are decided **on the server**, in the

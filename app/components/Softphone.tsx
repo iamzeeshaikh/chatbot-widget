@@ -1,7 +1,10 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { attachSoftphone, setSoftphoneBusy, setSoftphoneReady } from '@/lib/softphonebus'
+import { attachSoftphone, setSoftphoneBusy, setSoftphoneReady, setSoftphoneHealth, softphoneHealth, watchSoftphoneHealth } from '@/lib/softphonebus'
+import { alertState, micState, sendPhoneReport } from '@/lib/phonereport'
+import { deviceProblem, type DeviceState } from '@/lib/callready'
+import { browserIsPackagingKind } from '@/lib/clientworkspace'
 import type { CallerCard } from '@/lib/callerid'
 import { DTMF_KEYS, dtmfFromKey, dtmfTrail, sendDtmf } from '@/lib/dtmf'
 
@@ -45,6 +48,8 @@ interface TwilioDevice {
   destroy(): void
   connect(opts: { params: Record<string, string> }): Promise<TwilioCall>
   updateToken(token: string): void
+  /** 'unregistered' | 'registering' | 'registered' | 'destroyed' */
+  state?: string
   on(event: string, fn: (...args: unknown[]) => void): void
 }
 
@@ -95,6 +100,15 @@ export default function Softphone() {
   const [error, setError] = useState('')
 
   const deviceRef = useRef<TwilioDevice | null>(null)
+  // What calls can do on this computer (lib/callready.ts, packaging + ZeeDesk):
+  // drives the banner below and travels with the phone report. null = this tab
+  // has no phone, or it is the sports dashboard (which keeps its old phone).
+  const [dev, setDev] = useState<DeviceState | null>(null)
+  const [hintHidden, setHintHidden] = useState(true)
+  // The system notification shown for a call that rings while this tab is not
+  // in front (closed when the ringing ends).
+  const alertRef = useRef<Notification | null>(null)
+  const closeAlert = useCallback(() => { try { alertRef.current?.close() } catch { /* gone */ } alertRef.current = null }, [])
   // How many reconnect attempts the current outage has cost, reset on success.
   const retries = useRef(0)
   const callRef = useRef<TwilioCall | null>(null)
@@ -112,6 +126,7 @@ export default function Softphone() {
   const endedTo = useCallback((msg: string, tone: 'error' | 'notice' = 'error') => {
     callRef.current = null
     liveRef.current = false
+    closeAlert()
     setSoftphoneBusy(false)
     setPhase('idle'); setMuted(false); setSeconds(0); setWho('')
     setPadOpen(false); setPressed(''); setPadMsg('')
@@ -119,7 +134,7 @@ export default function Softphone() {
     cardSeq.current++; setCard(null); setCardState('idle')
     if (tone === 'notice') { setNotice(msg); setError('') }
     else if (msg) setError(msg)
-  }, [])
+  }, [closeAlert])
 
   const showCaller = useCallback((token: string) => {
     const seq = ++cardSeq.current
@@ -261,17 +276,63 @@ export default function Softphone() {
   useEffect(() => {
     let cancelled = false
     let refresh: ReturnType<typeof setInterval> | null = null
+    // Packaging + ZeeDesk (ported from WizPack, 22 Dec 2026): the phone is
+    // never off in silence. Everything this switches on is skipped on the
+    // sports dashboard, whose phone behaves exactly as before.
+    const parity = browserIsPackagingKind()
+    let watchdog: ReturnType<typeof setInterval> | null = null
+    let onWake: (() => void) | null = null
+    // When the phone was last seen unconnected (0 = connected), and whether it
+    // has ever connected in this tab: "could not connect" vs "connection lost".
+    let downSince = Date.now(), everUp = false
+
+    // A call that rings while this tab is behind another tab or window shows
+    // only inside the tab, and Chrome plays no ringtone in a tab nobody has
+    // clicked since it (re)loaded. With alerts allowed, the system shows it on
+    // top of everything. Never the caller's name or number.
+    const showCallAlert = () => {
+      try {
+        if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return
+        if (!document.hidden && document.hasFocus()) return
+        closeAlert()
+        const n = new Notification('Incoming call', {
+          body: 'Click here to open the dashboard and answer.',
+          tag: 'zee-incoming-call', requireInteraction: true, icon: '/icon-192.png',
+        })
+        n.onclick = () => { try { window.focus() } catch { /* ignore */ } closeAlert() }
+        alertRef.current = n
+      } catch { /* a notification that cannot show never breaks the call */ }
+    }
 
     async function boot() {
-      let info: { ready?: boolean; token?: string; expiresIn?: number }
-      try {
-        const res = await fetch('/api/twilio/voice/token')
+      let info: { ready?: boolean; token?: string; expiresIn?: number } = {}
+      if (!parity) {
+        try {
+          const res = await fetch('/api/twilio/voice/token')
+          // 401/403 is the ordinary answer for a signed-out tab or a workspace
+          // without telephony. Not an error state — just no phone.
+          if (!res.ok) return
+          info = await res.json()
+        } catch { return }
+      } else {
         // 401/403 is the ordinary answer for a signed-out tab or a workspace
-        // without telephony. Not an error state — just no phone.
-        if (!res.ok) return
-        info = await res.json()
-      } catch { return }
-      if (cancelled || !info.ready || !info.token) return
+        // without telephony: no phone. A network or server fault is different:
+        // it used to end here in silence, leaving a tab with no phone until
+        // somebody reloaded it. It is tried again, and after the third miss the
+        // banner says calls are off.
+        for (let attempt = 0; ; attempt++) {
+          if (cancelled) return
+          try {
+            const res = await fetch('/api/twilio/voice/token')
+            if (res.ok) { info = await res.json(); break }
+            if (res.status < 500) { setSoftphoneHealth({ s: 'none', why: '' }); return }
+          } catch { /* offline: tried again below */ }
+          if (attempt >= 2) setSoftphoneHealth({ s: 'off', why: 'line' })
+          await new Promise((done) => setTimeout(done, Math.min(60000, 5000 * 2 ** attempt)))
+        }
+      }
+      if (cancelled || !info.ready || !info.token) { if (parity) setSoftphoneHealth({ s: 'none', why: '' }); return }
+      if (parity) setSoftphoneHealth({ s: 'starting', why: '' })
 
       // Only now is the SDK worth downloading.
       const { Device, Call } = await import('@twilio/voice-sdk')
@@ -283,8 +344,44 @@ export default function Softphone() {
       }) as unknown as TwilioDevice
       deviceRef.current = device
 
+      // ── ONE recovery loop (packaging + ZeeDesk) ─────────────────────────────
+      // A fresh token and a new registration, with a backoff, never giving up
+      // and never a red toast. SINGLE-FLIGHT: the per-error loop below (kept
+      // for sports) is started once per 31005 / 31009, and a dropped connection
+      // raises many of those, so a dozen loops each called register() on the
+      // same device when the network came back. One loop, and it only
+      // registers a device that is actually unregistered.
+      let recovering = false
+      const recover = async () => {
+        if (cancelled || recovering) return
+        recovering = true
+        try {
+          for (let attempt = 0; ; attempt++) {
+            if (cancelled || device.state === 'registered' || device.state === 'destroyed') return
+            try {
+              if (device.state !== 'registering') {
+                const r = await fetch('/api/twilio/voice/token')
+                if (r.ok) {
+                  const j = await r.json()
+                  if (j.ready && j.token) device.updateToken(j.token)
+                }
+                if (!cancelled && device.state === 'unregistered') await device.register()
+              }
+              if (device.state === 'registered') return   // 'registered' clears the banner
+            } catch { /* tried again below */ }
+            retries.current = attempt + 1
+            if (attempt === 5) setNotice('')   // stop nagging; keep trying quietly
+            await new Promise((done) => setTimeout(done, attempt < 6 ? Math.min(30000, 2000 * 2 ** attempt) : 60000))
+          }
+        } finally { recovering = false }
+      }
+
       device.on('registered', () => {
-        setPhase('idle'); setSoftphoneReady(true); setError('')
+        // Packaging + ZeeDesk: a reconnect never hides a call that is ringing
+        // or in progress (only 'off' becomes 'idle'). Sports: as before.
+        if (parity) setPhase((p) => (p === 'off' ? 'idle' : p))
+        else setPhase('idle')
+        setSoftphoneReady(true); setError('')
         // Clearing the notice here is the whole point: the SDK reconnects on
         // its own, and without this the "Phone reconnecting…" banner stayed on
         // screen over a phone that had been working again for hours. An agent
@@ -292,8 +389,9 @@ export default function Softphone() {
         // using it — which is exactly what happened.
         setNotice('')
         retries.current = 0
+        if (parity) { downSince = 0; everUp = true; setSoftphoneHealth({ s: 'ok', why: '' }) }
       })
-      device.on('unregistered', () => setSoftphoneReady(false))
+      device.on('unregistered', () => { setSoftphoneReady(false); if (parity && !downSince) downSince = Date.now() })
       device.on('error', (e: unknown) => {
         const err = e as { code?: number; message?: string }
         // ── Which device errors are worth a red line, and which are weather ──
@@ -308,6 +406,8 @@ export default function Softphone() {
           if (callRef.current) return                 // a live call is unaffected
           setSoftphoneReady(false)
           setNotice('Phone reconnecting…')
+          // Packaging + ZeeDesk: the one recovery loop above, never one per error.
+          if (parity) { void recover(); return }
           // Ask for a fresh token and register again: after a long drop the old
           // one may have expired, and re-registering with it fails silently.
           //
@@ -363,6 +463,7 @@ export default function Softphone() {
         const label = c.customParameters?.get('leadName') || 'New caller'
         bind(c, label)
         setPhase('incoming')
+        if (parity) showCallAlert()
         showCaller(c.customParameters?.get('callCard') || '')
       })
 
@@ -370,6 +471,30 @@ export default function Softphone() {
         await device.register()
       } catch {
         setError('The phone could not connect. Reload the page to try again.')
+      }
+
+      // ── The phone must not stay off in silence (packaging + ZeeDesk) ───────
+      // A register that failed above, or a connection the SDK gave up on
+      // without a 31005/31009, left the tab with no phone and nothing on
+      // screen. Every 20 seconds (and when the tab comes back to the front or
+      // the network returns) an unconnected phone gets a fresh token and
+      // registers again (`recover`, above); after 20 seconds down the banner
+      // and the phone report say that calls are off here. A live or ringing
+      // call is never touched.
+      if (parity) {
+        const watch = () => {
+          if (cancelled || callRef.current) return
+          const st = device.state
+          if (st === 'registered') { downSince = 0; everUp = true; setSoftphoneHealth({ s: 'ok', why: '' }); return }
+          if (st === 'destroyed') return
+          if (!downSince) downSince = Date.now()
+          if (Date.now() - downSince >= 20_000) setSoftphoneHealth({ s: 'off', why: everUp ? 'lost' : 'connect' })
+          void recover()
+        }
+        watchdog = setInterval(watch, 20_000)
+        onWake = () => { if (!document.hidden) watch() }
+        document.addEventListener('visibilitychange', onWake)
+        window.addEventListener('online', onWake)
       }
 
       // Tokens last an hour; renew well before that so a call in progress is
@@ -388,11 +513,57 @@ export default function Softphone() {
     return () => {
       cancelled = true
       if (refresh) clearInterval(refresh)
+      if (watchdog) clearInterval(watchdog)
+      if (onWake) { document.removeEventListener('visibilitychange', onWake); window.removeEventListener('online', onWake) }
+      closeAlert()
+      if (parity) setSoftphoneHealth({ s: 'none', why: '' })
       deviceRef.current?.destroy()
       deviceRef.current = null
       setSoftphoneReady(false)
     }
-  }, [bind, showCaller])
+  }, [bind, showCaller, closeAlert])
+
+  // ── What calls can do on this computer (packaging + ZeeDesk) ──────────────
+  // The phone's own state, the microphone and the alert permission, re-read
+  // when any of them can have changed; a change is told to the server at once
+  // (lib/phonereport.ts), and the state is told again once a minute.
+  useEffect(() => {
+    if (!browserIsPackagingKind()) return
+    let alive = true
+    let lastSent = 0
+    const read = async (tell: boolean) => {
+      const h = softphoneHealth()
+      if (h.s === 'none') { if (alive) setDev(null); return }
+      const next: DeviceState = { phone: h.s, why: h.why, mic: await micState(), notif: alertState() }
+      if (!alive) return
+      setDev((p) => (p && p.phone === next.phone && p.why === next.why && p.mic === next.mic && p.notif === next.notif ? p : next))
+      if (tell && h.s !== 'starting' && Date.now() - lastSent > 10_000) { lastSent = Date.now(); void sendPhoneReport() }
+    }
+    const stop = watchSoftphoneHealth(() => { void read(true) })
+    void read(false)
+    const iv = setInterval(() => { void read(false) }, 10_000)
+    const beat = setInterval(() => { lastSent = Date.now(); void sendPhoneReport() }, 60_000)
+    const onShow = () => { if (!document.hidden) void read(true) }
+    document.addEventListener('visibilitychange', onShow)
+    void Promise.resolve().then(() => {
+      if (!alive) return
+      try { const at = Number(localStorage.getItem('zee-call-hint-hide') || 0); setHintHidden(Date.now() - at < 7 * 86_400_000) } catch { setHintHidden(false) }
+    })
+    // Headless check without a call: what this tab's phone says about itself.
+    const w = window as unknown as { zeeCallHealth?: () => unknown }
+    w.zeeCallHealth = () => ({ ...softphoneHealth(), device: deviceRef.current?.state ?? null, alerts: alertState() })
+    return () => { alive = false; stop(); clearInterval(iv); clearInterval(beat); document.removeEventListener('visibilitychange', onShow); delete w.zeeCallHealth }
+  }, [])
+  const problem = dev ? deviceProblem(dev) : null
+  const showProblem = !!problem && (problem.level === 'red' || !hintHidden)
+  const turnOnAlerts = async () => {
+    try { await Notification.requestPermission() } catch { /* the banner then shows the padlock step */ }
+    if (softphoneHealth().s === 'none') return
+    const notif = alertState()
+    setDev((p) => (p ? { ...p, notif } : p))
+    void sendPhoneReport()
+  }
+  const hideHint = () => { setHintHidden(true); try { localStorage.setItem('zee-call-hint-hide', String(Date.now())) } catch { /* ignore */ } }
 
   // A lead page asking for a call.
   useEffect(() => attachSoftphone(async ({ leadId, leadName }) => {
@@ -445,7 +616,7 @@ export default function Softphone() {
     return () => clearInterval(t)
   }, [phase])
 
-  const answer = () => { if (testRef.current) { testRef.current = false; endedTo(''); return } callRef.current?.accept(); setPhase('connecting') }
+  const answer = () => { closeAlert(); if (testRef.current) { testRef.current = false; endedTo(''); return } callRef.current?.accept(); setPhase('connecting') }
   const decline = () => { testRef.current = false; callRef.current?.reject(); endedTo('') }
   const hangUp = () => { callRef.current?.disconnect(); endedTo('') }
   const toggleMute = () => {
@@ -497,11 +668,42 @@ export default function Softphone() {
     }
   }
 
+  // Calls cannot ring (or can be missed) on this computer: said in words, with
+  // the one step that fixes it. Red stays until it is fixed; the amber hint
+  // about alerts can be put away for a week. Packaging + ZeeDesk only (`dev` is
+  // never set on the sports dashboard).
+  const banner = showProblem && problem && phase !== 'incoming' && phase !== 'live' && phase !== 'ringing' && phase !== 'connecting' ? (
+    <div role="alert" data-testid="call-device-banner" data-code={problem.code}
+      className={`print:hidden fixed bottom-4 left-1/2 z-50 flex w-[min(92vw,620px)] -translate-x-1/2 items-start gap-3 rounded-xl border bg-white p-3 shadow-lg ${problem.level === 'red' ? 'border-red-400' : 'border-amber-400'}`}>
+      <span aria-hidden className={`mt-1 h-2.5 w-2.5 shrink-0 rounded-full ${problem.level === 'red' ? 'bg-red-600' : 'bg-amber-500'}`} />
+      <div className="min-w-0 flex-1">
+        <p className="text-sm font-semibold text-gray-900">{problem.title}</p>
+        <p className="mt-0.5 text-[12px] leading-snug text-gray-700">{problem.step}</p>
+      </div>
+      <div className="flex shrink-0 flex-col gap-1">
+        {problem.action === 'reload' && (
+          <button type="button" onClick={() => window.location.reload()}
+            className="rounded-lg bg-gray-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-gray-800">Reload</button>
+        )}
+        {problem.action === 'alerts' && (
+          <button type="button" onClick={turnOnAlerts} data-testid="call-alerts-on"
+            className="rounded-lg bg-gray-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-gray-800">Turn on alerts</button>
+        )}
+        {problem.level === 'amber' && (
+          <button type="button" onClick={hideHint}
+            className="rounded-lg px-3 py-1 text-[11px] text-gray-500 hover:bg-gray-100 hover:text-gray-700">Not now</button>
+        )}
+      </div>
+    </div>
+  ) : null
+
   // Nothing to show when there is no phone and nothing has gone wrong.
-  if (phase === 'off' && !error && !notice && !offerPhoneFallback) return null
-  if (phase === 'idle' && !error && !notice && !offerPhoneFallback) return null
+  if (phase === 'off' && !error && !notice && !offerPhoneFallback) return banner
+  if (phase === 'idle' && !error && !notice && !offerPhoneFallback) return banner
 
   return (
+    <>
+    {banner}
     <div
       role="region"
       aria-label="Phone"
@@ -610,6 +812,7 @@ export default function Softphone() {
         </>
       )}
     </div>
+    </>
   )
 }
 

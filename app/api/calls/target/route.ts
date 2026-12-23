@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getMember } from '@/lib/auth'
-import { hasFeature } from '@/lib/workspaces'
+import { hasFeature, workspaceKind, workspaceSites, isRetiredLeadSite } from '@/lib/workspaces'
 import { dialable } from '@/lib/identity'
+import { normaliseDialed, isDialCountry, DEFAULT_DIAL_COUNTRY, dialPlaceholderSite, dialCountryPhrase, type DialCountry } from '@/lib/dialcountry'
+import { SITE_DOMAINS } from '@/lib/sitedomains'
 import { findLeadByPhone, leadForCaller } from '@/lib/inbound'
 import { OUTBOUND_CALL_LEAD_MESSAGE } from '@/lib/quoteintake'
 import { setAssignment } from '@/lib/assignment'
@@ -33,7 +35,22 @@ export async function POST(req: NextRequest) {
 
   const body = await req.json().catch(() => ({}))
   const typed = String(body?.phone ?? '').trim()
-  const number = dialable(typed)
+  // Packaging + ZeeDesk (ported from WizPack, 21 Dec 2026): the pad's country
+  // (+1 / +44 / +61) is added to a number typed without a code, and the number
+  // is normalised again here. A tab from before this change sends no country
+  // and keeps the +1 default. Sports keeps the old reading exactly.
+  const padKind = workspaceKind(member.workspace) === 'packaging'
+  let number: string | null
+  let dialCountry: DialCountry | null = null
+  if (padKind) {
+    const picked = isDialCountry(body?.country) ? body.country : DEFAULT_DIAL_COUNTRY
+    const read = normaliseDialed(typed, picked)
+    if (!read.ok) return NextResponse.json({ error: read.error }, { status: 400 })
+    number = read.e164
+    dialCountry = read.country
+  } else {
+    number = dialable(typed)
+  }
   if (!number) {
     return NextResponse.json({ error: 'That does not look like a phone number.' }, { status: 400 })
   }
@@ -48,7 +65,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'This number belongs to a lead assigned to someone else. Ask your team lead to assign it to you.' }, { status: 403 })
     }
     return NextResponse.json({
-      ok: true, created: false,
+      ok: true, created: false, ...(padKind ? { number } : {}),
       leadId: existing.sessionId, name: existing.name, siteId: existing.siteId,
     })
   }
@@ -61,6 +78,15 @@ export async function POST(req: NextRequest) {
     // The opening comes from lib/quoteintake.ts, which reads it back to badge
     // the lead as a Call in the Overview; the two can only change together.
     `${OUTBOUND_CALL_LEAD_MESSAGE}${member.email} dialled this number from the dial pad. This record was created for the call — nothing is known about where the number came from.`,
+    // A UK (or Australian) number goes on a site of that country as a labelled
+    // placeholder, so the call rings out from a number of the customer's own
+    // country (callerIdForSite). US numbers: unchanged.
+    (() => {
+      const placeholderSite = padKind
+        ? dialPlaceholderSite(dialCountry, workspaceSites(member.workspace), SITE_DOMAINS, isRetiredLeadSite)
+        : null
+      return placeholderSite ? { outbound: { placeholderSite, countryName: dialCountryPhrase(dialCountry) } } : undefined
+    })(),
   )
   if (!made) return NextResponse.json({ error: 'That number cannot be called.' }, { status: 400 })
 
@@ -71,7 +97,7 @@ export async function POST(req: NextRequest) {
 
   const resolved = await resolveLeadSite(made.sessionId)
   return NextResponse.json({
-    ok: true, created: true,
+    ok: true, created: true, ...(padKind ? { number } : {}),
     leadId: made.sessionId, name: '', siteId: resolved?.siteId ?? made.siteId,
   })
 }

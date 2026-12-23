@@ -162,9 +162,15 @@ function MissedCallsPage({ tabs }: { tabs: React.ReactNode }) {
   return (
     <Shell tabs={tabs} subtitle={`Calls nobody answered in the last ${data?.windowDays ?? 60} days, newest first. Call back from here or open the lead.`}
       actions={
+        <>
+        {/* /calls/ready: who can receive a call right now (lib/callready.ts). */}
+        <Link href="/calls/ready" data-testid="calls-ready-link" className={`${BTN} border border-gray-300 bg-white text-gray-700 hover:bg-gray-50`}>
+          Who can receive calls
+        </Link>
         <button type="button" onClick={refresh} disabled={refreshing || !data} className={`${BTN} border border-gray-300 bg-white text-gray-700 hover:bg-gray-50`}>
           <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} aria-hidden /> Refresh
         </button>
+        </>
       }>
       <div className="grid grid-cols-3 gap-2 mb-3 max-w-xl">
         <Kpi label="Not called back" value={data ? kpis.open : '…'} warn={kpis.open > 0} />

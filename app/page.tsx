@@ -8,6 +8,7 @@ import { LEAD_PRIORITIES, LEAD_PRIORITY_LABEL, LEAD_PRIORITY_STYLE, type LeadPri
 import { missedFirst, MISSED_LABEL } from '@/lib/missedleadcore'
 import { useRouter } from 'next/navigation'
 import GlobalSearch from '@/app/components/GlobalSearch'
+import NotifyBell from '@/app/components/NotifyBell'
 // Same icon set, stroke weight and sizing the CRM pages use, so the dashboard
 // and /tasks · /pipeline · /leads read as one product. Emoji rendered at the
 // mercy of each OS's font; these follow currentColor and the type scale.
@@ -3014,6 +3015,7 @@ export default function Dashboard() {
 
           {/* The same palette the CRM pages carry, so ⌘K works wherever an agent
               happens to be when the phone rings. */}
+          <NotifyBell />
           <GlobalSearch />
 
           <span className="hidden sm:block w-px h-5 bg-gray-200 mx-0.5" aria-hidden />
