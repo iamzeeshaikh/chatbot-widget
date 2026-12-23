@@ -136,3 +136,27 @@ export async function leadFactsFor(leadIds: (string | null | undefined)[]): Prom
   }
   return out
 }
+
+/**
+ * Just the website of each linked lead, for screens that need nothing else
+ * (Costing). Form leads (`quote-<id>`) are read from `leads` in one query per
+ * 150 ids; the few chat-session ids go one by one. A lead that cannot be read
+ * is simply absent: the order shows "website not set".
+ */
+export async function leadSitesFor(leadIds: (string | null | undefined)[]): Promise<Map<string, string>> {
+  const ids = [...new Set(leadIds.filter((x): x is string => !!x))]
+  const out = new Map<string, string>()
+  const quoteIds = ids.filter((id) => id.startsWith('quote-') && id.length > 6)
+  const chatIds = ids.filter((id) => !id.startsWith('quote-')).slice(0, 100)
+  for (let i = 0; i < quoteIds.length; i += 150) {
+    const part = quoteIds.slice(i, i + 150)
+    const { data, error } = await supabase.from('leads').select('id, site_id').in('id', part.map((id) => id.slice(6)))
+    if (error) continue
+    for (const r of data ?? []) if (r.site_id) out.set(`quote-${r.id}`, String(r.site_id))
+  }
+  await Promise.all(chatIds.map(async (id) => {
+    const r = await resolveLeadSite(id).catch(() => null)
+    if (r?.siteId) out.set(id, r.siteId)
+  }))
+  return out
+}

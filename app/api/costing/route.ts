@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getMember } from '@/lib/auth'
 import { isOwnLeadsOnly, ownLeadsRefusal } from '@/lib/ownleads'
-import { readSales, writeSale, suggestedRates } from '@/lib/sales'
+import { readSales, writeSale, suggestedRates, leadSitesFor } from '@/lib/sales'
+import { keepOnPage } from '@/lib/costingsheet'
 import { figures } from '@/lib/salescore'
 import { canUseCosting, costingBucket, costingItem, costingStream, cleanCostLines, type CostingItem } from '@/lib/costing'
 import { closeCostingTask } from '@/lib/costingsweep'
@@ -20,15 +21,19 @@ export async function GET(req: NextRequest) {
   if (!canUseCosting(member)) return NextResponse.json({ error: 'Costing is not open to this account.' }, { status: 403 })
   const [sales, rates] = await Promise.all([readSales(member.workspace), suggestedRates()])
   const suggested = rates?.rates ?? null
-  const items: CostingItem[] = []
-  const cutoff = new Date(Date.now() - 45 * 86400 * 1000).toISOString().slice(0, 10)
+  const today = new Date().toISOString().slice(0, 10)
+  const kept: { sale: (typeof sales)[number]; bucket: NonNullable<ReturnType<typeof costingBucket>> }[] = []
   for (const s of sales) {
     const b = costingBucket(s, figures(s, suggested))
     if (!b) continue
-    // Costed ones stay visible for a while so a slip can be corrected.
-    if (b === 'done' && (s.orderDate || '') < cutoff) continue
-    items.push(costingItem(s, b))
+    // Costed ones stay visible (lib/costingsheet.ts) so a slip can be corrected
+    // and the month's progress stays true while the costs are being entered.
+    if (!keepOnPage(b, s.orderDate, today)) continue
+    kept.push({ sale: s, bucket: b })
   }
+  // The website of each order, for the Website filter: read off its lead, the id only.
+  const sites = await leadSitesFor(kept.map((k) => k.sale.leadId)).catch(() => new Map<string, string>())
+  const items: CostingItem[] = kept.map((k) => costingItem(k.sale, k.bucket, k.sale.leadId ? sites.get(k.sale.leadId) ?? '' : ''))
   return NextResponse.json({ items })
 }
 

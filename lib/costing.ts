@@ -69,6 +69,8 @@ export interface CostingItem {
   /** PKR lines only; a sale costed in another currency is read-only here. */
   costs: { id: string; label: string; amount: number; note: string }[]
   editable: boolean
+  /** The website the order came from, read off its lead ('' = not known). A site id, see SITE_DOMAINS. */
+  siteId: string
   updatedAt: string
   updatedBy: string
 }
@@ -86,7 +88,7 @@ export function costingBucket(s: Sale, f: SaleFigures): CostingBucket | null {
   return f.received > 0 ? 'needs' : 'unpaid'
 }
 
-export function costingItem(s: Sale, bucket: CostingBucket): CostingItem {
+export function costingItem(s: Sale, bucket: CostingBucket, siteId = ''): CostingItem {
   const pkrOnly = s.costs.every((c) => c.currency === 'PKR')
   return {
     id: s.id, bucket,
@@ -99,6 +101,7 @@ export function costingItem(s: Sale, bucket: CostingBucket): CostingItem {
     salesPerson: s.salesPerson, leadId: s.leadId,
     costs: s.costs.filter((c) => c.currency === 'PKR').map((c) => ({ id: c.id, label: c.label, amount: c.amount, note: c.note })),
     editable: pkrOnly,
+    siteId,
     updatedAt: s.updatedAt, updatedBy: s.updatedBy,
   }
 }

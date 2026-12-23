@@ -10,6 +10,7 @@
     "test:sharedcache": "node --import ./scripts/ts-resolve.mjs scripts/sharedcache.test.ts",
     "test:botua": "node --import ./scripts/ts-resolve.mjs scripts/botua.test.ts",
     "test:periodview": "node --import ./scripts/ts-resolve.mjs scripts/periodview.test.ts",
+    "test:costingsheet": "node --import ./scripts/ts-resolve.mjs scripts/costingsheet.test.ts",
     "test:chimegate": "node --import ./scripts/ts-resolve.mjs scripts/chimegate.test.ts",
     "test:callerid": "node --import ./scripts/ts-resolve.mjs scripts/callerid.test.ts",
     "test:schedule": "node --import ./scripts/ts-resolve.mjs scripts/botschedule.test.ts",
