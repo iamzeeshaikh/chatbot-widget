@@ -154,6 +154,8 @@ const MAX_AGE_MS = 72 * 3600 * 1000
 const LEAD_SCAN_CAP = 300
 /** Lets the intake's dedupe settle and the chat end before anyone is emailed. */
 const MIN_AGE_MS = 5 * 60 * 1000
+/** A chat lead waits until the visitor has typed nothing in the chat for this long. */
+const CHAT_QUIET_MS = 15 * 60 * 1000
 /** A bad day upstream (a form flood) must not become a bad day in Gmail. */
 const MAX_SENDS_PER_RUN = 8
 const LEASE_SESSION = 'zeeops-quotebot-lease'
@@ -531,6 +533,24 @@ export async function runQuoteBot(origin: string, now = new Date(), opts: { dryR
       if (talker) { await skip(`${talker} is already talking to them in the chat`); continue }
     }
 
+    // A chat lead is written to only once the chat has gone quiet. The lead is
+    // made the moment the visitor leaves an email, often mid-chat: on 23 Dec
+    // 2026 the first email asked for the size at 21:05 and the visitor typed
+    // it in the chat at 21:06. Not a decision about the lead, so no ledger row;
+    // the next run looks again. What they typed after the lead was made is
+    // part of the enquiry.
+    let chatAfter = ''
+    if (chat) {
+      const all = await chatTalk(chat.sessionId)
+      const talk = all.filter((r) => r.created_at > lead.created_at)
+      const lastVisitor = all.filter((r) => r.role === 'user').pop()
+      if (!opts.leadIds?.length && lastVisitor && now.getTime() - new Date(lastVisitor.created_at).getTime() < CHAT_QUIET_MS) {
+        act({ state: 'retry-later', why: 'the visitor is still chatting' })
+        continue
+      }
+      chatAfter = talk.map((r) => `${r.role}: ${r.message}`).join('\n')
+    }
+
     // The bot stands down but the lead must not sit there unowned: Samir gets
     // it with a task and a push, so a person answers instead of nobody.
     const handOver = async (why: string, title: string, push: { title: string; body: string }, tag: string) => {
@@ -569,7 +589,7 @@ export async function runQuoteBot(origin: string, now = new Date(), opts: { dryR
     // Tony Overstake, 4 Dec 2026: he chatted, then emailed his artwork and
     // 'the size is 2.5 x 5' six minutes later; the draft was written from the
     // chat alone and asked him for the size he had just sent.
-    const enquiry = await enquiryWithEmails(id, lead.message ?? '', to)
+    const enquiry = await enquiryWithEmails(id, [lead.message ?? '', chatAfter].filter(Boolean).join('\n'), to)
     const assessment = await assessQuote(enquiry, lead.name, lead.site_id)
     // The model being down is not a decision about the lead: no ledger row, so
     // the next run tries again (until the lead ages out of the window).
@@ -923,6 +943,14 @@ function currentStage(rows: LogRow[]): string {
  * site carrying the same address — the same match the dashboard's lead list
  * makes, so the bot and the list agree on which record is the lead.
  */
+/** What the visitor and the chat bot said in the chat, oldest first. */
+async function chatTalk(sessionId: string): Promise<LogRow[]> {
+  const { data } = await supabase.from('chat_logs').select('role, message, created_at')
+    .eq('session_id', sessionId).in('role', ['user', 'assistant'])
+    .order('created_at', { ascending: true }).limit(300)
+  return (data ?? []) as LogRow[]
+}
+
 export async function chatSessionFor(lead: LeadRow): Promise<{ sessionId: string; rows: LogRow[] } | null> {
   const email = (lead.email ?? '').trim().toLowerCase()
   if (!email) return null
