@@ -31,6 +31,7 @@
 // is a ledger row with its reason, so "why didn't the bot answer this one?"
 // always has an answer.
 
+import { noticeAgentOfBotEmail } from './botmailnotice'
 import { SITE_DOMAINS } from './sitedomains'
 import { MISSED_CALL_STATUS } from './missedcallcore'
 import { isBotWaRow } from './whatsapp'
@@ -773,6 +774,7 @@ export async function runQuoteBot(origin: string, now = new Date(), opts: { dryR
       direction: 'outbound', bot: true,
     }
     await writeControlRow({ sessionId: id, siteId: lead.site_id, role: CRM_EMAIL_ROLE, message: JSON.stringify(entry) })
+    await noticeAgentOfBotEmail({ agent: agent, kind: 'first', customer: to, subject: mail.subject, siteId: lead.site_id, sessionId: id })
     if (!preset) await setAssignment(id, lead.site_id, agent)
     await applyStageChange({ leadId: id, siteId: lead.site_id, stage: 'contacted', previous: 'new', actorEmail: BOT_ACTOR })
     if (chat) {
@@ -1109,6 +1111,7 @@ export async function sendFollowUp(leadId: string, now = new Date(), opts: { for
     direction: 'outbound', bot: true,
   }
   await writeControlRow({ sessionId: id, siteId, role: CRM_EMAIL_ROLE, message: JSON.stringify(entry) })
+  await noticeAgentOfBotEmail({ agent: sender.agent, kind: 'followup', customer: first.to, subject: subject, siteId: siteId, sessionId: id })
 
   // Every third unanswered follow-up, a person picks up the phone.
   const callTask = n % CALL_TASK_EVERY === 0
@@ -1290,6 +1293,7 @@ export async function answerReply(
     direction: 'outbound', bot: true,
   }
   await writeControlRow({ sessionId: id, siteId, role: CRM_EMAIL_ROLE, message: JSON.stringify(entry) })
+  await noticeAgentOfBotEmail({ agent: sender.agent, kind: 'reply', customer: first.to, subject: subject, siteId: siteId, sessionId: id })
   // The bot answered it, so it is not "waiting on you" any more. When the
   // answer means work for the agent, the task below is what says so.
   await markThreadRepliesRead(id, siteId, sent.threadId, BOT_ACTOR)
@@ -1580,6 +1584,7 @@ export async function sendQuoteFollowUp(leadId: string, now = new Date(), opts: 
     direction: 'outbound', bot: true,
   }
   await writeControlRow({ sessionId: id, siteId, role: CRM_EMAIL_ROLE, message: JSON.stringify(entry) })
+  await noticeAgentOfBotEmail({ agent: agent, kind: 'quote_fu', customer: to, subject: subject, siteId: siteId, sessionId: id })
   const callTask = n % CALL_TASK_EVERY === 0
   if (callTask) {
     const who = lead?.name || to
