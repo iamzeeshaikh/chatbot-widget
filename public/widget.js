@@ -866,15 +866,47 @@
     if (!el) return;
     lsSet(TP_KEY, '1');
     lsDel(TP_DUE_KEY);
+    var url = reviewLineUrl();
     var line = document.createElement('div');
     line.className = 'zee-tp-line';
-    line.setAttribute('style', 'text-align:center;font-size:12px;color:#6b7280;margin:12px 0;line-height:1.5;');
-    line.appendChild(document.createTextNode('How was your chat with us? '));
+    line.setAttribute('style', 'text-align:center;font-size:12px;color:#6b7280;margin:14px 8px;padding:12px 10px;line-height:1.5;border:1px solid #e5e7eb;border-radius:12px;background:#fff;');
+    // Trustpilot's own mark on top, so the visitor knows where the tap goes.
+    var logo = document.createElement('div');
+    logo.setAttribute('style', 'display:flex;align-items:center;justify-content:center;gap:5px;margin:0 0 6px;font:700 14px/1 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:#191919;');
+    logo.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" style="display:block"><path fill="#00b67a" d="M12 1.5l2.6 7.9H23l-6.8 4.9 2.6 8-6.8-5-6.8 5 2.6-8L1 9.4h8.4z"/></svg><span>Trustpilot</span>';
+    line.appendChild(logo);
+    var ask = document.createElement('div');
+    ask.setAttribute('style', 'font-size:13px;color:#374151;');
+    ask.appendChild(document.createTextNode('How was your chat with us? '));
+    line.appendChild(ask);
+    // Five boxes like Trustpilot's: EVERY box opens the same Trustpilot page
+    // (the visitor picks the score there). Nothing is scored or filtered here.
+    var row = document.createElement('div');
+    row.setAttribute('style', 'display:flex;justify-content:center;gap:3px;margin:8px 0 6px;');
+    var boxes = [];
+    var BOX = 'display:flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:3px;color:#fff;font:400 20px/1 Arial,sans-serif;text-decoration:none;cursor:pointer;transition:background-color .12s ease;background:';
+    function light(k) { for (var j = 0; j < boxes.length; j++) boxes[j].style.background = j < k ? '#00b67a' : '#dcdce6'; }
+    for (var i = 1; i <= 5; i++) {
+      (function (k) {
+        var b = document.createElement('a');
+        b.href = url;
+        b.target = '_blank';
+        b.rel = 'noopener noreferrer';
+        b.setAttribute('aria-label', 'Rate ' + k + ' out of 5 on Trustpilot');
+        b.setAttribute('style', BOX + '#dcdce6;');
+        b.textContent = '\u2605';
+        b.addEventListener('mouseenter', function () { light(k); });
+        b.addEventListener('mouseleave', function () { light(0); });
+        boxes.push(b);
+        row.appendChild(b);
+      })(i);
+    }
+    line.appendChild(row);
     var a = document.createElement('a');
-    a.href = reviewLineUrl();
+    a.href = url;
     a.target = '_blank';
     a.rel = 'noopener noreferrer';
-    a.setAttribute('style', 'color:inherit;text-decoration:underline;');
+    a.setAttribute('style', 'color:inherit;text-decoration:underline;font-size:12px;');
     a.textContent = 'Tell others on Trustpilot';
     line.appendChild(a);
     el.appendChild(line);
