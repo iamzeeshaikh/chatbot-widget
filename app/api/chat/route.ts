@@ -10,6 +10,7 @@ import { SPORTS_SALES_RULES } from '@/lib/sportsbot'
 import { NO_PRICE_RULES, PRICE_RETRY_NOTE, priceSafe } from '@/lib/botprice'
 import { resolveCountryCode } from '@/lib/geo'
 import { siteIdentityPrompt } from '@/lib/sitedomains'
+import { NO_REVIEW_ASK_RULE } from '@/lib/trustpilot'
 import { isTestSubmission } from '@/lib/quoteintake'
 import { isBotEnabled, BOT_OFF_ACK_MESSAGE } from '@/lib/botflag'
 import { getBlockedIps, requestIp } from '@/lib/blocklist'
@@ -122,6 +123,9 @@ export async function POST(req: NextRequest) {
       // No bot states a price (lib/botprice.ts). Sports has its own wording
       // of the same rule; every other site gets the general one.
       + (siteWorkspace(siteId) === 'sports' ? SPORTS_SALES_RULES : NO_PRICE_RULES)
+      // Never asks for a review itself (packaging + ZeeDesk; sports untouched):
+      // the widget's own end-of-chat line is the one ask, the same for everyone.
+      + (shaped ? NO_REVIEW_ASK_RULE : '')
 
     // ── The opening line ──────────────────────────────────────────────────────
     // The widget shows a greeting the moment the panel opens — "Hi! Are you

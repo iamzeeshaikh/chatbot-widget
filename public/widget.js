@@ -511,6 +511,7 @@
         markDismissed();
         stopPolling();
         stopGreetings('chat closed');
+        noteReviewLineOnClose();
       }
       btn.innerHTML = widget.classList.contains('open')
         ? '<svg viewBox="0 0 24 24" fill="white" width="26" height="26"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>'
@@ -547,6 +548,7 @@
       markDismissed(); // no more auto-opens or announcement sounds for 24h
       stopPolling();
       stopGreetings('chat closed');
+      noteReviewLineOnClose();
       btn.innerHTML = '<svg viewBox="0 0 24 24" fill="white"><path d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2z"/></svg>';
     });
 
@@ -809,6 +811,89 @@
     line.textContent = (name || 'An agent') + ' connected';
     el.appendChild(line);
     scrollToBottom();
+  }
+
+  // ─── Trustpilot line at the end of a chat (owner, 25 Dec 2026) ─────────────
+  // One short neutral line with the site's Trustpilot link, once the chat is
+  // over. Only when /api/site-config sends `trustpilot_url` — sites with a
+  // claimed profile (lib/trustpilot.ts); every other site never sees it.
+  // Trustpilot's rules: the SAME line for every visitor, whatever they said —
+  // no mood check, no word about the score, no offer. Shown at most once per
+  // visitor on this site (localStorage), so it never nags.
+  // "The chat is over" is either:
+  //   • the visitor sends a closing line ("thanks, bye", "ok great") after a
+  //     real exchange — the line follows our reply to it; or
+  //   • the visitor closes the panel after a real exchange — the line is waiting
+  //     at the bottom when they next open the chat in the same conversation.
+  var TP_KEY = 'zee-tp-shown-' + siteId;   // the line was shown to this visitor
+  var TP_DUE_KEY = 'zee-tp-due-' + siteId; // closed after a real chat: show on next open (this session)
+  var TP_PREFIX = 'https://www.trustpilot.com/evaluate/';
+  var reviewLineArmed = false;
+  // Same vocabulary as lib/closing.ts (isClosingMessage) — keep the two in step.
+  var TP_CLOSING_WORDS = ('thank thanks thankyou thx ty tysm you u so very much a lot ok okay k great perfect awesome '
+    + 'sounds good got it alright right cool bye goodbye welcome noted sure fine nice day have appreciate '
+    + 'appreciated that is thats all wonderful excellent amazing understood done deal no problem np god '
+    + 'bless sir dear will do waiting ill wait then').split(' ');
+  function isClosingText(text) {
+    var t = String(text || '').trim();
+    if (!t || t.length > 80) return false;
+    var words = t.toLowerCase().replace(/[^a-z\s]/g, ' ').split(/\s+/).filter(Boolean);
+    if (words.length === 0) return t.length <= 8;
+    if (words.length > 8) return false;
+    for (var i = 0; i < words.length; i++) if (TP_CLOSING_WORDS.indexOf(words[i]) === -1) return false;
+    return true;
+  }
+  function reviewLineUrl() {
+    var u = config && config.trustpilot_url;
+    return (typeof u === 'string' && u.indexOf(TP_PREFIX) === 0) ? u : '';
+  }
+  function reviewLineAllowed() { return !!reviewLineUrl() && lsGet(TP_KEY) !== '1'; }
+  // A real exchange: the visitor wrote something and got an answer after it
+  // (the canned greeting before their first message does not count).
+  function hadRealExchange() {
+    var seenUser = false;
+    for (var i = 0; i < messages.length; i++) {
+      var m = messages[i];
+      if (m.role === 'user' && m.content !== '(session started)') seenUser = true;
+      else if (seenUser && m.role === 'assistant') return true;
+    }
+    return false;
+  }
+  function showReviewLine() {
+    reviewLineArmed = false;
+    if (!reviewLineAllowed()) return;
+    var el = document.getElementById('zee-chat-messages');
+    if (!el) return;
+    lsSet(TP_KEY, '1');
+    lsDel(TP_DUE_KEY);
+    var line = document.createElement('div');
+    line.className = 'zee-tp-line';
+    line.setAttribute('style', 'text-align:center;font-size:12px;color:#6b7280;margin:12px 0;line-height:1.5;');
+    line.appendChild(document.createTextNode('How was your chat with us? '));
+    var a = document.createElement('a');
+    a.href = reviewLineUrl();
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    a.setAttribute('style', 'color:inherit;text-decoration:underline;');
+    a.textContent = 'Tell others on Trustpilot';
+    line.appendChild(a);
+    el.appendChild(line);
+    scrollToBottom();
+  }
+  // The visitor's closing line was just sent: show the line after our reply,
+  // or after a while if no reply comes.
+  function armReviewLine() {
+    reviewLineArmed = true;
+    setTimeout(function () { if (reviewLineArmed) showReviewLine(); }, 12000);
+  }
+  function reviewLineAfterReply() {
+    if (reviewLineArmed) setTimeout(function () { if (reviewLineArmed) showReviewLine(); }, 900);
+  }
+  function noteReviewLineOnClose() {
+    if (reviewLineAllowed() && hadRealExchange()) lsSet(TP_DUE_KEY, sessionId);
+  }
+  function showDueReviewLine() {
+    if (lsGet(TP_DUE_KEY) === sessionId) showReviewLine();
   }
 
   // Header: "<Name> · Online" once a human is handling the chat. The site name
@@ -1221,7 +1306,7 @@
   // to its newest row, and only a genuinely EMPTY conversation gets greeted.
   var historyLoaded = false;
   function openConversation() {
-    if (historyLoaded) { sendBotGreeting(); startPolling(); return; }
+    if (historyLoaded) { sendBotGreeting(); startPolling(); showDueReviewLine(); return; }
     historyLoaded = true;
     fetch(baseUrl + '/api/chat/poll?history=1&sessionId=' + encodeURIComponent(sessionId) +
       '&siteId=' + encodeURIComponent(siteId))
@@ -1251,6 +1336,7 @@
       .then(function () {
         sendBotGreeting();
         startPolling();
+        showDueReviewLine();
       });
   }
 
@@ -1468,12 +1554,16 @@
     var text = input.value.trim();
     if (!text) return;
 
+    // Decided BEFORE this message joins the history: a closing line only ends a
+    // chat that already had a real exchange (a lone "thanks" opens nothing).
+    var closingNow = reviewLineAllowed() && isClosingText(text) && hadRealExchange();
     markActivity(); // sending is genuine activity (rotates a stale session first)
     stopGreetings('visitor wrote');
     input.value = '';
     input.style.height = 'auto';
     appendMessage('user', text);
     messages.push({ role: 'user', content: text });
+    if (closingNow) armReviewLine();
 
     // THE primary trigger. Armed on every visitor message, regardless of whether
     // the bot is enabled, whether an agent is around, or how many messages have
@@ -1502,6 +1592,7 @@
           // just sees their own message; a human agent will reply from the dashboard.
           if (r.headers.get('X-Bot-Silent') === '1') {
             hideTyping();
+            reviewLineAfterReply();
             // The prompt is already armed by handleSend for every visitor
             // message, so nothing extra is needed here: a silent bot simply
             // means no reply arrives to cancel it.
@@ -1547,6 +1638,7 @@
                 botMessageCount++;
                 maybeShowLeadForm();
                 playNotificationSound();
+                reviewLineAfterReply();
                 return;
               }
               var chunk = decoder.decode(result.value, { stream: true });

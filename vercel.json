@@ -79,6 +79,10 @@
     {
       "path": "/api/crm/nothing-hidden",
       "schedule": "7 * * * *"
+    },
+    {
+      "path": "/api/crm/review-ask",
+      "schedule": "0 14 * * *"
     }
   ]
 }

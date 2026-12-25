@@ -58,6 +58,7 @@ Content rules — the point of this email is that it is about THEM:
 13. A deadline of a week or less (today, tomorrow, this week, "in 2 days", "1 week"): be honest that custom boxes take longer than that to produce, so that date is likely too tight, and that you'll check what is possible. Never say the price quote is in process as if the date were fine.
 14. Shipping or mailer boxes for products they sell (candles, jars, bottles, tins): if they gave only a capacity (8oz, 14oz) ask for the exact product dimensions (height and diameter or length x width x height), and if they did not say how many items go in one box, ask whether each box holds one item or several (multi-pack).
 15. If the brief has a FEASIBILITY CHECK line, we cannot make it as asked. Say so plainly in one sentence (e.g. round and cylinder boxes cannot be made from corrugated board), that you are checking with our production team for the closest option, and never say the price quote is in process.
+16. Never ask for a review, a rating or feedback on any review site, and never mention Trustpilot or stars.
 
 Examples of our agents' real emails (match the tone, not the facts):
 

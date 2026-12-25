@@ -105,6 +105,8 @@ export const CRM_ROLES = [
   // At-most-once claim on a bot draft before it is sent or discarded
   // (app/api/leads/[id]/bot-draft): the first live claim wins.
   'crm_bot_draft_claim',
+  // The Trustpilot email after delivery: one claim/sent/failed row per sale (lib/reviewaskcore.ts), reserved site zeeops-crm.
+  'crm_review_ask',
   // A PayPal invoice refusal (lib/paypalalert.ts), reserved site zeeops-crm.
   'crm_paypal_fail',
   // What the quote bot learned from the team (lib/botlearn.ts) — reserved site.

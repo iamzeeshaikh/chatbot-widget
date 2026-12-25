@@ -6,6 +6,7 @@ import { isBotOffBySchedule } from '@/lib/botschedule'
 import { resolveCountryCode } from '@/lib/geo'
 import { isBotEnabled } from '@/lib/botflag'
 import { getBlockedIps, requestIp } from '@/lib/blocklist'
+import { trustpilotUrlForSite } from '@/lib/trustpilot'
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -104,5 +105,9 @@ export async function GET(req: NextRequest) {
   const greet = botOn && ws && workspaceKind(ws) === 'packaging'
     ? { greetSeq: true, greetings: greetingFollowUps(siteId, data.name), greetingDelays: GREETING_DELAYS_MS }
     : {}
-  return NextResponse.json({ ...data, blocked, bot_enabled: botOn, widget, ...greet }, { headers: corsHeaders })
+  // The end-of-chat Trustpilot line (lib/trustpilot.ts): only sites with a
+  // CLAIMED profile get the key at all, sports included; every other site's
+  // response is exactly as before, and its widget shows nothing.
+  const tp = trustpilotUrlForSite(siteId)
+  return NextResponse.json({ ...data, blocked, bot_enabled: botOn, widget, ...greet, ...(tp ? { trustpilot_url: tp } : {}) }, { headers: corsHeaders })
 }

@@ -10,13 +10,14 @@ import { connectionFor, googleConfig, sendEmail } from './gmail'
 import { OWNER_MAIL_FROM, deskBaseUrl, deskLabel, esc } from './ownermail'
 import { siteWorkspace } from './workspaces'
 
-export type BotMailKind = 'first' | 'followup' | 'reply' | 'quote_fu'
+export type BotMailKind = 'first' | 'followup' | 'reply' | 'quote_fu' | 'review_ask'
 
 const KIND_WORDS: Record<BotMailKind, string> = {
   first: 'first email',
   followup: 'follow-up',
   reply: 'reply',
   quote_fu: 'quote follow-up',
+  review_ask: 'Trustpilot review request',
 }
 
 export function botNoticeText(p: { kind: BotMailKind; customer: string; subject: string; siteId: string; url: string }) {

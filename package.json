@@ -24,6 +24,7 @@
     "test:paypalsafe": "node --import ./scripts/ts-resolve.mjs scripts/paypalsafe.test.ts",
     "test:paypalpaid": "node --import ./scripts/ts-resolve.mjs scripts/paypalpaid.test.ts",
     "test:lostweekly": "node --import ./scripts/ts-resolve.mjs scripts/lostweekly.test.ts",
+    "test:trustpilot": "node --import ./scripts/ts-resolve.mjs scripts/trustpilot.test.ts",
     "test:internalmoney": "node --import ./scripts/ts-resolve.mjs scripts/internalmoney.test.ts",
     "test:pitchfilter": "node --import ./scripts/ts-resolve.mjs scripts/pitchfilter.test.ts",
     "test:botprice": "node --import ./scripts/ts-resolve.mjs scripts/botprice.test.ts",

@@ -47,6 +47,33 @@ export async function readSales(ws: Workspace): Promise<Sale[]> {
     .sort((a, b) => (b.orderDate || '').localeCompare(a.orderDate || '') || b.createdAt.localeCompare(a.createdAt))
 }
 
+/**
+ * Every saved snapshot of a ledger, oldest first, with the time it was saved —
+ * for questions the newest snapshot cannot answer, such as WHEN a sale first
+ * said delivered (lib/reviewask.ts). Same rows, cap and workspace check as
+ * readSales; deleted sales are left in so a caller sees the whole story.
+ */
+export async function readSaleHistory(ws: Workspace): Promise<{ sale: Sale; at: string }[]> {
+  const rows = await fetchAllPages<{ message: string; created_at: string }>(
+    () => supabase.from('chat_logs')
+      .select('message, created_at')
+      .eq('site_id', REMINDER_SITE)
+      .eq('session_id', salesSession(ws))
+      .eq('role', CRM_SALE_ROLE)
+      .order('created_at', { ascending: true }),
+    MAX_ROWS,
+  )
+  warnIfCapped('sales history', rows.length, MAX_ROWS)
+  const out: { sale: Sale; at: string }[] = []
+  for (const r of rows) {
+    try {
+      const s = JSON.parse(r.message) as Sale
+      if (s?.id && s.workspace === ws) out.push({ sale: s, at: r.created_at })
+    } catch { /* malformed row — skip */ }
+  }
+  return out
+}
+
 export async function writeSale(sale: Sale): Promise<string | null> {
   const { error } = await supabase.from('chat_logs').insert({
     site_id: REMINDER_SITE,
